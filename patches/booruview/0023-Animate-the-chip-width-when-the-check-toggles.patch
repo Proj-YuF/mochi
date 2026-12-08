@@ -1,4 +1,4 @@
-From 99a83d3a2eb471dc8afdeda75210a056f0761926 Mon Sep 17 00:00:00 2001
+From 1b7f57c972f28fc673be8abc3c7b67fa91264366 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:03:13 +0000
 Subject: [PATCH] Animate the chip width when the check toggles
@@ -18,12 +18,12 @@ transitions only run when the icon actually toggles.
 
 Change-Id: I5ab49784dc7d5edd5f06d49ca36ba290680dda23
 ---
- client/src/components/tag-chip/Chip.test.ts | 74 +++++++++++++++++--
- client/src/components/tag-chip/Chip.vue     | 78 ++++++++++++++++++---
- 2 files changed, 135 insertions(+), 17 deletions(-)
+ client/src/components/tag-chip/Chip.test.ts | 94 +++++++++++++++++++--
+ client/src/components/tag-chip/Chip.vue     | 80 +++++++++++++++---
+ 2 files changed, 157 insertions(+), 17 deletions(-)
 
 diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
-index 2bba0a6..61adf20 100644
+index 2bba0a6..ebb9a78 100644
 --- a/client/src/components/tag-chip/Chip.test.ts
 +++ b/client/src/components/tag-chip/Chip.test.ts
 @@ -1,6 +1,6 @@
@@ -34,7 +34,7 @@ index 2bba0a6..61adf20 100644
  import { beforeEach, describe, expect, it, vi } from "vitest";
  import { makeTag, resetStore } from "@/test-helpers";
  import Chip from "./Chip.vue";
-@@ -49,6 +49,62 @@ describe("Chip", () => {
+@@ -49,6 +49,82 @@ describe("Chip", () => {
          expect(mountChip("checkmark").find(".icons .bi").exists()).toBe(true);
          expect(mountChip("default").find(".icons .bi").exists()).toBe(false);
      });
@@ -83,6 +83,26 @@ index 2bba0a6..61adf20 100644
 +        );
 +    });
 +
++    it("reads the duration from the motion token in seconds", async () => {
++        // The token's computed value serializes as ".2s".
++        vi.stubGlobal("getComputedStyle", () => ({
++            getPropertyValue: () => ".2s",
++        }));
++        const wrapper = mountChip("default");
++        const animate = stubLayout(wrapper);
++
++        await wrapper.setProps({
++            tag: { tag: makeTag("dog"), style: "checkmark" },
++        });
++        await flushPromises();
++
++        expect(animate).toHaveBeenCalledWith(
++            [{ width: "100px" }, { width: "118px" }],
++            { duration: 200, easing: "steps(8, jump-start)" },
++        );
++        vi.unstubAllGlobals();
++    });
++
 +    it("does not animate when the check is not involved", async () => {
 +        const wrapper = mountChip("default");
 +        const animate = stubLayout(wrapper);
@@ -97,7 +117,7 @@ index 2bba0a6..61adf20 100644
  });
  
  // Vitest loads .scss imports as empty CSS modules, so the stylesheet
-@@ -104,12 +160,18 @@ describe("the chip stylesheet", () => {
+@@ -104,12 +180,18 @@ describe("the chip stylesheet", () => {
          expect(selected).not.toContain("--shape");
      });
  
@@ -122,7 +142,7 @@ index 2bba0a6..61adf20 100644
  
      it("shrinks the leading padding when the chip has a leading icon", () => {
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index df3906c..a477b24 100644
+index df3906c..dd1e26b 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,5 +1,13 @@
@@ -140,7 +160,7 @@ index df3906c..a477b24 100644
  import { useRouter } from "vue-router";
  import store from "@/store";
  import type { ChipActions } from "@/types";
-@@ -34,6 +42,43 @@ const cls = computed(() => ({
+@@ -34,6 +42,45 @@ const cls = computed(() => ({
      jiggle: jiggle && !hasJiggled,
  }));
  
@@ -170,13 +190,15 @@ index df3906c..a477b24 100644
 +        const raw = getComputedStyle(el)
 +            .getPropertyValue("--md-sys-motion-duration-short4")
 +            .trim();
++        // The token computes to a seconds value (".2s").
++        const parsed = /([\d.]+)(m?s)/.exec(raw);
++        const duration = parsed
++            ? parseFloat(parsed[1]) * (parsed[2] === "s" ? 1000 : 1)
++            : 200;
 +        widthAnim?.cancel();
 +        widthAnim = el.animate(
 +            [{ width: `${from}px` }, { width: `${to}px` }],
-+            {
-+                duration: parseFloat(raw) || 200,
-+                easing: "steps(8, jump-start)",
-+            },
++            { duration, easing: "steps(8, jump-start)" },
 +        );
 +    },
 +);
@@ -184,7 +206,7 @@ index df3906c..a477b24 100644
  const router = useRouter();
  const openInNewTabLink = computed(() => {
      const negated = tag.style === "strikethrough";
-@@ -117,6 +162,16 @@ onMounted(() => {
+@@ -117,6 +164,16 @@ onMounted(() => {
      word-break: break-all;
      cursor: pointer;
  
@@ -201,7 +223,7 @@ index df3906c..a477b24 100644
      &.selected {
          @include md-chip-selected;
      }
-@@ -163,22 +218,23 @@ onMounted(() => {
+@@ -163,22 +220,23 @@ onMounted(() => {
  .icons {
      color: var(--leading-icon-color);
      font-size: var(--leading-icon-size);
