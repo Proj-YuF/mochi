@@ -1,0 +1,42 @@
+# Patch-queue distribution for a Material 3 Expressive theme over the
+# booruview web client. Upstream sources are never committed here; they
+# are cloned at pinned revisions and composed at build time.
+#
+# Pins (full commit SHAs):
+#   booruview    78b11a3fb6765f14d8dd4bf0378c91956c700dff
+#   material-web 46a045119726ee955824676abef18d1d7f355c4a
+# The pins also live in scripts/compose.sh, which is the single place
+# that performs the cloning; keep the two in sync when a pin moves.
+
+set shell := ["bash", "-euo", "pipefail", "-c"]
+
+# List available recipes.
+default:
+    @just --list
+
+# Clone the pinned upstreams into an ephemeral tree and apply the
+# patch series. Prints the tree path; the tree is left in place for
+# inspection and is the caller's responsibility to delete.
+apply:
+    dest="$(mktemp -d)" && scripts/compose.sh "$dest" && echo "apply: tree at $dest"
+
+# Compose a tree, install the client's dependencies, and build it.
+# The built client is copied to ./dist/ in this repository.
+build:
+    dest="$(mktemp -d)" && scripts/compose.sh "$dest" \
+      && cd "$dest/booruview/client" && pnpm install --frozen-lockfile && pnpm build \
+      && rm -rf "{{justfile_directory()}}/dist" \
+      && cp -r "$dest/booruview/client/dist" "{{justfile_directory()}}/dist" \
+      && echo "build: client dist copied to {{justfile_directory()}}/dist"
+
+# Regenerate the patch series from a working tree. Not implemented yet:
+# there is no development-tree workflow to export from. Fails loudly
+# rather than pretending to succeed.
+export-patches component:
+    @echo "export-patches: not implemented yet (no development-tree workflow exists for '{{component}}')" >&2; exit 1
+
+# Move a component's pin to a new upstream revision and regenerate its
+# patch series. Not implemented yet; pins currently move by editing
+# scripts/compose.sh and this file together, by hand.
+rebase component new_sha:
+    @echo "rebase: not implemented yet (cannot move '{{component}}' to {{new_sha}} automatically)" >&2; exit 1
