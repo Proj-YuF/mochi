@@ -1,4 +1,4 @@
-From e868d66e001629487772063aa066eaa91f2d2c2d Mon Sep 17 00:00:00 2001
+From 99a83d3a2eb471dc8afdeda75210a056f0761926 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:03:13 +0000
 Subject: [PATCH] Animate the chip width when the check toggles
@@ -18,15 +18,86 @@ transitions only run when the icon actually toggles.
 
 Change-Id: I5ab49784dc7d5edd5f06d49ca36ba290680dda23
 ---
- client/src/components/tag-chip/Chip.test.ts | 32 +++++++++++---
- client/src/components/tag-chip/Chip.vue     | 46 ++++++++++++++++-----
- 2 files changed, 63 insertions(+), 15 deletions(-)
+ client/src/components/tag-chip/Chip.test.ts | 74 +++++++++++++++++--
+ client/src/components/tag-chip/Chip.vue     | 78 ++++++++++++++++++---
+ 2 files changed, 135 insertions(+), 17 deletions(-)
 
 diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
-index 2bba0a6..405a9cc 100644
+index 2bba0a6..61adf20 100644
 --- a/client/src/components/tag-chip/Chip.test.ts
 +++ b/client/src/components/tag-chip/Chip.test.ts
-@@ -104,12 +104,34 @@ describe("the chip stylesheet", () => {
+@@ -1,6 +1,6 @@
+ import { readFileSync } from "node:fs";
+ import { resolve } from "node:path";
+-import { mount } from "@vue/test-utils";
++import { flushPromises, mount } from "@vue/test-utils";
+ import { beforeEach, describe, expect, it, vi } from "vitest";
+ import { makeTag, resetStore } from "@/test-helpers";
+ import Chip from "./Chip.vue";
+@@ -49,6 +49,62 @@ describe("Chip", () => {
+         expect(mountChip("checkmark").find(".icons .bi").exists()).toBe(true);
+         expect(mountChip("default").find(".icons .bi").exists()).toBe(false);
+     });
++
++    // jsdom has no layout and no WAAPI, so both are stubbed on
++    // the chip element: the rect width changes across the toggle
++    // and animate records what the component asks it to play.
++    function stubLayout(wrapper: ReturnType<typeof mountChip>) {
++        const el = wrapper.find(".chip").element as HTMLElement;
++        let reads = 0;
++        el.getBoundingClientRect = () =>
++            ({ width: reads++ === 0 ? 100 : 118 }) as DOMRect;
++        const animate = vi.fn();
++        el.animate = animate as unknown as HTMLElement["animate"];
++        return animate;
++    }
++
++    it("animates the width in steps when the check toggles on", async () => {
++        const wrapper = mountChip("default");
++        const animate = stubLayout(wrapper);
++        expect(animate).not.toHaveBeenCalled();
++
++        await wrapper.setProps({
++            tag: { tag: makeTag("dog"), style: "checkmark" },
++        });
++        await flushPromises();
++
++        expect(animate).toHaveBeenCalledWith(
++            [{ width: "100px" }, { width: "118px" }],
++            { duration: 200, easing: "steps(8, jump-start)" },
++        );
++    });
++
++    it("animates the width in steps when the check toggles off", async () => {
++        const wrapper = mountChip("checkmark");
++        const animate = stubLayout(wrapper);
++
++        await wrapper.setProps({
++            tag: { tag: makeTag("dog"), style: "default" },
++        });
++        await flushPromises();
++
++        expect(animate).toHaveBeenCalledWith(
++            [{ width: "100px" }, { width: "118px" }],
++            { duration: 200, easing: "steps(8, jump-start)" },
++        );
++    });
++
++    it("does not animate when the check is not involved", async () => {
++        const wrapper = mountChip("default");
++        const animate = stubLayout(wrapper);
++
++        await wrapper.setProps({
++            tag: { tag: makeTag("dog"), style: "strikethrough" },
++        });
++        await flushPromises();
++
++        expect(animate).not.toHaveBeenCalled();
++    });
+ });
+ 
+ // Vitest loads .scss imports as empty CSS modules, so the stylesheet
+@@ -104,12 +160,18 @@ describe("the chip stylesheet", () => {
          expect(selected).not.toContain("--shape");
      });
  
@@ -47,43 +118,76 @@ index 2bba0a6..405a9cc 100644
 +        );
 +        expect(chip).toContain("&:has(> .icons:empty)");
 +        expect(chip).toContain("--gap-horizontal: 0px");
-+    });
-+
-+    it("animates the icon space in steps when the check toggles", () => {
-+        const chip = chipVue.slice(
-+            chipVue.indexOf(".chip {"),
-+            chipVue.indexOf(".icons {"),
-+        );
-+        expect(chip).toContain("padding-inline-start");
-+        expect(chip).toContain("column-gap");
-+        expect(chip).toContain("steps(8, jump-start)");
-+        expect(chip).toContain("var(--md-sys-motion-duration-short4)");
-+        expect(chip).toContain("interpolate-size: allow-keywords");
-+        const icons = chipVue.slice(chipVue.indexOf(".icons {"));
-+        expect(icons).toContain("transition: width");
-+        expect(icons).toContain("steps(8, jump-start)");
-+        expect(icons).toContain("var(--md-sys-motion-duration-short4)");
      });
  
      it("shrinks the leading padding when the chip has a leading icon", () => {
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index df3906c..d48bae9 100644
+index df3906c..a477b24 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
-@@ -117,6 +117,26 @@ onMounted(() => {
+@@ -1,5 +1,13 @@
+ <script setup lang="ts">
+-import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    ref,
++    toValue,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import { useRouter } from "vue-router";
+ import store from "@/store";
+ import type { ChipActions } from "@/types";
+@@ -34,6 +42,43 @@ const cls = computed(() => ({
+     jiggle: jiggle && !hasJiggled,
+ }));
+ 
++// When the check toggles, the chip's width changes by the
++// icon's space: animate the change in steps instead of
++// jumping. CSS transitions cannot do this: on the way out the
++// icon is already gone, so its space has nothing to shrink.
++// The first render does not animate (the watch only fires on
++// changes), and other style changes leave the width alone.
++let widthAnim: Animation | undefined;
++watch(
++    () => tag.style,
++    async (style, prevStyle) => {
++        if (style !== "checkmark" && prevStyle !== "checkmark") {
++            return;
++        }
++        const el = chipRef.value;
++        if (!el) {
++            return;
++        }
++        const from = el.getBoundingClientRect().width;
++        await nextTick();
++        const to = el.getBoundingClientRect().width;
++        if (from === to) {
++            return;
++        }
++        const raw = getComputedStyle(el)
++            .getPropertyValue("--md-sys-motion-duration-short4")
++            .trim();
++        widthAnim?.cancel();
++        widthAnim = el.animate(
++            [{ width: `${from}px` }, { width: `${to}px` }],
++            {
++                duration: parseFloat(raw) || 200,
++                easing: "steps(8, jump-start)",
++            },
++        );
++    },
++);
++
+ const router = useRouter();
+ const openInNewTabLink = computed(() => {
+     const negated = tag.style === "strikethrough";
+@@ -117,6 +162,16 @@ onMounted(() => {
      word-break: break-all;
      cursor: pointer;
  
-+    // The icon space grows and shrinks in steps when the style
-+    // toggles to or from checkmark. interpolate-size lets the
-+    // icons span's width transition to and from auto.
-+    interpolate-size: allow-keywords;
-+    transition:
-+        padding-inline-start var(--md-sys-motion-duration-short4)
-+            steps(8, jump-start),
-+        column-gap var(--md-sys-motion-duration-short4)
-+            steps(8, jump-start);
-+
 +    // A collapsed icons span takes no gap before the label; the
 +    // deprecated warning keeps its spacing from the margin.
 +    &:has(> .icons:empty) {
@@ -97,7 +201,7 @@ index df3906c..d48bae9 100644
      &.selected {
          @include md-chip-selected;
      }
-@@ -163,22 +183,28 @@ onMounted(() => {
+@@ -163,22 +218,23 @@ onMounted(() => {
  .icons {
      color: var(--leading-icon-color);
      font-size: var(--leading-icon-size);
@@ -122,13 +226,8 @@ index df3906c..d48bae9 100644
 +
 +    // With no icon the span holds only v-if comments: collapse
 +    // it, or as a flex item it still takes the chip's gap and
-+    // pushes the label off-centre. The width animates in steps
-+    // alongside the chip's padding and gap (see .chip); where
-+    // interpolate-size is unsupported it changes instantly, as
-+    // it did before.
++    // pushes the label off-centre.
 +    width: 0;
-+    transition: width var(--md-sys-motion-duration-short4)
-+        steps(8, jump-start);
 +
 +    &:not(:empty) {
 +        width: auto;
