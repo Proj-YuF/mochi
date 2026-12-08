@@ -1,11 +1,3 @@
-# Deploy the built client to Cloudflare Pages.
-#
-# This workflow is the only deploy path: every push to main builds
-# the client with `just build` and deploys a rendered copy of dist/
-# (pages-dist/, see scripts/render-pages-dist.mjs) with Wrangler.
-# Cloudflare credentials live in the repository's Actions
-# secrets; nothing secret is printed or stored in this repository.
-
 name: Deploy to Cloudflare Pages
 
 on:
@@ -32,7 +24,7 @@ jobs:
       - name: Set up Node.js
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
-          node-version: 22
+          node-version: 26
 
       - name: Set up pnpm
         uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
@@ -48,8 +40,7 @@ jobs:
           sudo tar -xzf /tmp/just.tar.gz -C /usr/local/bin just
           just --version
 
-      # compose.sh applies the patch series with `git am`, which
-      # needs a committer identity; runners do not set one.
+      # commiter identity for git am
       - name: Configure git identity for the build tree
         run: |
           git config --global user.name "github-actions[bot]"
@@ -69,5 +60,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          wranglerVersion: "4.171.1"
           command: pages deploy pages-dist --project-name=mochi
