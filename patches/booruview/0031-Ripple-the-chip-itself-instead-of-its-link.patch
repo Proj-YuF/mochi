@@ -1,0 +1,69 @@
+From 941932fe0a2a900585777d987c4949ac9b41a892 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:42:41 +0000
+Subject: [PATCH] Ripple the chip itself instead of its link
+
+A press on a chip rippled the link wrapping it: the chip
+div matched none of the ripple handler's target selectors,
+the link did. An inline link's background paints its text
+fragments, whose box is wider and shorter than the chip's,
+so the wash trailed past the chip's right corner as a grey
+bar and filled its rounded corners square.
+
+Opt the chip div into the ripple through the handler's
+.ripple class instead: the press paints the chip's own box
+and clips to its corner-sm radius, and the ripple position
+is measured against the chip. The chip declares no
+transition of its own, so the ripple layer's press and
+hover fades keep their timing. Buttons, tabs, and icon
+buttons already host their own ripple and are unaffected:
+a background cannot paint outside its own element's box.
+
+Change-Id: I1d4103787e4c42b40d69992d07960077871dccc2
+---
+ client/src/components/tag-chip/Chip.test.ts | 15 +++++++++++++++
+ client/src/components/tag-chip/Chip.vue     |  2 +-
+ 2 files changed, 16 insertions(+), 1 deletion(-)
+
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+index 61adf20..1a84bef 100644
+--- a/client/src/components/tag-chip/Chip.test.ts
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -174,6 +174,21 @@ describe("the chip stylesheet", () => {
+         expect(chip).toContain("--gap-horizontal: 0px");
+     });
+ 
++    it("ripples the chip div itself, not the wrapping link", () => {
++        // The chip div matches none of the ripple handler's
++        // selectors, so a press would ripple the link wrapping
++        // it, whose inline background paints outside the chip's
++        // rounded shape. The .ripple class opts the div in.
++        expect(chipVue).toContain('class="chip ripple"');
++        // The chip declares no transition of its own, so the
++        // ripple layer's transition governs its fades.
++        const chip = chipVue.slice(
++            chipVue.indexOf(".chip {"),
++            chipVue.indexOf(".icons {"),
++        );
++        expect(chip).not.toContain("transition");
++    });
++
+     it("shrinks the leading padding when the chip has a leading icon", () => {
+         expect(mixinBody(mdChipScss, "md-chip-with-leading-icon")).toContain(
+             "--padding-leading: var(--md-sys-space-100)",
+diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
+index a477b24..eed1a96 100644
+--- a/client/src/components/tag-chip/Chip.vue
++++ b/client/src/components/tag-chip/Chip.vue
+@@ -135,7 +135,7 @@ onMounted(() => {
+ 
+ <template>
+     <a :href="openInNewTabLink" target="_blank" @click="onClickLink">
+-        <div class="chip" :class="cls" ref="chip" @click="onClick">
++        <div class="chip ripple" :class="cls" ref="chip" @click="onClick">
+             <span class="icons"
+                 ><IconCheckLg
+                     class="bi"
+-- 
+2.43.0
+
