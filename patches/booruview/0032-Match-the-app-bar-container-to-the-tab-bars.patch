@@ -1,0 +1,57 @@
+From 47f0ff67477fc639caa0241d7e4fffcb998e6281 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:23:33 +0000
+Subject: [PATCH] Match the app bar container to the tab bars
+
+The owner rules that the tab bar and the app bar use the
+same background. The tab bars took surface-container-low
+in the sidebar surface tiers change, while the app bar
+kept the gb app bar token's surface container.
+
+Override --container-color on the sidebar's top bar with
+surface-container-low, the same component-level override
+the tab bars use, so all three bars compute to the same
+color in both schemes. The gb token partial keeps its
+surface default; the divergence is the owner's explicit
+ruling and is noted at the override.
+
+Change-Id: I6bebbce800f068f5176519eb33ff9707deb10b79
+---
+ client/src/components/sidebar/Sidebar.test.ts | 6 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 3 +++
+ 2 files changed, 9 insertions(+)
+
+diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
+index 995c8f5..f22bc57 100644
+--- a/client/src/components/sidebar/Sidebar.test.ts
++++ b/client/src/components/sidebar/Sidebar.test.ts
+@@ -62,6 +62,12 @@ describe("the sidebar top bar", () => {
+         );
+     });
+ 
++    it("matches the tab bars' container color, not the app bar surface", () => {
++        expect(sidebarVue).toContain(
++            "--container-color: var(--md-sys-color-surface-container-low)",
++        );
++    });
++
+     it("colors the trailing buttons with the trailing icon token", () => {
+         expect(sidebarVue).toContain("color: var(--trailing-icon-color)");
+     });
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 8523aa8..50d7bad 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -104,6 +104,9 @@ $sidebar-btn-width: 60px;
+ 
+ .buttons {
+     @include md-app-bar-root;
++    // Match the tab bars below (surface-container-low), not the
++    // gb app bar's surface container.
++    --container-color: var(--md-sys-color-surface-container-low);
+     @include md-app-bar-base;
+     display: flex;
+     flex-direction: row;
+-- 
+2.43.0
+
