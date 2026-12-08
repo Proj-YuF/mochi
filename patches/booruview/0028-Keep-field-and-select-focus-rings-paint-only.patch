@@ -1,0 +1,85 @@
+From d3856a55ddcf9a1b3667a9b7ee74d449fa415081 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:58:35 +0000
+Subject: [PATCH 4/4] Keep field and select focus rings paint-only
+
+Focusing a text field widened its border from 1px to 3px
+(--outline-width in md-field-focus; the native select in
+_document.scss did the same). The outer box is fixed, so
+the content box shrank by 2px on each side and the text
+jumped whenever a field was focused or its text selected.
+The border now keeps its resting width in every state and
+the extra ring is an inset box-shadow: paint only, no
+geometry.
+
+Change-Id: I7d826acb98f537408e3a7e372b430551eeea9eab
+---
+ client/src/assets/_document.scss                      |  4 +++-
+ client/src/assets/_md-form.scss                       |  6 +++++-
+ .../src/components/sidebar/footer/SettingsTab.test.ts | 11 +++++++++++
+ 3 files changed, 19 insertions(+), 2 deletions(-)
+
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index f6210e3..863e678 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -86,7 +86,9 @@ select {
+ 
+     &:focus {
+         border-color: var(--md-sys-color-primary);
+-        border-width: 3px;
++        // Paint-only focus ring, as on .text-input: the border
++        // keeps its resting width so focus never moves content.
++        box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
+     }
+ 
+     &:disabled {
+diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
+index 497fd6b..b13381c 100644
+--- a/client/src/assets/_md-form.scss
++++ b/client/src/assets/_md-form.scss
+@@ -32,7 +32,6 @@
+ 
+ @mixin md-field-focus {
+     --outline-color: var(--md-sys-color-primary);
+-    --outline-width: 3px;
+ }
+ 
+ @mixin md-field-error {
+@@ -328,6 +327,11 @@
+ 
+     &:focus {
+         @include md-field-focus;
++        // The wider focus ring is paint only, drawn inside the
++        // border: the border keeps its resting width in every
++        // state, so focusing never resizes the field's content
++        // box (a width change made the text jump on focus).
++        box-shadow: inset 0 0 0 2px var(--outline-color);
+     }
+ 
+     &:disabled {
+diff --git a/client/src/components/sidebar/footer/SettingsTab.test.ts b/client/src/components/sidebar/footer/SettingsTab.test.ts
+index b2ac782..adcba87 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.test.ts
++++ b/client/src/components/sidebar/footer/SettingsTab.test.ts
+@@ -193,6 +193,17 @@ const mdFormScss = readFileSync(
+     "utf8",
+ );
+ 
++describe("the text field stylesheet", () => {
++    it("keeps the border width constant on focus", () => {
++        expect(mixinBody(mdFormScss, "md-field-focus")).not.toContain(
++            "--outline-width",
++        );
++        expect(mdFormScss).toContain(
++            "box-shadow: inset 0 0 0 2px var(--outline-color)",
++        );
++    });
++});
++
+ describe("the slider stylesheet", () => {
+     it("splits the track at the handle from the gb tokens", () => {
+         expect(mixinBody(mdFormScss, "md-slider-root")).toContain(
+-- 
+2.43.0
+
