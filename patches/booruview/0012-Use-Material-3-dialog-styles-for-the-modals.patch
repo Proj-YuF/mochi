@@ -1,0 +1,210 @@
+From 9790f722682f7f342e55d17b9ed3ad4f5fab427e Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 16:56:23 +0000
+Subject: [PATCH] Use Material 3 dialog styles for the modals
+
+The two modals (feedback and Gelbooru favorites import)
+were styled as elevated cards, over a black scrim at 90%
+opacity. Give them the Material 3 dialog chrome instead:
+a surface-container-high container at the extra-large
+corner shape with level 3 elevation, the headline and
+supporting text in the dialog typescales and colors, and
+the sys scrim color at 32% opacity.
+
+Add an md-dialog partial with the dialog token mixins
+and apply it in both modal components. The card partial's
+elevated mixins lose their last users, so update its
+header comment to say they are unused.
+
+Change-Id: I05f8953c892eb595db2666dd0c60377c394d5b97
+---
+ client/src/assets/_md-card.scss               |  8 +--
+ client/src/assets/_md-dialog.scss             | 62 +++++++++++++++++++
+ client/src/components/FeedbackModal.vue       | 18 ++++--
+ .../favorites/ImportGelbooruFavs.vue          | 14 +++--
+ 4 files changed, 88 insertions(+), 14 deletions(-)
+ create mode 100644 client/src/assets/_md-dialog.scss
+
+diff --git a/client/src/assets/_md-card.scss b/client/src/assets/_md-card.scss
+index 58344e1..a3a5dc3 100644
+--- a/client/src/assets/_md-card.scss
++++ b/client/src/assets/_md-card.scss
+@@ -1,10 +1,10 @@
+ // Material 3 cards, ported from labs/gb in material-web
+ // (components/card/card.scss and _card-tokens.scss). Filled:
+ // the settings/news/saved panels (see the components importing this
+-// partial). Elevated: the two modals (FeedbackModal,
+-// ImportGelbooruFavs). The base mixin ports only the paint
+-// properties; the components keep their own layout. The hover and
+-// disabled mixins are ported but unused (no card here is interactive
++// partial). The two modals use the dialog partial instead. The
++// base mixin ports only the paint properties; the components
++// keep their own layout. The hover, elevated, and disabled
++// mixins are ported but unused (no card here is interactive
+ // as a whole or disabled).
+ 
+ @import "./colors";
+diff --git a/client/src/assets/_md-dialog.scss b/client/src/assets/_md-dialog.scss
+new file mode 100644
+index 0000000..8324459
+--- /dev/null
++++ b/client/src/assets/_md-dialog.scss
+@@ -0,0 +1,62 @@
++// Material 3 dialogs, from material-web's dialog tokens
++// (tokens/versions/latest/sass/_md-comp-dialog.scss; labs/gb
++// has no dialog component at this pin). Used by the two modals
++// (FeedbackModal, ImportGelbooruFavs): the container, headline,
++// supporting text, and the ScreenCover scrim inside their
++// .modal-container. The theme dialogs in _md-theme.scss are
++// native <dialog> elements that use the same token values in
++// their own rules; they are not refactored here.
++
++@import "./colors";
++
++// Token mixins, from _md-comp-dialog.scss.
++
++@mixin md-dialog-root {
++    --container-color: var(--md-sys-color-surface-container-high);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-shape: var(--md-sys-shape-corner-xl);
++    --headline-color: var(--md-sys-color-on-surface);
++    --headline-text: var(--md-sys-typescale-headline-sm);
++    --headline-text-axes: var(--md-sys-typescale-headline-sm-axes);
++    --headline-text-tracking: var(--md-sys-typescale-headline-sm-tracking);
++    --supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --icon-color: var(--md-sys-color-secondary);
++    --icon-size: 24px;
++    --scrim-color: var(--md-sys-color-scrim);
++    --scrim-opacity: 32%;
++}
++
++// Base styles (paint and typescale only; the components keep
++// their own layout).
++
++@mixin md-dialog-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++}
++
++@mixin md-dialog-headline {
++    color: var(--headline-color);
++    font: var(--headline-text);
++    letter-spacing: var(--headline-text-tracking);
++    font-variation-settings: var(--headline-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++@mixin md-dialog-supporting-text {
++    color: var(--supporting-text-color);
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++// The scrim: material-web's dialog paints the sys scrim colour
++// and sets the scrim element's opacity to 32% when open.
++@mixin md-dialog-scrim {
++    background-color: var(--scrim-color);
++    opacity: var(--scrim-opacity);
++}
+diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
+index c3fa05c..c2a7809 100644
+--- a/client/src/components/FeedbackModal.vue
++++ b/client/src/components/FeedbackModal.vue
+@@ -188,9 +188,10 @@ function onClose() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
+-@import "@/assets/md-card";
++@import "@/assets/md-dialog";
+ 
+ .modal-container {
++    @include md-dialog-root;
+     position: fixed;
+     top: 0;
+     left: 0;
+@@ -200,13 +201,15 @@ function onClose() {
+     justify-content: center;
+     align-items: center;
+     z-index: 999;
++
++    .screen-cover {
++        @include md-dialog-scrim;
++    }
+ }
+ 
+-// Material 3 elevated card, from @/assets/md-card.
++// Material 3 dialog, from @/assets/md-dialog.
+ .modal {
+-    @include md-card-root;
+-    @include md-card-elevated;
+-    @include md-card-base;
++    @include md-dialog-base;
+     position: relative;
+     z-index: 1000;
+     color: var(--md-sys-color-on-surface);
+@@ -222,7 +225,12 @@ function onClose() {
+ }
+ 
+ .modal-body {
++    @include md-dialog-supporting-text;
+     padding: 0.01em 0.8em;
++
++    h2 {
++        @include md-dialog-headline;
++    }
+ }
+ 
+ .btn-close {
+diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
+index 5a25bd1..4f1aa3b 100644
+--- a/client/src/components/favorites/ImportGelbooruFavs.vue
++++ b/client/src/components/favorites/ImportGelbooruFavs.vue
+@@ -165,9 +165,10 @@ onUnmounted(() => {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
+-@import "@/assets/md-card";
++@import "@/assets/md-dialog";
+ 
+ .modal-container {
++    @include md-dialog-root;
+     position: fixed;
+     top: 0;
+     left: 0;
+@@ -177,13 +178,15 @@ onUnmounted(() => {
+     justify-content: center;
+     align-items: center;
+     z-index: 1;
++
++    .screen-cover {
++        @include md-dialog-scrim;
++    }
+ }
+ 
+-// Material 3 elevated card, from @/assets/md-card.
++// Material 3 dialog, from @/assets/md-dialog.
+ .modal {
+-    @include md-card-root;
+-    @include md-card-elevated;
+-    @include md-card-base;
++    @include md-dialog-base;
+     position: relative;
+     z-index: 1000;
+     color: var(--md-sys-color-on-surface);
+@@ -192,6 +195,7 @@ onUnmounted(() => {
+ }
+ 
+ .modal-body {
++    @include md-dialog-supporting-text;
+     padding: 0.01em 0.8em;
+ }
+ 
+-- 
+2.43.0
+
