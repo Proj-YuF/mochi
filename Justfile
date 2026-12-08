@@ -23,10 +23,13 @@ apply:
 # Compose a tree, install the client's dependencies, and build it.
 # The built client is copied to ./dist/ in this repository.
 build:
-    dest="$(mktemp -d)" && scripts/compose.sh "$dest" \
-      && cd "$dest/booruview/client" && pnpm install --frozen-lockfile && pnpm build \
+    build_id="$(git rev-parse HEAD)" \
+      && dest="$(mktemp -d)" && scripts/compose.sh "$dest" \
+      && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
+      && VITE_MOCHI_BUILD_ID="$build_id" pnpm build \
       && rm -rf "{{justfile_directory()}}/dist" \
       && cp -r "$dest/booruview/client/dist" "{{justfile_directory()}}/dist" \
+      && printf '{"version":"%s"}\n' "$build_id" > "{{justfile_directory()}}/dist/mochi-version.json" \
       && echo "build: client dist copied to {{justfile_directory()}}/dist"
 
 # Regenerate a component's patch series from a working tree: a
