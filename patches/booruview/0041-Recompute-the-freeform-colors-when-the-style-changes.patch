@@ -1,0 +1,133 @@
+From 3e3a82ab575999a1b36345f69d007744e31622e0 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:57:46 +0000
+Subject: [PATCH] Recompute the freeform colors when the style changes
+
+The freeform vars are computed for the style in effect when
+the hue is picked. A later style change only moves the
+data-md-style attribute, so a custom theme keeps the previous
+style's inline values, and the cached copy restores the same
+wrong values on the next load.
+
+selectStyle now recomputes the vars for the new style and
+the scheme the current mode resolves to, reusing the helper
+the mode change already uses, and re-applies them together
+with the cache. Preset selections are untouched.
+
+Change-Id: I0ba6c69038a850134d1168f0203f6a851eee14db
+---
+ .../sidebar/footer/ThemeSettings.vue          |  2 +-
+ client/src/theme/store.test.ts                | 48 +++++++++++++++++++
+ client/src/theme/store.ts                     | 11 +++--
+ 3 files changed, 55 insertions(+), 6 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+index 0399f8d..19224de 100644
+--- a/client/src/components/sidebar/footer/ThemeSettings.vue
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -294,7 +294,7 @@ function openStyleDialog() {
+ }
+ 
+ function onStyleClick(style: ThemeStyle) {
+-    selectStyle(style);
++    void selectStyle(style);
+     selection.value = loadSelection();
+     void refreshPreviews();
+     void styleDialog.value?.close();
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+index 3b1a640..609a14b 100644
+--- a/client/src/theme/store.test.ts
++++ b/client/src/theme/store.test.ts
+@@ -250,6 +250,54 @@ describe("theme store", () => {
+         expect(loadCustomVars()).toEqual(staleVars);
+     });
+ 
++    it("recomputes the custom vars when the style changes", async () => {
++        const softVars = customVarsForHue(200, "soft", true);
++        const boldVars = customVarsForHue(200, "bold", true);
++        expect(boldVars["--md-sys-color-primary"]).not.toBe(
++            softVars["--md-sys-color-primary"],
++        );
++        saveFreeformHue(200);
++        selectTheme("dark");
++        selectCustom(softVars);
++
++        await selectStyle("bold");
++
++        const root = document.documentElement;
++        expect(root.getAttribute("data-md-style")).toBe("bold");
++        expect(
++            root.style.getPropertyValue("--md-sys-color-primary"),
++        ).toBe(boldVars["--md-sys-color-primary"]);
++        expect(
++            root.style.getPropertyValue("--md-sys-color-surface"),
++        ).toBe(boldVars["--md-sys-color-surface"]);
++        expect(
++            root.style.getPropertyValue("--mochi-sys-color-artist"),
++        ).toBe(boldVars["--mochi-sys-color-artist"]);
++        expect(loadCustomVars()).toEqual(boldVars);
++    });
++
++    it("leaves the custom vars alone when the style changes on a preset", async () => {
++        selectSeed("red");
++        const staleVars = { "--md-sys-color-primary": "#112233" };
++        localStorage.setItem(
++            CUSTOM_VARS_STORAGE_KEY,
++            JSON.stringify(staleVars),
++        );
++        document.documentElement.style.setProperty(
++            "--md-sys-color-primary",
++            "#112233",
++        );
++
++        await selectStyle("bold");
++
++        const root = document.documentElement;
++        expect(root.getAttribute("data-md-style")).toBe("bold");
++        expect(
++            root.style.getPropertyValue("--md-sys-color-primary"),
++        ).toBe("#112233");
++        expect(loadCustomVars()).toEqual(staleVars);
++    });
++
+     it("round-trips the freeform hue", () => {
+         expect(loadFreeformHue()).toBeNull();
+ 
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index 85a7b6e..44282f6 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -145,14 +145,15 @@ export function selectSeed(
+     applySelection(selection, root);
+ }
+ 
+-export function selectStyle(
++export async function selectStyle(
+     style: ThemeStyle,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.style = style;
+     saveSelection(selection);
+     applySelection(selection, root);
++    await recomputeCustomVars(selection, root);
+ }
+ 
+ // Whether a mode resolves to the dark scheme: dark outright, or
+@@ -169,9 +170,9 @@ function resolvesDark(theme: ThemeMode): boolean {
+     );
+ }
+ 
+-// Recomputes the freeform vars for the scheme the selection now
+-// resolves to and re-applies them, cache included, so the inline
+-// overrides and the pre-paint restore both follow the new scheme.
++// Recomputes the freeform vars for the style and scheme the
++// selection now resolves to and re-applies them, cache included,
++// so the inline overrides and the pre-paint restore both follow.
+ // Preset selections carry no custom vars and are left alone. The
+ // scheme module is imported on demand: material-color-utilities
+ // stays out of the main bundle.
+-- 
+2.43.0
+
