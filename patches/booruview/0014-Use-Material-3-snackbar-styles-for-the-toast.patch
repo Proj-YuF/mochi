@@ -1,0 +1,143 @@
+From 296e9af61f2e9a901e588e171b73f00be76c226b Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 17:05:06 +0000
+Subject: [PATCH] Use Material 3 snackbar styles for the toast
+
+The toast painted itself with the old palette: a lightened
+primary container, white text, a drop-shadow filter, and a
+dark red error kind. Port the labs/gb snackbar tokens onto
+it in a new _md-snackbar.scss partial, following the menu
+and dialog partials: the container takes inverse-surface,
+elevation shadow 3, and the extra-small corner shape, and
+the label takes inverse-on-surface in the body-medium
+typescale.
+
+The whole bar dismisses on click, so there is no action
+button or close icon; the action and icon tokens are
+ported but unused. The error kind has no labs/gb variant,
+so it overrides the container and label with the system
+error pair, as the filled error button does. Toast keeps
+its own layout and enter/leave animation.
+
+Change-Id: I9f2a5cd5b3d5f28cb513d43019e3f1564a1cf8b1
+---
+ client/src/assets/_md-snackbar.scss | 59 +++++++++++++++++++++++++++++
+ client/src/components/Toast.vue     | 17 +++------
+ 2 files changed, 65 insertions(+), 11 deletions(-)
+ create mode 100644 client/src/assets/_md-snackbar.scss
+
+diff --git a/client/src/assets/_md-snackbar.scss b/client/src/assets/_md-snackbar.scss
+new file mode 100644
+index 0000000..2851106
+--- /dev/null
++++ b/client/src/assets/_md-snackbar.scss
+@@ -0,0 +1,59 @@
++// Material 3 snackbars, ported from labs/gb in material-web
++// (components/snackbar/snackbar.scss and _snackbar-tokens.scss):
++// the Toast component, the client's only snackbar. The whole bar
++// dismisses on click, so there is no action button or close icon;
++// the action and icon tokens are ported but unused. The base
++// mixin ports only the paint and typescale properties; Toast
++// keeps its own layout and enter/leave animation.
++
++@import "./colors";
++
++// Token mixins, from _snackbar-tokens.scss.
++
++@mixin md-snackbar-root {
++    --action-label-text-color: var(--md-sys-color-inverse-primary);
++    --action-label-text: var(--md-sys-typescale-label-lg);
++    --action-label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --action-label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --container-color: var(--md-sys-color-inverse-surface);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --icon-color: var(--md-sys-color-inverse-on-surface);
++    --icon-size: 24px;
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-color: var(--md-sys-color-inverse-on-surface);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --min-width: 344px;
++    --max-width: 672px;
++    --min-height: 48px;
++    --bottom-offset: 16px;
++    --position: absolute;
++    --z-index: 1000;
++}
++
++// Base styles, from snackbar.scss.
++
++@mixin md-snackbar-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    box-sizing: border-box;
++    min-height: var(--min-height);
++}
++
++@mixin md-snackbar-label {
++    color: var(--supporting-text-color);
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++// The error kind: labs/gb has no error variant, so it overrides
++// the container and label with the sys error pair, as the filled
++// error button does in _md-button.scss.
++@mixin md-snackbar-error {
++    --container-color: var(--md-sys-color-error);
++    --supporting-text-color: var(--md-sys-color-on-error);
++}
+diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
+index a3cb605..143dd53 100644
+--- a/client/src/components/Toast.vue
++++ b/client/src/components/Toast.vue
+@@ -17,7 +17,7 @@ defineEmits(["dismiss"]);
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/colors";
++@import "@/assets/md-snackbar";
+ 
+ @keyframes slide-up {
+     0% {
+@@ -39,7 +39,11 @@ defineEmits(["dismiss"]);
+     opacity: 0;
+ }
+ 
++// Material 3 snackbar, from @/assets/md-snackbar.
+ .toast {
++    @include md-snackbar-root;
++    @include md-snackbar-base;
++    @include md-snackbar-label;
+     position: fixed;
+     bottom: 80px;
+     left: 50%;
+@@ -47,20 +51,11 @@ defineEmits(["dismiss"]);
+     max-width: 90vw;
+     width: max-content;
+     z-index: 999;
+-    border-radius: 0.8rem;
+     padding: 1.2rem 1.6rem;
+-    font-size: 1.1rem;
+     cursor: pointer;
+-    filter: drop-shadow(0 0 10px black);
+-    color: #fff;
+-    text-shadow: 0 0 3px #000a;
+-}
+-
+-.toast-info {
+-    background-color: $color-primary-lighter;
+ }
+ 
+ .toast-error {
+-    background-color: #700;
++    @include md-snackbar-error;
+ }
+ </style>
+-- 
+2.43.0
+
