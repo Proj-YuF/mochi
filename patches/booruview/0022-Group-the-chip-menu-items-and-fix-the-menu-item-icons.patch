@@ -1,0 +1,250 @@
+From c0fa1adbc266c6091213de09ca4bdb0961649f01 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:01:34 +0000
+Subject: [PATCH] Group the chip menu items and fix the menu item icons
+
+The chip context menu rendered its options as one flat
+list. labs/gb menus group their items (md-gb-menu-group)
+and separate the groups with dividers, as the gb menu
+demo shows. The chip menu's options fall into groups:
+the query state actions, open in new tab, favourite,
+and the blacklist actions.
+
+Add a divider mixin to the menu partial (the gb divider
+treatment inside menus: space-100 block margins,
+space-200 inline margins, outline-variant) and render
+dividers between the chip menu's groups, each shown
+only when the groups on both sides render an item.
+
+The menu items also sized their icons at 1em (14px)
+from the global .bi rule; the gb item tokens set the
+leading icon size to 20px. Size the icon from the
+leading icon token.
+
+While here, key the first/last item corners on child
+position instead of element type. An option wrapped in
+a link is first and last of its type inside the link,
+so the of-type selectors rounded it mid-menu and the
+chip menu carried an !important hack to square it
+again; both go away. The dead border-bottom rule from
+upstream goes with them.
+
+Change-Id: I1e2abebc15afaf329d6a37bd98be443782c760b1
+---
+ client/src/assets/_md-menu.scss               | 14 +++++-
+ client/src/components/DropdownMenu.test.ts    | 33 ++++++++++++++
+ client/src/components/DropdownMenu.vue        | 29 +++++++-----
+ .../components/tag-chip/ChipMenuOptions.vue   | 44 ++++++++++++++++---
+ 4 files changed, 101 insertions(+), 19 deletions(-)
+
+diff --git a/client/src/assets/_md-menu.scss b/client/src/assets/_md-menu.scss
+index 66c6d1b..63a913a 100644
+--- a/client/src/assets/_md-menu.scss
++++ b/client/src/assets/_md-menu.scss
+@@ -6,7 +6,8 @@
+ // Item state feedback is the ripple, as in labs/gb. The vibrant
+ // variants are not ported: no menu here uses them. The selected
+ // and disabled item mixins are ported but unused: no menu item
+-// here is ever selected or disabled.
++// here is ever selected or disabled. Item groups are separated
++// by dividers, as in the labs/gb menu demo.
+ 
+ @import "./colors";
+ 
+@@ -103,3 +104,14 @@
+     --md-icon-color: var(--leading-icon-color);
+     --md-icon-size: var(--leading-icon-size);
+ }
++
++// Divider between item groups, from menu.scss (.divider) and
++// the divider tokens: space-100 block margins, space-200
++// inline margins, outline-variant at 1px.
++
++@mixin md-menu-divider {
++    margin-block: var(--md-sys-space-100);
++    margin-inline: var(--md-sys-space-200);
++    border: none;
++    border-top: 1px solid var(--md-sys-color-outline-variant);
++}
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index 67874ba..ee6b903 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -227,6 +227,10 @@ const mdMenuScss = readFileSync(
+     resolve(process.cwd(), "src/assets/_md-menu.scss"),
+     "utf8",
+ );
++const dropdownMenuVue = readFileSync(
++    resolve(process.cwd(), "src/components/DropdownMenu.vue"),
++    "utf8",
++);
+ 
+ function mixinBody(source: string, name: string): string {
+     const start = source.indexOf(`@mixin ${name}`);
+@@ -286,4 +290,33 @@ describe("the menu stylesheet", () => {
+             "min-height: calc(var(--height) + 4px)",
+         );
+     });
++
++    it("separates item groups with a divider", () => {
++        const divider = mixinBody(mdMenuScss, "md-menu-divider");
++        expect(divider).toContain("margin-block: var(--md-sys-space-100)");
++        expect(divider).toContain("margin-inline: var(--md-sys-space-200)");
++        expect(divider).toContain(
++            "border-top: 1px solid var(--md-sys-color-outline-variant)",
++        );
++        expect(dropdownMenuVue).toContain(".menu-divider");
++        expect(dropdownMenuVue).toContain("@include md-menu-divider");
++    });
++
++    it("sizes item icons from the leading icon token", () => {
++        expect(dropdownMenuVue).toContain("width: var(--leading-icon-size)");
++        expect(dropdownMenuVue).toContain("height: var(--leading-icon-size)");
++    });
++
++    it("rounds the first and last items by child position", () => {
++        expect(dropdownMenuVue).toContain(
++            "> button.dropdown-option:first-child",
++        );
++        expect(dropdownMenuVue).toContain("> a:first-child > button");
++        expect(dropdownMenuVue).toContain(
++            "> button.dropdown-option:last-child",
++        );
++        expect(dropdownMenuVue).toContain("> a:last-child > button");
++        expect(dropdownMenuVue).not.toContain(":first-of-type");
++        expect(dropdownMenuVue).not.toContain(":last-of-type");
++    });
+ });
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 5073e85..f8d6d62 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -78,6 +78,8 @@ const menuPosition = computed(() => {
+ .dropdown :deep(.dropdown-option) {
+     .bi {
+         color: var(--leading-icon-color);
++        width: var(--leading-icon-size);
++        height: var(--leading-icon-size);
+     }
+ 
+     &:is(button),
+@@ -89,20 +91,23 @@ const menuPosition = computed(() => {
+         /* ported buttons are flex containers; keep menu items left aligned */
+         justify-content: flex-start;
+     }
++}
+ 
+-    &:first-of-type:is(button),
+-    &:first-of-type button {
+-        @include md-menu-item-first-child;
+-    }
++// The first and last items take the larger corner, as in
++// labs/gb. Keyed on child position, not element type: an
++// option wrapped in a link is first and last of its type
++// inside the link, so of-type selectors round it mid-menu.
++.dropdown :deep(> button.dropdown-option:first-child),
++.dropdown :deep(> a:first-child > button) {
++    @include md-menu-item-first-child;
++}
+ 
+-    &:last-of-type:is(button),
+-    &:last-of-type button {
+-        @include md-menu-item-last-child;
+-    }
++.dropdown :deep(> button.dropdown-option:last-child),
++.dropdown :deep(> a:last-child > button) {
++    @include md-menu-item-last-child;
++}
+ 
+-    &:not(:last-of-type),
+-    &:not(:last-of-type) button {
+-        border-bottom: 0;
+-    }
++.dropdown :deep(.menu-divider) {
++    @include md-menu-divider;
+ }
+ </style>
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
+index e863c18..de68149 100644
+--- a/client/src/components/tag-chip/ChipMenuOptions.vue
++++ b/client/src/components/tag-chip/ChipMenuOptions.vue
+@@ -45,6 +45,32 @@ const favoriteIndex = computed(() =>
+ );
+ const isFavorited = computed(() => favoriteIndex.value !== -1);
+ 
++// Item groups, separated by dividers as in labs/gb menus.
++// A group shows in the divider conditions when any of its
++// items renders.
++const showStateActions = computed(
++    () =>
++        (actions.value.edit && (isExcluded.value || isIncluded.value)) ||
++        (actions.value.includeExcludeRemove &&
++            !isBlacklisted.value &&
++            (isExcluded.value || !isIncluded.value)) ||
++        (actions.value.includeExcludeRemove &&
++            !isBlacklisted.value &&
++            (!isExcluded.value || isIncluded.value)) ||
++        (actions.value.includeExcludeRemove &&
++            !isBlacklisted.value &&
++            isExcluded.value) ||
++        isIncluded.value,
++);
++const showOpenInNewTab = computed(
++    () =>
++        actions.value.openInNewTab && !isBlacklisted.value && !isExcluded.value,
++);
++const showFavorite = computed(
++    () => actions.value.favorite && !isBlacklisted.value,
++);
++const showBlacklist = computed(() => actions.value.blacklist);
++
+ const openInNewTabUrl = computed(() => {
+     const router = useRouter();
+     const url = router.resolve({
+@@ -140,6 +166,13 @@ function onWhitelist() {
+     >
+         <IconXLg class="bi" /> remove
+     </button>
++    <hr
++        class="menu-divider"
++        v-if="
++            showStateActions &&
++            (showOpenInNewTab || showFavorite || showBlacklist)
++        "
++    />
+     <a
+         :href="openInNewTabUrl"
+         target="_blank"
+@@ -149,6 +182,10 @@ function onWhitelist() {
+             <IconBoxArrowUpRight class="bi" /> open in new tab
+         </button>
+     </a>
++    <hr
++        class="menu-divider"
++        v-if="showOpenInNewTab && (showFavorite || showBlacklist)"
++    />
+     <button
+         class="dropdown-option btn-primary"
+         v-if="actions.favorite && !isBlacklisted && !isFavorited"
+@@ -163,6 +200,7 @@ function onWhitelist() {
+     >
+         <IconHeartFill class="bi" /> unfavorite
+     </button>
++    <hr class="menu-divider" v-if="showFavorite && showBlacklist" />
+ 
+     <!--
+         NOTE: Important to use v-show here to avoid the menu being hidden.
+@@ -204,10 +242,4 @@ function onWhitelist() {
+ .rounded {
+     border-radius: 4px;
+ }
+-
+-a .dropdown-option {
+-    // hack :)
+-    border-radius: 0 !important;
+-    border-bottom: 0 !important;
+-}
+ </style>
+-- 
+2.43.0
+
