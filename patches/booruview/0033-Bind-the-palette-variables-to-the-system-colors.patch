@@ -1,0 +1,313 @@
+From cc2664008ea9a240aa0b594dd98bb7d085cd0688 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:40:18 +0000
+Subject: [PATCH] Bind the palette variables to the system colors
+
+The client's central palette variables in _colors.scss held the
+old purple palette as literals, so everything built on them --
+links, buttons, panels, borders -- ignored the selected theme
+and the purple showed through wherever a component style did
+not override it. Each variable now holds the closest Material 3
+system color by function: backgrounds take the surface tiers,
+borders take the outline pair, the primary family takes the
+container pair, and the light accent takes primary itself, which
+is the link color.
+
+_colors.scss is imported at the top of every component style
+block and the variables are not !default, so the definitions
+are rebound in place; an override partial cannot reach them.
+
+The lighten() hover rules in _buttons.scss cannot compile over
+var() values and go away; the Material 3 button styles carry
+the hover state. The danger button takes the error roles, and
+the gray button's text takes on-surface.
+
+Three accents bypassed the variables entirely. The banner info
+style darkened the old accent with darken(), so it takes the
+primary container pair instead. The pink text utility takes
+tertiary. The fullscreen close button takes primary. The
+footer and quick tags tab bars also restated no label color in
+their selected blocks, so the old literal in the base tab style
+won over the tab tokens; both now restate the label color the
+way the main tab bar already did.
+
+Change-Id: I4c1d9e7a2b5f08c3d6e9a1b4f7c2d8e5a6b9c0d3e
+---
+ client/src/assets/_buttons.scss               | 31 ++-----
+ client/src/assets/_colors.scss                | 20 +++--
+ client/src/assets/_document.scss              |  2 +-
+ client/src/assets/colors.test.ts              | 85 +++++++++++++++++++
+ client/src/components/Banner.vue              |  4 +-
+ .../fullscreen-view/FullscreenView.vue        |  2 +-
+ .../src/components/search/QuickTagsButton.vue |  4 +
+ .../sidebar/footer/SidebarFooter.vue          |  4 +
+ 8 files changed, 115 insertions(+), 37 deletions(-)
+ create mode 100644 client/src/assets/colors.test.ts
+
+diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
+index d1b3185..a846e77 100644
+--- a/client/src/assets/_buttons.scss
++++ b/client/src/assets/_buttons.scss
+@@ -1,5 +1,8 @@
+ @import "./colors";
+ 
++// The hover rules used lighten() on the palette variables; the
++// variables are var() bindings now, and the Material 3 styles below
++// carry the hover state, so the lighten() rules are gone.
+ .btn-primary {
+     $bg: $color-primary;
+     $border: $color-primary-lighter;
+@@ -9,11 +12,6 @@
+     color: $color-primary-light;
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75) grayscale(0.2);
+@@ -29,11 +27,6 @@
+     color: $color-primary-light;
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75) grayscale(0.2);
+@@ -46,14 +39,9 @@
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #bbb;
++    color: var(--md-sys-color-on-surface);
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75);
+@@ -61,19 +49,14 @@
+ }
+ 
+ .btn-danger {
+-    $bg: #600;
+-    $border: #900;
++    $bg: var(--md-sys-color-error-container);
++    $border: var(--md-sys-color-error);
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #FFF;
++    color: var(--md-sys-color-on-error-container);
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: contrast(0.5) brightness(0.5);
+diff --git a/client/src/assets/_colors.scss b/client/src/assets/_colors.scss
+index 091f320..742c490 100644
+--- a/client/src/assets/_colors.scss
++++ b/client/src/assets/_colors.scss
+@@ -1,10 +1,12 @@
+-$color-bg: #121114;
+-$color-sidebar: darken($color-bg, 2.5%);
+-$color-darkgray: #202024;
+-$color-gray: #303036;
+-$color-lightgray: #556;
++// The app's palette variables, bound to the Material 3 system
++// colors so everything built on them follows the theme.
++$color-bg: var(--md-sys-color-surface);
++$color-sidebar: var(--md-sys-color-surface);
++$color-darkgray: var(--md-sys-color-surface-container);
++$color-gray: var(--md-sys-color-surface-container-highest);
++$color-lightgray: var(--md-sys-color-outline);
+ 
+-$color-primary: #342b3a;
+-$color-primary-darker: darken($color-primary, 5%);
+-$color-primary-lighter: #695675;
+-$color-primary-light: #bb9fce;
++$color-primary: var(--md-sys-color-primary-container);
++$color-primary-darker: var(--md-sys-color-secondary-container);
++$color-primary-lighter: var(--md-sys-color-outline-variant);
++$color-primary-light: var(--md-sys-color-primary);
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 54533f3..8ead696 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -120,7 +120,7 @@ select {
+ }
+ 
+ .text-pink {
+-    color: #ff9ff0;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ /* styles a button to look like a regular <a> link */
+diff --git a/client/src/assets/colors.test.ts b/client/src/assets/colors.test.ts
+new file mode 100644
+index 0000000..14ac1ef
+--- /dev/null
++++ b/client/src/assets/colors.test.ts
+@@ -0,0 +1,85 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { describe, expect, it } from "vitest";
++
++// Vitest loads .scss imports as empty CSS modules, so the stylesheet
++// tests read the source files the build compiles.
++const colorsScss = readFileSync(
++    resolve(process.cwd(), "src/assets/_colors.scss"),
++    "utf8",
++);
++const buttonsScss = readFileSync(
++    resolve(process.cwd(), "src/assets/_buttons.scss"),
++    "utf8",
++);
++const documentScss = readFileSync(
++    resolve(process.cwd(), "src/assets/_document.scss"),
++    "utf8",
++);
++const sidebarFooterVue = readFileSync(
++    resolve(
++        process.cwd(),
++        "src/components/sidebar/footer/SidebarFooter.vue",
++    ),
++    "utf8",
++);
++const quickTagsVue = readFileSync(
++    resolve(process.cwd(), "src/components/search/QuickTagsButton.vue"),
++    "utf8",
++);
++
++describe("the palette variables", () => {
++    it.each([
++        ["$color-bg", "var(--md-sys-color-surface)"],
++        ["$color-sidebar", "var(--md-sys-color-surface)"],
++        ["$color-darkgray", "var(--md-sys-color-surface-container)"],
++        ["$color-gray", "var(--md-sys-color-surface-container-highest)"],
++        ["$color-lightgray", "var(--md-sys-color-outline)"],
++        ["$color-primary", "var(--md-sys-color-primary-container)"],
++        ["$color-primary-darker", "var(--md-sys-color-secondary-container)"],
++        ["$color-primary-lighter", "var(--md-sys-color-outline-variant)"],
++        ["$color-primary-light", "var(--md-sys-color-primary)"],
++    ])("binds %s to its system color", (name, value) => {
++        expect(colorsScss).toContain(`${name}: ${value};`);
++    });
++
++    it("has no literal colors left", () => {
++        expect(colorsScss).not.toMatch(/#[0-9a-fA-F]{3,8}\b/);
++        expect(colorsScss).not.toContain("darken(");
++    });
++});
++
++describe("the button classes", () => {
++    it("does not lighten() the palette variables on hover", () => {
++        expect(buttonsScss).not.toContain("lighten($bg");
++        expect(buttonsScss).not.toContain("lighten($border");
++    });
++
++    it("takes the danger colors from the error roles", () => {
++        expect(buttonsScss).toContain(
++            "$bg: var(--md-sys-color-error-container);",
++        );
++        expect(buttonsScss).toContain(
++            "color: var(--md-sys-color-on-error-container);",
++        );
++    });
++});
++
++describe("the hard-coded accent colors", () => {
++    it("takes the pink text from the tertiary role", () => {
++        const start = documentScss.indexOf(".text-pink");
++        expect(documentScss.slice(start, start + 80)).toContain(
++            "color: var(--md-sys-color-tertiary);",
++        );
++    });
++
++    it.each([
++        ["the footer tabs", sidebarFooterVue],
++        ["the quick tags tabs", quickTagsVue],
++    ])("restates the active label color in %s", (_name, source) => {
++        const start = source.indexOf("md-tabs-secondary-selected");
++        expect(source.slice(start, start + 900)).toContain(
++            "color: var(--label-text-color);",
++        );
++    });
++});
+diff --git a/client/src/components/Banner.vue b/client/src/components/Banner.vue
+index 593e9be..3ba0593 100644
+--- a/client/src/components/Banner.vue
++++ b/client/src/components/Banner.vue
+@@ -42,8 +42,8 @@ const { indicator, type } = defineProps<{
+ }
+ 
+ .banner-info {
+-    background-color: darken($color-primary-light, 5%);
+-    color: $color-primary-darker;
++    background-color: var(--md-sys-color-primary-container);
++    color: var(--md-sys-color-on-primary-container);
+ }
+ 
+ .banner-close {
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 547d3e2..82f9e3e 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -417,7 +417,7 @@ onUnmounted(() => {
+ }
+ 
+ .close-btn {
+-    color: #bb9fce;
++    color: var(--md-sys-color-primary);
+ }
+ 
+ .separator {
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index 9591d8d..4b3771e 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -229,6 +229,10 @@ const sortedFavTags = computed<TagChip[]>(() => {
+         --icon-color: var(--md-sys-color-on-surface);
+         --label-text-color: var(--md-sys-color-on-surface);
+         background-color: transparent;
++        // The tab styles above set the active label color directly
++        // (#bb9fce), which wins over the base rule's var() color;
++        // restate it so the selected label follows the theme.
++        color: var(--label-text-color);
+     }
+ }
+ 
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index 98f472f..83d3a33 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -178,6 +178,10 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+         --icon-color: var(--md-sys-color-on-surface);
+         --label-text-color: var(--md-sys-color-on-surface);
+         background-color: transparent;
++        // The tab styles above set the active label color directly
++        // (#bb9fce), which wins over the base rule's var() color;
++        // restate it so the selected label follows the theme.
++        color: var(--label-text-color);
+     }
+ }
+ 
+-- 
+2.43.0
+
