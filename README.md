@@ -28,3 +28,12 @@ Other recipes:
 ## License
 
 GPL-3.0. See `LICENSE`.
+
+## Writing style
+
+
+Use short sentences, active voice, sentence-style headings, direct instructions, and clear steps. Documentation is evergreen; it should not constantly reflect the state of the technical code, only the end user facing needs. See [Google Markdown Style Guide](https://google.github.io/styleguide/docguide/style.html).
+
+Commit messages follow the [Gerrit guide to crafting changes](https://gerrit-review.googlesource.com/Documentation/dev-crafting-changes.html). Keep subjects short and imperative. Keep bodies succinct, and explain why the change is needed.
+
+AI-assisted or generated changes **must** use the Assisted-By git trailer. For example, `Assisted-By: Meta`, `Assisted-By: OpenAI`, or `Assisted-By: Google` for transparency.
