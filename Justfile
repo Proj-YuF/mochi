@@ -29,14 +29,18 @@ build:
       && cp -r "$dest/booruview/client/dist" "{{justfile_directory()}}/dist" \
       && echo "build: client dist copied to {{justfile_directory()}}/dist"
 
-# Regenerate the patch series from a working tree. Not implemented yet:
-# there is no development-tree workflow to export from. Fails loudly
-# rather than pretending to succeed.
-export-patches component:
-    @echo "export-patches: not implemented yet (no development-tree workflow exists for '{{component}}')" >&2; exit 1
+# Regenerate a component's patch series from a working tree: a
+# checkout of the component whose history is the pin plus the series
+# as commits (for example the booruview directory of a `just apply`
+# tree, after editing its commits). The commits are written back to
+# patches/<component>/ with git format-patch.
+export-patches component tree:
+    scripts/export-patches.sh {{component}} {{tree}}
 
-# Move a component's pin to a new upstream revision and regenerate its
-# patch series. Not implemented yet; pins currently move by editing
-# scripts/compose.sh and this file together, by hand.
+# Move a component's pin to a new upstream revision: clone upstream
+# at the new revision, apply the current series, re-export the
+# patches against the new base, and update the pin here and in
+# scripts/compose.sh. On a conflict nothing changes; the tree is
+# left in place and the failing patch is named.
 rebase component new_sha:
-    @echo "rebase: not implemented yet (cannot move '{{component}}' to {{new_sha}} automatically)" >&2; exit 1
+    scripts/rebase.sh {{component}} {{new_sha}}
