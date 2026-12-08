@@ -7,11 +7,10 @@
 // a rendered copy instead. dist/ itself stays in template form.
 //
 // The rendering mirrors what the API's template execution produces
-// for a logged-out visitor with S3_ORIGIN unset (and what the local
-// screenshot harness in mochi-shots/server.mjs does): strip the
-// leading template comment, {{.AccountData}} becomes null, and
-// "{{.S3Origin}}" becomes "".
+// for a logged-out visitor: strip the leading template comment, set
+// account data to null, and use the same-origin media route.
 
+import { createHash } from "node:crypto";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -27,7 +26,7 @@ const indexPath = join(out, "index.html");
 let html = readFileSync(indexPath, "utf-8");
 html = html.replace(/\{\{\/\*[\s\S]*?\*\/\}\}/, "");
 html = html.replace(/\{\{\s*\.AccountData\s*\}\}/g, "null");
-html = html.replace(/"?\{\{\s*\.S3Origin\s*\}\}"?/g, '""');
+html = html.replace(/"?\{\{\s*\.S3Origin\s*\}\}"?/g, '"/media"');
 // The comment strip leaves blank lines before the doctype; drop them
 // so the file starts with the doctype itself.
 html = html.replace(/^\s+(?=<!doctype)/i, "");
@@ -39,5 +38,46 @@ if (html.includes("{{")) {
     );
     process.exit(1);
 }
+// Pages sends the production policy as a response header. Compute the
+// hashes from the emitted scripts, including the Vite entry module.
+html = html.replace(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/i, "");
+const scriptHashes = new Set();
+const hash = (contents) => "sha256-" + createHash("sha256").update(contents).digest("base64");
+html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes, body) => {
+    if (/\btype="application\/json"/i.test(attributes)) return tag;
+    const source = attributes.match(/\bsrc="(\/assets\/[\w.-]+)"/i);
+    if (source) {
+        const integrity = hash(readFileSync(join(out, source[1])));
+        scriptHashes.add(integrity);
+        return `<script${attributes} integrity="${integrity}">${body}</script>`;
+    }
+    if (/\bsrc=/i.test(attributes)) {
+        throw new Error("Unexpected script source in Pages HTML");
+    }
+    scriptHashes.add(hash(body));
+    return tag;
+});
+const policy = [
+    "default-src 'none'",
+    "script-src " + [...scriptHashes].map((value) => `'${value}'`).join(" ") + " 'strict-dynamic'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self'",
+    "img-src 'self' data: blob: https://img4.gelbooru.com",
+    "media-src 'self' blob: https://img4.gelbooru.com",
+    "connect-src 'self'",
+    "manifest-src 'self'",
+    "object-src 'none'",
+    "base-uri 'none'",
+    "frame-ancestors 'none'",
+    "form-action 'self'",
+].join("; ");
+
 writeFileSync(indexPath, html);
+writeFileSync(join(out, "_headers"), `/*
+  Content-Security-Policy: ${policy}
+  X-Content-Type-Options: nosniff
+
+/mochi-version.json
+  Cache-Control: no-store
+`);
 console.log("render-pages-dist: dist/ -> pages-dist/ (index.html rendered)");
