@@ -1,0 +1,137 @@
+From d87ebd5057a5b62892cde688dd8374678dc96d9c Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:03:13 +0000
+Subject: [PATCH] Animate the chip width when the check toggles
+
+When a tag enters or leaves the query, the chip's check icon
+appears or disappears and the chip's width jumps by the
+icon's space. Transition that space instead: the icons span's
+max-width, the chip's leading padding, and the flex gap all
+run the short4 duration in steps(8, jump-start), so the chip
+grows and shrinks in eight steps.
+
+The collapsed span replaces the display:none of the previous
+change: an empty span is max-width 0 and the chip drops its
+gap while the span is empty, which keeps the label centred
+exactly as before. First render does not animate: the
+transitions only run when the icon actually toggles.
+
+Change-Id: I5ab49784dc7d5edd5f06d49ca36ba290680dda23
+---
+ client/src/components/tag-chip/Chip.test.ts | 31 ++++++++++++---
+ client/src/components/tag-chip/Chip.vue     | 43 ++++++++++++++++-----
+ 2 files changed, 59 insertions(+), 15 deletions(-)
+
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+index 2bba0a6..c2986c8 100644
+--- a/client/src/components/tag-chip/Chip.test.ts
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -104,12 +104,33 @@ describe("the chip stylesheet", () => {
+         expect(selected).not.toContain("--shape");
+     });
+ 
+-    it("drops the empty icons span from the chip's flex layout", () => {
+-        // An icon-less chip's span holds only v-if comments; left in
+-        // the layout it takes the flex gap and decentres the label.
++    it("collapses the empty icons span out of the chip's layout", () => {
++        // An icon-less chip's span holds only v-if comments; left
++        // at a natural width it takes the flex gap and decentres
++        // the label.
+         const icons = chipVue.slice(chipVue.indexOf(".icons {"));
+-        expect(icons).toContain("&:empty");
+-        expect(icons).toContain("display: none");
++        expect(icons).toContain("max-width: 0");
++        const chip = chipVue.slice(
++            chipVue.indexOf(".chip {"),
++            chipVue.indexOf(".icons {"),
++        );
++        expect(chip).toContain("&:has(> .icons:empty)");
++        expect(chip).toContain("--gap-horizontal: 0px");
++    });
++
++    it("animates the icon space in steps when the check toggles", () => {
++        const chip = chipVue.slice(
++            chipVue.indexOf(".chip {"),
++            chipVue.indexOf(".icons {"),
++        );
++        expect(chip).toContain("padding-inline-start");
++        expect(chip).toContain("column-gap");
++        expect(chip).toContain("steps(8, jump-start)");
++        expect(chip).toContain("var(--md-sys-motion-duration-short4)");
++        const icons = chipVue.slice(chipVue.indexOf(".icons {"));
++        expect(icons).toContain("transition: max-width");
++        expect(icons).toContain("steps(8, jump-start)");
++        expect(icons).toContain("var(--md-sys-motion-duration-short4)");
+     });
+ 
+     it("shrinks the leading padding when the chip has a leading icon", () => {
+diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
+index df3906c..66f2507 100644
+--- a/client/src/components/tag-chip/Chip.vue
++++ b/client/src/components/tag-chip/Chip.vue
+@@ -117,6 +117,24 @@ onMounted(() => {
+     word-break: break-all;
+     cursor: pointer;
+ 
++    // The icon space grows and shrinks in steps when the style
++    // toggles to or from checkmark.
++    transition:
++        padding-inline-start var(--md-sys-motion-duration-short4)
++            steps(8, jump-start),
++        column-gap var(--md-sys-motion-duration-short4)
++            steps(8, jump-start);
++
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
++
++        .warning {
++            margin-inline-start: var(--md-sys-space-100);
++        }
++    }
++
+     &.selected {
+         @include md-chip-selected;
+     }
+@@ -163,22 +181,27 @@ onMounted(() => {
+ .icons {
+     color: var(--leading-icon-color);
+     font-size: var(--leading-icon-size);
+-
+-    // With no icon the span holds only v-if comments, but as a
+-    // flex item it still takes the chip's gap and pushes the
+-    // label off-centre.
+-    &:empty {
+-        display: none;
+-    }
+-}
+-
+-.icons:not(:empty) {
+     display: inline-flex;
+     justify-content: center;
+     align-items: center;
+     gap: 4px;
+     position: relative;
+     vertical-align: middle;
++    flex: none;
++    overflow: hidden;
++
++    // With no icon the span holds only v-if comments: collapse
++    // it, or as a flex item it still takes the chip's gap and
++    // pushes the label off-centre. The width animates in steps
++    // alongside the chip's padding and gap (see .chip).
++    max-width: 0;
++    transition: max-width var(--md-sys-motion-duration-short4)
++        steps(8, jump-start);
++
++    // Room for the check and the favourite heart side by side.
++    &:not(:empty) {
++        max-width: calc(var(--leading-icon-size) * 2 + 4px);
++    }
+ }
+ 
+ .strikethrough {
+-- 
+2.43.0
+
