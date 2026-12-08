@@ -1,9 +1,11 @@
 # Cloudflare Pages configuration. Deployment happens only from CI
 # (.github/workflows/deploy-pages.yml), which builds dist/ with
-# `just build` and runs `wrangler pages deploy` from this directory,
-# so the functions/ directory at the repository root is picked up
-# alongside the static assets in dist/.
+# `just build`, renders it into pages-dist/ (dist/index.html is a Go
+# template and must not be served raw), and runs
+# `wrangler pages deploy` from this directory, so the functions/
+# directory at the repository root is picked up alongside the
+# static assets in pages-dist/.
 
 name = "mochi"
 compatibility_date = "2026-12-08"
-pages_build_output_dir = "./dist"
+pages_build_output_dir = "./pages-dist"
