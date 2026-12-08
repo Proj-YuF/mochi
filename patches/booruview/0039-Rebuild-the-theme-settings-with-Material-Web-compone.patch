@@ -1,4 +1,4 @@
-From 7d24d872a681f6036f46aab10253abccfb8d603e Mon Sep 17 00:00:00 2001
+From 151ef0f13e4774fd870f533f330e133f8d8b97e7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:56:37 +0000
 Subject: [PATCH] Rebuild the theme settings with Material Web components
@@ -29,7 +29,7 @@ Change-Id: I967d38e2a988ffc404e19bbdaf16974d687ab992
  client/package.json                           |    6 +-
  client/pnpm-lock.yaml                         |   80 +-
  client/src/assets/_md-button-group.scss       |   85 --
- client/src/assets/_md-theme.scss              |  233 ++--
+ client/src/assets/_md-theme.scss              |  234 ++--
  .../sidebar/footer/SettingsTab.test.ts        |    4 +-
  .../sidebar/footer/ThemeSettings.test.ts      |  173 ++-
  .../sidebar/footer/ThemeSettings.vue          |  289 ++---
@@ -82,7 +82,7 @@ Change-Id: I967d38e2a988ffc404e19bbdaf16974d687ab992
  client/src/material-web/tsconfig.json         |    6 +
  client/src/test-setup.ts                      |   42 +
  client/vite.config.ts                         |   10 +-
- 56 files changed, 8544 insertions(+), 455 deletions(-)
+ 56 files changed, 8547 insertions(+), 453 deletions(-)
  delete mode 100644 client/src/assets/_md-button-group.scss
  create mode 100644 client/src/material-web/README.md
  create mode 100644 client/src/material-web/dialog/dialog.ts
@@ -447,7 +447,7 @@ index 95e25e3..0000000
 -    }
 -}
 diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
-index aaa6b8f..0f03d22 100644
+index aaa6b8f..a55f380 100644
 --- a/client/src/assets/_md-theme.scss
 +++ b/client/src/assets/_md-theme.scss
 @@ -1,72 +1,22 @@
@@ -659,7 +659,7 @@ index aaa6b8f..0f03d22 100644
  }
  
  .theme-style-preview {
-@@ -264,80 +275,28 @@
+@@ -264,80 +275,33 @@
      }
  }
  
@@ -681,15 +681,20 @@ index aaa6b8f..0f03d22 100644
  .hue-slider {
 -    position: relative;
 -    height: 48px;
--}
--
++    display: grid;
+ }
+ 
 -.hue-track {
 -    position: absolute;
 -    inset-inline: 0;
 -    top: 50%;
 -    height: 28px;
 -    transform: translateY(-50%);
-+    display: grid;
++.hue-spectrum {
++    grid-area: 1 / 1;
++    align-self: center;
++    height: 24px;
++    border-radius: var(--md-sys-shape-corner-full);
  }
  
 -.hue-track-segment {
@@ -697,11 +702,8 @@ index aaa6b8f..0f03d22 100644
 -    top: 0;
 -    height: 28px;
 -    background-repeat: no-repeat;
-+.hue-spectrum {
++.hue-slider-control {
 +    grid-area: 1 / 1;
-+    align-self: center;
-+    height: 24px;
-+    border-radius: var(--md-sys-shape-corner-full);
  }
  
 -.hue-slider input[type="range"] {
@@ -750,8 +752,9 @@ index aaa6b8f..0f03d22 100644
 -    &:focus-visible::-moz-range-thumb {
 -        width: 2px;
 -    }
-+.hue-slider-control {
-+    grid-area: 1 / 1;
++// The slider part holds the component's tokens; setting the track
++// colors there is what the internal track rules read.
++.hue-slider-control::part(slider) {
 +    --active-track-color: transparent;
 +    --inactive-track-color: transparent;
  }
