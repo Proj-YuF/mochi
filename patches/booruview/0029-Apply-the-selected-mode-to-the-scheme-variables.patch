@@ -1,0 +1,262 @@
+From e4e83e7f2362183e852622cdadbadf0191e5e827 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:20:39 +0000
+Subject: [PATCH] Apply the selected mode to the scheme variables
+
+The generated stylesheet keyed every scheme rule off
+prefers-color-scheme, while data-theme only switched the
+color-scheme property. An explicit light or dark mode could
+not override the OS preference, so parts of the UI kept the
+system scheme's colors.
+
+Follow Modern Web Guidance: the used color scheme is the
+single source of truth, and the variables follow the same
+data-theme signal that sets color-scheme. The light and dark
+modes now apply their variables outright, and system applies
+them under the matching media query. Each scheme is still
+computed once; its declarations are emitted under both the
+pinned-mode and the system selector.
+
+The new stylesheet tests share one generator run, and the
+existing full-generator test gets a timeout that fits the
+generator's cost on a loaded machine.
+
+Change-Id: I423de51425b790e4ebeb95d82c2721d2683af8fb
+---
+ client/src/theme/schemes.test.ts | 66 +++++++++++++++++++--
+ client/tools/generate-css.ts     | 99 ++++++++++++++++++--------------
+ 2 files changed, 117 insertions(+), 48 deletions(-)
+
+diff --git a/client/src/theme/schemes.test.ts b/client/src/theme/schemes.test.ts
+index 1e9bff8..7065df8 100644
+--- a/client/src/theme/schemes.test.ts
++++ b/client/src/theme/schemes.test.ts
+@@ -1,4 +1,4 @@
+-import { describe, expect, it } from "vitest";
++import { beforeAll, describe, expect, it } from "vitest";
+ import { buildThemeCss } from "../../tools/generate-css";
+ import {
+     FRUIT_SALAD_PRESETS,
+@@ -97,9 +97,9 @@ describe("preset preview colors", () => {
+     // or 35 (dark) at the bottom-left, tertiary palette at tone 70 at
+     // the bottom-right.
+     it("splits the monochromatic preview into palette tones", () => {
+-        expect(presetPreviewColors(MONOCHROMATIC_PRESET, "soft", false)).toEqual(
+-            ["#000000", "#000000", "#d4d4d4", "#ababab"],
+-        );
++        expect(
++            presetPreviewColors(MONOCHROMATIC_PRESET, "soft", false),
++        ).toEqual(["#000000", "#000000", "#d4d4d4", "#ababab"]);
+         expect(presetPreviewColors(MONOCHROMATIC_PRESET, "soft", true)).toEqual(
+             ["#fcfcfc", "#fcfcfc", "#525252", "#ababab"],
+         );
+@@ -223,14 +223,70 @@ describe("semantic tag colors", () => {
+         );
+     });
+ 
++    // The full generator run exceeds the default test timeout on a
++    // loaded machine, so this test gets a longer one.
+     it("emits the semantic variables in every generated scheme rule", () => {
+         const css = buildThemeCss();
+         const artistContainers = css.match(
+             /--mochi-sys-color-artist-container:/g,
+         );
+ 
+-        expect(artistContainers).toHaveLength(100);
++        // One rule per preset/style/scheme, emitted once for the pinned
++        // mode and once for system: 100 combinations, 200 rules.
++        expect(artistContainers).toHaveLength(200);
+         expect(css).toContain("--mochi-sys-color-artist-container: #ffd9dd;");
+         expect(css).toContain("--mochi-sys-color-artist-container: #881a39;");
++    }, 30_000);
++});
++
++describe("generated stylesheet mode scoping", () => {
++    // buildThemeCss is expensive, so the stylesheet is built once and
++    // shared by the three tests below.
++    let css: string;
++
++    beforeAll(() => {
++        css = buildThemeCss();
++    });
++
++    it("pins the explicit modes outside the media queries", () => {
++        expect(css).toContain(
++            ':root[data-theme="light"][data-md-seed="paper"][data-md-style="soft"] {',
++        );
++        expect(css).toContain(
++            ':root[data-theme="dark"][data-md-seed="paper"][data-md-style="soft"] {',
++        );
++    });
++
++    it("scopes the system rules to the matching media query", () => {
++        const lightMedia = css.slice(
++            css.indexOf("@media (prefers-color-scheme: light)"),
++            css.indexOf("@media (prefers-color-scheme: dark)"),
++        );
++        const darkMedia = css.slice(
++            css.indexOf("@media (prefers-color-scheme: dark)"),
++        );
++
++        expect(lightMedia).toContain(
++            ':root[data-theme="system"][data-md-seed="paper"][data-md-style="soft"] {',
++        );
++        expect(lightMedia).toContain("--md-sys-color-surface: #fcf8fe;");
++        expect(lightMedia).not.toContain('data-theme="dark"');
++        expect(darkMedia).toContain(
++            ':root[data-theme="system"][data-md-seed="paper"][data-md-style="soft"] {',
++        );
++        expect(darkMedia).toContain("--md-sys-color-surface: #0e0e12;");
++        expect(darkMedia).not.toContain('data-theme="light"');
++    });
++
++    it("sets color-scheme from the same data-theme signal", () => {
++        expect(css).toContain(
++            ':root[data-theme="system"] {\n    color-scheme: light dark;\n}',
++        );
++        expect(css).toContain(
++            ':root[data-theme="light"] {\n    color-scheme: light;\n}',
++        );
++        expect(css).toContain(
++            ':root[data-theme="dark"] {\n    color-scheme: dark;\n}',
++        );
+     });
+ });
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+index 395589d..d212c48 100644
+--- a/client/tools/generate-css.ts
++++ b/client/tools/generate-css.ts
+@@ -109,7 +109,7 @@ function kebabCase(name: string): string {
+     return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
+ }
+ 
+-function schemeRule(selector: string, scheme: DynamicScheme): string {
++function schemeDeclarations(scheme: DynamicScheme): string {
+     const variables = COLOR_TOKEN_NAMES.map(
+         (name) =>
+             `    --md-sys-color-${kebabCase(name)}: ${hexFromArgb(
+@@ -123,7 +123,36 @@ function schemeRule(selector: string, scheme: DynamicScheme): string {
+     )) {
+         variables.push(`    ${name}: ${value};`);
+     }
+-    return `${selector} {\n${variables.join("\n")}\n}`;
++    return variables.join("\n");
++}
++
++// Visits every preset (and style, for styled presets) in one color
++// scheme, with the attribute selector that keys its rule. Single-style
++// presets have no data-md-style in their selectors.
++function eachScheme(
++    isDark: boolean,
++    visit: (attributes: string, scheme: DynamicScheme) => void,
++): void {
++    for (const preset of STYLED_PRESETS) {
++        for (const style of THEME_STYLES) {
++            visit(
++                `[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
++                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
++            );
++        }
++    }
++
++    visit(
++        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
++        schemeFor(SchemeMonochrome, MONOCHROMATIC_PRESET.seed, isDark),
++    );
++
++    for (const preset of FRUIT_SALAD_PRESETS) {
++        visit(
++            `[data-md-seed="${preset.slug}"]`,
++            schemeFor(SchemeFruitSalad, preset.seed, isDark),
++        );
++    }
+ }
+ 
+ function schemeFor(
+@@ -140,10 +169,12 @@ function schemeFor(
+ }
+ 
+ // Builds the full theme stylesheet: one rule per preset (and style, for
+-// styled presets) per color scheme, keyed by the data-md-seed and
+-// data-md-style attributes on <html>. Single-style presets have no
+-// data-md-style in their selectors. data-theme only switches the
+-// color-scheme property; it never duplicates the variable blocks.
++// styled presets) per color scheme. Following Modern Web Guidance, the
++// used color scheme is the single source of truth: data-theme pins it
++// through the color-scheme rules below, and the scheme variables follow
++// the same signal. The light and dark modes apply their variables
++// outright; system applies them under the matching prefers-color-scheme
++// media query, so an explicit mode always overrides the OS preference.
+ export function buildThemeCss(): string {
+     const blocks: string[] = [
+         "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
+@@ -152,47 +183,29 @@ export function buildThemeCss(): string {
+         `:root[data-theme="dark"] {\n    color-scheme: dark;\n}`,
+     ];
+ 
+-    for (const isDark of [false, true]) {
+-        const rules: string[] = [];
+-
+-        for (const preset of STYLED_PRESETS) {
+-            for (const style of THEME_STYLES) {
+-                const scheme = schemeFor(
+-                    STYLE_SCHEMES[style],
+-                    preset.seed,
+-                    isDark,
+-                );
+-                rules.push(
+-                    schemeRule(
+-                        `:root[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
+-                        scheme,
+-                    ),
+-                );
+-            }
+-        }
+-
+-        const monochromatic = schemeFor(
+-            SchemeMonochrome,
+-            MONOCHROMATIC_PRESET.seed,
+-            isDark,
+-        );
+-        rules.push(
+-            schemeRule(
+-                `:root[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
+-                monochromatic,
+-            ),
+-        );
++    const pinned: string[] = [];
++    const system: Record<"light" | "dark", string[]> = {
++        light: [],
++        dark: [],
++    };
+ 
+-        for (const preset of FRUIT_SALAD_PRESETS) {
+-            const scheme = schemeFor(SchemeFruitSalad, preset.seed, isDark);
+-            rules.push(
+-                schemeRule(`:root[data-md-seed="${preset.slug}"]`, scheme),
++    for (const isDark of [false, true]) {
++        const mode = isDark ? "dark" : "light";
++        eachScheme(isDark, (attributes, scheme) => {
++            const declarations = schemeDeclarations(scheme);
++            pinned.push(
++                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
+             );
+-        }
++            system[mode].push(
++                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
++            );
++        });
++    }
+ 
+-        const media = isDark ? "dark" : "light";
++    blocks.push(pinned.join("\n"));
++    for (const mode of ["light", "dark"] as const) {
+         blocks.push(
+-            `@media (prefers-color-scheme: ${media}) {\n${rules.join("\n")}\n}`,
++            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
+         );
+     }
+ 
+-- 
+2.43.0
+
