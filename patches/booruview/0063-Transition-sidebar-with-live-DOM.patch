@@ -1,0 +1,318 @@
+From c104c9aac0edd487c11e180d295dfc2bffc71a43 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 10:04:07 -0500
+Subject: [PATCH] Transition sidebar with live DOM
+
+---
+ client/src/components/sidebar/Sidebar.vue | 198 ++++++++++++++--------
+ 1 file changed, 131 insertions(+), 67 deletions(-)
+
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index e5937f7..695a949 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -2,6 +2,7 @@
+ import {
+     computed,
+     nextTick,
++    onMounted,
+     onUnmounted,
+     ref,
+     useTemplateRef,
+@@ -10,20 +11,23 @@ import {
+ import { useIsMobile } from "@/composable";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/styles/icon/md-gb-icon";
+-import { runViewTransition } from "@/view-transition";
+ import store from "@/store";
+ import SidebarFooter from "./footer/SidebarFooter.vue";
+ import SidebarMain from "./main/SidebarMain.vue";
+ 
+ const sidebar = useTemplateRef("sidebar");
+ const mobile = ref(useIsMobile()());
+-const isOpen = computed(() => mobile.value && !store.settings.sidebarClosed);
++const modalActive = ref(mobile.value && !store.settings.sidebarClosed);
++const opening = ref(false);
++const closing = ref(false);
++const isOpen = computed(() => mobile.value && modalActive.value);
+ const sidebarStyle = computed(() => ({ "--sidebar-width": `${store.settings.sidebarWidth}px` }));
+ let resizePointer: number | null = null;
+ let resizeStartX = 0;
+ let resizeStartWidth = 0;
+ const returnFocusTo = ref<HTMLElement | null>(null);
+ const backgroundInertStates = new Map<HTMLElement, boolean>();
++let closeFallbackTimer: number | undefined;
+ 
+ function setBackgroundInert(inert: boolean) {
+     const container = sidebar.value?.parentElement;
+@@ -85,28 +89,34 @@ function trapFocus(event: KeyboardEvent) {
+     }
+ }
+ 
++async function focusIntoModal() {
++    const active = document.activeElement;
++    const sidebarTrigger = sidebar.value?.querySelector<HTMLElement>(
++        ".sidebar-toggle",
++    );
++    returnFocusTo.value =
++        active instanceof HTMLElement &&
++        active !== document.body &&
++        active !== document.documentElement
++            ? sidebar.value?.contains(active)
++                ? sidebarTrigger ?? active
++                : active
++            : sidebarTrigger ?? null;
++
++    setBackgroundInert(true);
++    await nextTick();
++    const initialTarget =
++        sidebar.value?.querySelector<HTMLElement>(
++            ".content input:not([disabled])",
++        ) ?? sidebar.value;
++    initialTarget?.focus();
++}
++
+ watch(
+     isOpen,
+     async (opened) => {
+         if (opened) {
+-            const active = document.activeElement;
+-            const sidebarTrigger = sidebar.value?.querySelector<HTMLElement>(
+-                ".sidebar-toggle",
+-            );
+-            returnFocusTo.value =
+-                active instanceof HTMLElement && sidebar.value?.contains(active)
+-                    ? sidebarTrigger ?? active
+-                    : active instanceof HTMLElement
+-                      ? active
+-                      : sidebarTrigger ?? null;
+-
+-            setBackgroundInert(true);
+-            await nextTick();
+-            const initialTarget =
+-                sidebar.value?.querySelector<HTMLElement>(
+-                    ".content input:not([disabled])",
+-                ) ?? sidebar.value;
+-            initialTarget?.focus();
++            await focusIntoModal();
+             return;
+         }
+ 
+@@ -123,17 +133,84 @@ watch(
+     { flush: "post" },
+ );
+ 
++onMounted(() => {
++    if (isOpen.value) void focusIntoModal();
++});
++
++watch(
++    () => store.settings.sidebarClosed,
++    (closed) => {
++        if (!mobile.value) return;
++        if (closed && modalActive.value && !closing.value) closeSidebar();
++        else if (!closed && !modalActive.value) openSidebar();
++    },
++);
++
+ function toggleSidebar() {
+-    runViewTransition(sidebar.value, async () => {
+-        store.settings.sidebarClosed = !store.settings.sidebarClosed;
+-        store.saveSettings();
++    if (modalActive.value) {
++        if (closing.value) openSidebar();
++        else closeSidebar();
++    } else {
++        openSidebar();
++    }
++}
++
++function openSidebar() {
++    if (closeFallbackTimer !== undefined) {
++        window.clearTimeout(closeFallbackTimer);
++        closeFallbackTimer = undefined;
++    }
++    store.settings.sidebarClosed = false;
++    store.saveSettings();
++
++    if (modalActive.value) {
++        closing.value = false;
++        return;
++    }
++
++    modalActive.value = true;
++    closing.value = false;
++    opening.value = true;
++    void nextTick().then(() => {
++        // Establish the offscreen starting position before starting the live
++        // transform transition. The controls remain in the real DOM.
++        void sidebar.value?.offsetWidth;
++        requestAnimationFrame(() => {
++            opening.value = false;
++        });
+     });
+ }
+ 
+ function closeSidebar() {
+-    if (!mobile.value) return;
++    if (!mobile.value || !modalActive.value || closing.value) return;
+     store.settings.sidebarClosed = true;
+     store.saveSettings();
++    if (
++        opening.value ||
++        window.matchMedia("(prefers-reduced-motion: reduce)").matches
++    ) {
++        finishSidebarClose();
++        return;
++    }
++
++    closing.value = true;
++    closeFallbackTimer = window.setTimeout(finishSidebarClose, 700);
++}
++
++function finishSidebarClose() {
++    if (closeFallbackTimer !== undefined) {
++        window.clearTimeout(closeFallbackTimer);
++        closeFallbackTimer = undefined;
++    }
++    closing.value = false;
++    opening.value = false;
++    modalActive.value = false;
++}
++
++function onSidebarTransitionEnd(event: TransitionEvent) {
++    if (event.target === sidebar.value && event.propertyName === "transform" && closing.value) {
++        finishSidebarClose();
++    }
+ }
+ 
+ function resizeStart(event: PointerEvent) {
+@@ -172,7 +249,15 @@ function onKeydown(event: KeyboardEvent) {
+ }
+ 
+ function onResize() {
++    const wasMobile = mobile.value;
+     mobile.value = useIsMobile()();
++    if (wasMobile === mobile.value) return;
++
++    if (!mobile.value) {
++        finishSidebarClose();
++    } else {
++        modalActive.value = !store.settings.sidebarClosed;
++    }
+ }
+ 
+ window.addEventListener("keydown", onKeydown);
+@@ -180,6 +265,7 @@ window.addEventListener("resize", onResize);
+ onUnmounted(() => {
+     window.removeEventListener("keydown", onKeydown);
+     window.removeEventListener("resize", onResize);
++    if (closeFallbackTimer !== undefined) window.clearTimeout(closeFallbackTimer);
+ });
+ </script>
+ 
+@@ -188,19 +274,26 @@ onUnmounted(() => {
+         v-if="isOpen"
+         class="sidebar-scrim"
+         type="button"
++        tabindex="-1"
+         aria-label="Close sidebar"
+         @click="closeSidebar"
+     />
+     <header
+         ref="sidebar"
+         class="sidebar-container"
+-        :class="{ closed: mobile && store.settings.sidebarClosed, modal: isOpen }"
++        :class="{
++            closed: mobile && !modalActive,
++            modal: isOpen,
++            opening,
++            closing,
++        }"
+         :style="sidebarStyle"
+         :role="isOpen ? 'dialog' : undefined"
+         :aria-modal="isOpen ? 'true' : undefined"
+         aria-label="Sidebar"
+         :tabindex="isOpen ? -1 : undefined"
+         @keydown="trapFocus"
++        @transitionend="onSidebarTransitionEnd"
+     >
+         <div class="sidebar-content">
+         <div class="buttons">
+@@ -273,7 +366,7 @@ onUnmounted(() => {
+     @media (max-width: $mobile-width) {
+         &.modal {
+             position: fixed;
+-            inset: 0 24px 0 0;
++            inset: 0 calc(24px + env(safe-area-inset-right, 0px)) 0 0;
+             z-index: 5;
+             width: auto;
+             height: auto;
+@@ -355,52 +448,23 @@ $sidebar-btn-width: 60px;
+ <style lang="scss">
+ @import "@/assets/breakpoints";
+ 
+-// Material 3 Expressive default spatial web curve: 500ms, (0.38, 1.21, 0.22, 1).
+-@media (max-width: $mobile-width) and (prefers-reduced-motion: no-preference) {
+-    .sidebar-container .content {
+-        view-transition-name: sidebar-mobile-content;
+-    }
+-
+-    // Keep the app bar in its final position while only the panel travels.
+-    .sidebar-container::view-transition-old(root) {
+-        animation: none;
+-        display: none;
+-    }
+-    .sidebar-container::view-transition-new(root) {
+-        animation: none;
+-    }
+-    .sidebar-container::view-transition-group(sidebar-mobile-content) {
+-        animation-duration: var(
+-            --md-sys-motion-spring-default-spatial-duration
+-        );
+-        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
+-    }
+-    .sidebar-container::view-transition-old(sidebar-mobile-content) {
+-        animation: sidebar-slide-out
+-            var(--md-sys-motion-spring-default-spatial-duration)
+-            var(--md-sys-motion-spring-default-spatial) both;
+-    }
+-    .sidebar-container::view-transition-new(sidebar-mobile-content) {
+-        animation: sidebar-slide-in
+-            var(--md-sys-motion-spring-default-spatial-duration)
+-            var(--md-sys-motion-spring-default-spatial) both;
++@media (max-width: $mobile-width) {
++    .sidebar-container.modal {
++        transform: translateX(0);
++        transition: transform
++            var(--md-sys-motion-spring-default-spatial-duration, 500ms)
++            var(--md-sys-motion-spring-default-spatial, cubic-bezier(0.38, 1.21, 0.22, 1));
+     }
+-}
+ 
+-@keyframes sidebar-slide-in {
+-    from {
++    .sidebar-container.modal.opening,
++    .sidebar-container.modal.closing {
+         transform: translateX(-100%);
+     }
+-    to {
+-        transform: translateX(0);
+-    }
+ }
+-@keyframes sidebar-slide-out {
+-    from {
+-        transform: translateX(0);
+-    }
+-    to {
+-        transform: translateX(-100%);
++
++@media (prefers-reduced-motion: reduce) {
++    .sidebar-container.modal {
++        transition: none;
+     }
+ }
+ </style>
+-- 
+2.47.3
+
