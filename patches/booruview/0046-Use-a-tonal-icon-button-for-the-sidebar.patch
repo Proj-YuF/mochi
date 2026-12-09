@@ -1,0 +1,256 @@
+From 53b6797eabd4e4d97df7a182c6d65ab41321ab17 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:11:12 -0500
+Subject: [PATCH] Use a tonal icon button for the sidebar
+
+Use the Material Web GB icon button for the small sidebar toggle.
+
+Assisted-By: OpenAI
+---
+ client/src/assets/_document.scss              |  5 +-
+ client/src/components/sidebar/Sidebar.vue     | 18 ++++--
+ client/src/material-web/icon/internal/icon.ts | 32 ++++++++++
+ .../labs/gb/styles/icon/icon-element.ts       | 28 +++++++++
+ .../labs/gb/styles/icon/md-gb-icon.ts         | 17 +++++
+ .../labs/gb/styles/icon/md-icon.cssresult.ts  | 63 +++++++++++++++++++
+ 6 files changed, 156 insertions(+), 7 deletions(-)
+ create mode 100644 client/src/material-web/icon/internal/icon.ts
+ create mode 100644 client/src/material-web/labs/gb/styles/icon/icon-element.ts
+ create mode 100644 client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts
+ create mode 100644 client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
+
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 8ead696..683ee37 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -7,10 +7,13 @@
+ 
+ * {
+     box-sizing: border-box;
+-    font-family: "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
+     -webkit-tap-highlight-color: transparent;
+ }
+ 
++:where(:not(md-gb-icon)) {
++    font-family: "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
++}
++
+ html,
+ body {
+     width: 100%;
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index c3b3cd6..ce3ff14 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -1,16 +1,18 @@
+ <script setup lang="ts">
+ import { nextTick, useTemplateRef } from "vue";
++import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
++import "@/material-web/labs/gb/styles/icon/md-gb-icon";
+ import { runViewTransition } from "@/view-transition";
+ import store from "@/store";
+ import IconHeart from "~icons/bi/heart";
+-import IconList from "~icons/bi/list";
+ import IconSearch from "~icons/bi/search";
+ import SidebarFooter from "./footer/SidebarFooter.vue";
+ import SidebarMain from "./main/SidebarMain.vue";
+ 
+ const sidebar = useTemplateRef("sidebar");
+ function toggleSidebar(event: MouseEvent) {
+-    const toggle = event.currentTarget as HTMLButtonElement;
++    const toggle =
++        event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
+     runViewTransition(sidebar.value, async () => {
+         store.settings.sidebarClosed = !store.settings.sidebarClosed;
+         store.saveSettings();
+@@ -29,15 +31,19 @@ function toggleSidebar(event: MouseEvent) {
+         :class="{ closed: store.settings.sidebarClosed }"
+     >
+         <div class="buttons">
+-            <button
+-                class="btn-sidebar btn-toggle"
++            <md-gb-icon-button
++                color="tonal"
++                size="sm"
++                width="wide"
++                type="button"
+                 @click="toggleSidebar"
+                 :aria-expanded="!store.settings.sidebarClosed"
+                 aria-controls="sidebar-content"
++                aria-label="Toggle sidebar"
+                 title="Toggle sidebar"
+             >
+-                <IconList class="bi" />
+-            </button>
++                <md-gb-icon>menu</md-gb-icon>
++            </md-gb-icon-button>
+ 
+             <div class="spacing"></div>
+ 
+diff --git a/client/src/material-web/icon/internal/icon.ts b/client/src/material-web/icon/internal/icon.ts
+new file mode 100644
+index 0000000..5372145
+--- /dev/null
++++ b/client/src/material-web/icon/internal/icon.ts
+@@ -0,0 +1,32 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2022 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {html, LitElement} from 'lit';
++
++/**
++ * An icon element.
++ */
++export class Icon extends LitElement {
++  protected override render() {
++    return html`<slot></slot>`;
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    const ariaHidden = this.getAttribute('aria-hidden');
++    if (ariaHidden === 'false') {
++      // Allow the user to set `aria-hidden="false"` to create an icon that is
++      // announced by screenreaders.
++      this.removeAttribute('aria-hidden');
++      return;
++    }
++
++    // Needed for VoiceOver, which will create a "group" if the element is a
++    // sibling to other content.
++    this.setAttribute('aria-hidden', 'true');
++  }
++}
+diff --git a/client/src/material-web/labs/gb/styles/icon/icon-element.ts b/client/src/material-web/labs/gb/styles/icon/icon-element.ts
+new file mode 100644
+index 0000000..7fa2b7c
+--- /dev/null
++++ b/client/src/material-web/labs/gb/styles/icon/icon-element.ts
+@@ -0,0 +1,28 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type CSSResultOrNative} from 'lit';
++import {Icon as IconBase} from '../../../../icon/internal/icon.js';
++import {adoptStyles} from '../adopt-styles.js';
++
++import iconStyles from './md-icon.cssresult.js'; // github-only
++// import iconStyles from './md-icon.cssresult.js'; // google3-only
++
++/**
++ * A Material Design icon component.
++ */
++export class IconElement extends IconBase {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [iconStyles];
++
++  override connectedCallback() {
++    super.connectedCallback();
++    // Adopt stylesheet to ensure global CSS @property variables are registered.
++    adoptStyles(this, iconStyles);
++    this.classList.add('md-icon');
++  }
++}
+diff --git a/client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts b/client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts
+new file mode 100644
+index 0000000..20560af
+--- /dev/null
++++ b/client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts
+@@ -0,0 +1,17 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {IconElement} from './icon-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design icon component. */
++    'md-gb-icon': IconElement;
++  }
++}
++
++customElements.define('md-gb-icon', IconElement);
+diff --git a/client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts b/client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
+new file mode 100644
+index 0000000..5178f6c
+--- /dev/null
++++ b/client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
+@@ -0,0 +1,63 @@
++// Generated from labs/gb/styles/icon/md-icon.scss in material-web@46a045119726ee955824676abef18d1d7f355c4a.
++// See the README in this directory; do not edit by hand.
++import {css} from 'lit';
++
++const styles = css`/*!
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++@property --md-icon-font {
++  syntax: "<string>#";
++  inherits: true;
++  initial-value: "Material Symbols";
++}
++@property --md-icon-color {
++  syntax: "<color>";
++  inherits: true;
++  initial-value: currentColor;
++}
++@property --md-icon-size {
++  syntax: "<length-percentage>";
++  inherits: true;
++  initial-value: 24px;
++}
++@property --md-icon-opsz {
++  syntax: "<number>";
++  inherits: true;
++  initial-value: 24;
++}
++@property --md-icon-wght {
++  syntax: "<number>";
++  inherits: true;
++  initial-value: 400;
++}
++@property --md-icon-fill {
++  syntax: "<number>";
++  inherits: true;
++  initial-value: 0;
++}
++@property --md-icon-grad {
++  syntax: "<number>";
++  inherits: true;
++  initial-value: 0;
++}
++@layer md.sys.icon {
++  .md-icon,
++  :host(.md-icon) {
++    display: inline-flex;
++    place-items: center;
++    place-content: center;
++    overflow: hidden;
++    color: var(--md-icon-color);
++    fill: var(--md-icon-color);
++    aspect-ratio: 1;
++    min-width: var(--md-icon-size);
++    max-width: var(--md-icon-size);
++    font-size: var(--md-icon-size);
++    font-family: var(--md-icon-font);
++    font-variation-settings: "opsz" var(--md-icon-opsz), "wght" var(--md-icon-wght), "FILL" var(--md-icon-fill), "GRAD" var(--md-icon-grad);
++    -webkit-font-smoothing: antialiased;
++  }
++}`;
++
++export default styles;
+-- 
+2.47.3
+
