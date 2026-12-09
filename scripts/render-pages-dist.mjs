@@ -8,7 +8,7 @@
 //
 // The rendering mirrors what the API's template execution produces
 // for a logged-out visitor: strip the leading template comment, set
-// account data to null, and use the same-origin media route.
+// account data to null, and use the Booruview media CDN.
 
 import { createHash } from "node:crypto";
 import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -26,7 +26,7 @@ const indexPath = join(out, "index.html");
 let html = readFileSync(indexPath, "utf-8");
 html = html.replace(/\{\{\/\*[\s\S]*?\*\/\}\}/, "");
 html = html.replace(/\{\{\s*\.AccountData\s*\}\}/g, "null");
-html = html.replace(/"?\{\{\s*\.S3Origin\s*\}\}"?/g, '"/media"');
+html = html.replace(/"?\{\{\s*\.S3Origin\s*\}\}"?/g, '"https://media.booruview.com"');
 // The comment strip leaves blank lines before the doctype; drop them
 // so the file starts with the doctype itself.
 html = html.replace(/^\s+(?=<!doctype)/i, "");
@@ -43,6 +43,9 @@ if (html.includes("{{")) {
 html = html.replace(/<meta\b[^>]*http-equiv="Content-Security-Policy"[^>]*>/i, "");
 const scriptHashes = new Set();
 const hash = (contents) => "sha256-" + createHash("sha256").update(contents).digest("base64");
+const styleHashes = new Set(
+    [...html.matchAll(/<style\b[^>]*>([\s\S]*?)<\/style>/gi)].map((match) => hash(match[1])),
+);
 html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes, body) => {
     if (/\btype="application\/json"/i.test(attributes)) return tag;
     const source = attributes.match(/\bsrc="(\/assets\/[\w.-]+)"/i);
@@ -60,10 +63,11 @@ html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes,
 const policy = [
     "default-src 'none'",
     "script-src " + [...scriptHashes].map((value) => `'${value}'`).join(" ") + " 'strict-dynamic'",
-    "style-src 'self' 'unsafe-inline'",
+    "style-src 'self' " + [...styleHashes].map((value) => `'${value}'`).join(" "),
+    "style-src-attr 'none'",
     "font-src 'self'",
-    "img-src 'self' data: blob: https://img4.gelbooru.com",
-    "media-src 'self' blob: https://img4.gelbooru.com",
+    "img-src 'self' data: blob: https://img4.gelbooru.com https://media.booruview.com",
+    "media-src 'self' blob: https://img4.gelbooru.com https://media.booruview.com",
     "connect-src 'self'",
     "manifest-src 'self'",
     "object-src 'none'",
