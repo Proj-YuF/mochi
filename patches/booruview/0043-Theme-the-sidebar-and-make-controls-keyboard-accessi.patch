@@ -1,4 +1,4 @@
-From 5211a836d517e0d6e8d4e6e71174efa3d0749112 Mon Sep 17 00:00:00 2001
+From affdbeb5d47132051757714183a508580c78b4ff Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:24:23 -0500
 Subject: [PATCH] Theme the sidebar and make controls keyboard accessible
@@ -8,6 +8,7 @@ viewer. Keep tab placement stable, animate scoped panel changes,
 and provide keyboard navigation for pickers and command menus.
 Use native dialogs to contain focus and restore the opener. Keep
 theme controls compatible with strict Content Security Policy.
+
 
 Assisted-By: OpenAI
 ---
