@@ -1,4 +1,4 @@
-From 8da11e6c762b5567f917c3e47f80e14119efe232 Mon Sep 17 00:00:00 2001
+From e3982bfce226cc0e0c206271fc8acbd113b8edb2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:29:34 +0000
 Subject: [PATCH] Fill the settings panel's width with its cards
@@ -69,5 +69,5 @@ index 8d9dd1c..6fb3eb7 100644
  
  .input-group-disabled label {
 -- 
-2.43.0
+2.47.3
 

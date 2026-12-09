@@ -1,4 +1,4 @@
-From aa29a140662cf008c7f9dfd2ba39e7753808b47f Mon Sep 17 00:00:00 2001
+From 5fcd84d8d630c677632180670476640e36736fc7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 20:18:06 +0000
 Subject: [PATCH] Align the last menu group's corner values
@@ -31,5 +31,5 @@ index 0746f9b..7e7ae63 100644
  
  @mixin md-menu-group-only {
 -- 
-2.43.0
+2.47.3
 

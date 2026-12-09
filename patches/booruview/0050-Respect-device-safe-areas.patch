@@ -1,4 +1,4 @@
-From 7d9fed9b411df2ec68e64c41f06913c59a39f26a Mon Sep 17 00:00:00 2001
+From 6ccf9282a7f86e43ba100236e834168872982290 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:07:39 -0500
 Subject: [PATCH] Respect device safe areas
@@ -7,7 +7,6 @@ Keep app controls visible near screen cutouts and resize the layout when the on-
 
 Change-Id: I91c21bd7de005bed8838c4ccdef2f1f93cd28f7b
 
-Assisted-By: OpenAI
 ---
  client/index.html  | 2 +-
  client/src/App.vue | 2 ++

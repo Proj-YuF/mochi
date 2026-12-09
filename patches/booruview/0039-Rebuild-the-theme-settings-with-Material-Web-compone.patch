@@ -1,4 +1,4 @@
-From 151ef0f13e4774fd870f533f330e133f8d8b97e7 Mon Sep 17 00:00:00 2001
+From b781879588e7c8c8d043f0b7b2e78fb6b38a5919 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:56:37 +0000
 Subject: [PATCH] Rebuild the theme settings with Material Web components
@@ -9991,5 +9991,5 @@ index 6063b27..4561432 100644
          vueDevTools(),
          Icons({ compiler: "vue3" }),
 -- 
-2.43.0
+2.47.3
 

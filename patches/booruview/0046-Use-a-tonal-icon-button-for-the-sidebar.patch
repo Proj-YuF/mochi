@@ -1,11 +1,10 @@
-From 53b6797eabd4e4d97df7a182c6d65ab41321ab17 Mon Sep 17 00:00:00 2001
+From fa7b9b831a411640c35113dd846900d4f9d9dd2c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:11:12 -0500
 Subject: [PATCH] Use a tonal icon button for the sidebar
 
 Use the Material Web GB icon button for the small sidebar toggle.
 
-Assisted-By: OpenAI
 ---
  client/src/assets/_document.scss              |  5 +-
  client/src/components/sidebar/Sidebar.vue     | 18 ++++--

@@ -1,4 +1,4 @@
-From 9790f722682f7f342e55d17b9ed3ad4f5fab427e Mon Sep 17 00:00:00 2001
+From bf78778990dedf6b919f137222985e0a7f448890 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:56:23 +0000
 Subject: [PATCH] Use Material 3 dialog styles for the modals
@@ -206,5 +206,5 @@ index 5a25bd1..4f1aa3b 100644
  }
  
 -- 
-2.43.0
+2.47.3
 

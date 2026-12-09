@@ -1,4 +1,4 @@
-From d2a4f2b7652bdcb70503069419b30c82e3899884 Mon Sep 17 00:00:00 2001
+From 5e4d4cdacdd832f9d9d975079cc4fdca05be9d87 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:55:49 +0000
 Subject: [PATCH] Recompute the freeform colors when the mode changes
@@ -225,5 +225,5 @@ index 1bd687a..85a7b6e 100644
  
  export function selectCustom(
 -- 
-2.43.0
+2.47.3
 

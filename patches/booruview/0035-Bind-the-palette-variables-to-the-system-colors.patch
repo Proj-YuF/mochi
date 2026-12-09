@@ -1,4 +1,4 @@
-From cc2664008ea9a240aa0b594dd98bb7d085cd0688 Mon Sep 17 00:00:00 2001
+From ff93b7c79a3a9c0d905d68e1944b5a7ddfc8c4ef Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:40:18 +0000
 Subject: [PATCH] Bind the palette variables to the system colors
@@ -309,5 +309,5 @@ index 98f472f..83d3a33 100644
  }
  
 -- 
-2.43.0
+2.47.3
 

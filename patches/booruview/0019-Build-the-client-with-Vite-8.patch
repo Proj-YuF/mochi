@@ -1,4 +1,4 @@
-From 3b23a43552fdccc2916cede4500853ccc7e0bf3e Mon Sep 17 00:00:00 2001
+From 9ae9e816bd20f9fdf2762250340bc3c7f7233697 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:33:06 +0000
 Subject: [PATCH] Build the client with Vite 8
@@ -2625,5 +2625,5 @@ index af153ed..6063b27 100644
  // https://vite.dev/config/
  export default defineConfig({
 -- 
-2.43.0
+2.47.3
 

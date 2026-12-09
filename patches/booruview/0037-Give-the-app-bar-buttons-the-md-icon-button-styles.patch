@@ -1,4 +1,4 @@
-From f5aad00a9f62b2eba1e07e3a9879544136f121d4 Mon Sep 17 00:00:00 2001
+From 955d19218263d71470758c473cbecc6f0509756c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:47:37 +0000
 Subject: [PATCH] Give the app bar buttons the md icon button styles
@@ -173,5 +173,5 @@ index 50d7bad..cca1964 100644
  
  @media (min-width: $mobile-width) {
 -- 
-2.43.0
+2.47.3
 

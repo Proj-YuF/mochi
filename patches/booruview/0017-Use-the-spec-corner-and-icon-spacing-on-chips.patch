@@ -1,4 +1,4 @@
-From cb486bd29d22ac16bf376ded9936413bf6e66902 Mon Sep 17 00:00:00 2001
+From 865012e141c1a32ff3649ceea6d61b5aa4e28e2c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:15:51 +0000
 Subject: [PATCH] Use the spec corner and icon spacing on chips
@@ -97,5 +97,5 @@ index 349f986..b624e24 100644
  
      it("shrinks the leading padding when the chip has a leading icon", () => {
 -- 
-2.43.0
+2.47.3
 

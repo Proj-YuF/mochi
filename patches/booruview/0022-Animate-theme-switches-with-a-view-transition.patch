@@ -1,4 +1,4 @@
-From 6207c7a372fa8f9d826c9c605271b5e2d4c79b99 Mon Sep 17 00:00:00 2001
+From 73c5102710605bd83c11fea98b379c944dc050ee Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:54:45 +0000
 Subject: [PATCH] Animate theme switches with a view transition
@@ -25,7 +25,7 @@ Change-Id: I2fa1b2ad408221fc03d30eeebca6a1b7b5e2c915
  create mode 100644 client/src/assets/_md-view-transition.scss
 
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index f6210e3..9229453 100644
+index b9002ba..3b981b6 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
 @@ -4,6 +4,7 @@
@@ -251,5 +251,5 @@ index 1bd687a..e6731aa 100644
      vars: Record<string, string>,
      root: HTMLElement = document.documentElement,
 -- 
-2.43.0
+2.47.3
 

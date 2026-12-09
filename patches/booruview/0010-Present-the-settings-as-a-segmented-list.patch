@@ -1,7 +1,7 @@
-From 2198c21313916f7480d0886df7ae881a62c0aeec Mon Sep 17 00:00:00 2001
+From 82ffbf55a088f81f74a8f99c8a6b02fe72a7e967 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:14:37 +0000
-Subject: [PATCH 10/10] Present the settings as a segmented list
+Subject: [PATCH] Present the settings as a segmented list
 
 Group each settings section's rows as segmented list
 items from labs/gb's list tokens: separate surface
@@ -915,5 +915,5 @@ index 4b6ce7e..577e63b 100644
      margin-top: 0.4rem;
  }
 -- 
-2.43.0
+2.47.3
 

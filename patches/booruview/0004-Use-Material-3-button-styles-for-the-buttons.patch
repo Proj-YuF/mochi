@@ -1,7 +1,7 @@
-From e0ada11f7622ee43c46639ae64ea198870a0b191 Mon Sep 17 00:00:00 2001
+From d5607a8b2d4704d76473d830310895b6f72a9002 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:12:47 +0000
-Subject: [PATCH 04/10] Use Material 3 button styles for the buttons
+Subject: [PATCH] Use Material 3 button styles for the buttons
 
 Port labs/gb's button tokens and base styles onto the
 client's button classes: filled, tonal, outlined, and
@@ -560,5 +560,5 @@ index be54d3b..60d55ee 100644
          color: $color-primary-light;
  
 -- 
-2.43.0
+2.47.3
 

@@ -1,4 +1,4 @@
-From e62b6897dc7c049f795e0becf3217db0b4abf75b Mon Sep 17 00:00:00 2001
+From 6a64ec59766af0aed63fb576d327686c9214fdf0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:23:43 -0500
 Subject: [PATCH] Animate tag selection and wrapping
@@ -7,7 +7,6 @@ Capture the tag list with a scoped view transition so selected chips and their n
 
 Change-Id: I954cedc13691b9ed793186139618670d57c38b3d
 
-Assisted-By: OpenAI
 ---
  client/src/components/tag-chip/Chip.test.ts | 155 ++++++++++++++------
  client/src/components/tag-chip/Chip.vue     | 102 +++++++++----

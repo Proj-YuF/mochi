@@ -1,7 +1,7 @@
-From 344b66251a02670335d2ff7dd69ae32197593c19 Mon Sep 17 00:00:00 2001
+From 3e06a7503be7a84ce931b63e8e040c73133cf852 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:13:54 +0000
-Subject: [PATCH 07/10] Use Material 3 card styles for cards and panels
+Subject: [PATCH] Use Material 3 card styles for cards and panels
 
 Port labs/gb's filled and elevated card styles onto the
 client's panels: filled cards for the settings, help, and
@@ -467,5 +467,5 @@ index b57e241..91a7392 100644
  }
  </style>
 -- 
-2.43.0
+2.47.3
 

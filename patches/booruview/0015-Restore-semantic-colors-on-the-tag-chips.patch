@@ -1,4 +1,4 @@
-From a0248be52ddf0b227b22a757277908adf0800e97 Mon Sep 17 00:00:00 2001
+From edd5a49a12348f61970d348a01127fd1a52041d8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 17:53:02 +0000
 Subject: [PATCH] Restore semantic colors on the tag chips
@@ -415,5 +415,5 @@ index f591692..240b634 100644
  }
  
 -- 
-2.43.0
+2.47.3
 

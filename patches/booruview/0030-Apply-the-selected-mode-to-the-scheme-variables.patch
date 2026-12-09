@@ -1,4 +1,4 @@
-From e4e83e7f2362183e852622cdadbadf0191e5e827 Mon Sep 17 00:00:00 2001
+From 025ad5885c51aa87491e4deca1386e82aecda340 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:20:39 +0000
 Subject: [PATCH] Apply the selected mode to the scheme variables
@@ -258,5 +258,5 @@ index 395589d..d212c48 100644
      }
  
 -- 
-2.43.0
+2.47.3
 

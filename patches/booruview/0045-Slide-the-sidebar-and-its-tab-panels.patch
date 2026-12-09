@@ -1,11 +1,10 @@
-From 02e5586401fca86079364c4ea0fa4e067889d267 Mon Sep 17 00:00:00 2001
+From 57856a227fa827eb1c5771386e611740bd248192 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:09:54 -0500
 Subject: [PATCH] Slide the sidebar and its tab panels
 
 Use the Material 3 Expressive default spatial timing for scoped sidebar and tab panel transitions.
 
-Assisted-By: OpenAI
 ---
  client/src/assets/_md-sys-tokens.scss         |  5 ++
  client/src/components/sidebar/Sidebar.vue     | 53 +++++++++++++++++++
@@ -90,7 +89,7 @@ index 6f54caf..c3b3cd6 100644
 +}
 +</style>
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index c28d8e5..8e36793 100644
+index 32abf95..40d6e86 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
 @@ -228,3 +228,41 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);

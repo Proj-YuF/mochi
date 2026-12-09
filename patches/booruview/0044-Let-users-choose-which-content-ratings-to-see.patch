@@ -1,11 +1,10 @@
-From a0147b0becb21ea15f03b21ebd73e5b23d7724c1 Mon Sep 17 00:00:00 2001
+From 46cc298aa34c43e0acec3f15415d153aea96021e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:58:13 -0500
 Subject: [PATCH] Let users choose which content ratings to see
 
 Ask for content ratings before a new browser loads results. Store unchecked ratings in the blacklist and let readers revise the selection in Settings.
 
-Assisted-By: OpenAI
 ---
  client/src/assets/_md-sys-tokens.scss         |   8 +
  client/src/assets/material-symbols.woff2      | Bin 0 -> 1304 bytes

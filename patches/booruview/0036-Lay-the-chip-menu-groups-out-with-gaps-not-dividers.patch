@@ -1,4 +1,4 @@
-From e45be5cd30fc460db24cd009e9761356430e1228 Mon Sep 17 00:00:00 2001
+From de8baa98d26672b1663c2bc4cffec6b29fbc744a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:45:13 +0000
 Subject: [PATCH] Lay the chip menu groups out with gaps, not dividers
@@ -559,5 +559,5 @@ index de68149..8941bf5 100644
  
  <style lang="scss" scoped>
 -- 
-2.43.0
+2.47.3
 

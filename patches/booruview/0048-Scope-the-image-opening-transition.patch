@@ -1,4 +1,4 @@
-From 3b9071e8bd19fe8704eee989c8efe54e4704edf8 Mon Sep 17 00:00:00 2001
+From 55e365a3a2a0c30c97819936a71e574e37bc1dfb Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:10:51 -0500
 Subject: [PATCH] Scope the image opening transition
@@ -7,7 +7,6 @@ Keep the image transition inside the viewer and use the expressive slow spatial 
 
 Change-Id: I3f00f32d55fb24b34fd9d8b23516645a1b268ace
 
-Assisted-By: OpenAI
 ---
  client/src/assets/_md-sys-tokens.scss                |  2 ++
  client/src/components/PostContent.vue                | 12 ++++++++----

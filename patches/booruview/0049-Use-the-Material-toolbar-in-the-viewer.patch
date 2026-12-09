@@ -1,4 +1,4 @@
-From cb7a5941bb8c8e833e30631f932a2f36708d41ea Mon Sep 17 00:00:00 2001
+From 419cc411ee95d00978c0a6969774ed8af10046e5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:07:32 -0500
 Subject: [PATCH] Use the Material toolbar in the viewer
@@ -8,7 +8,6 @@ placement and safe areas. Provide keyboard navigation when focus
 groups are unavailable.
 
 Change-Id: I13fa96a3ce9fd5b4f02a199f2d3ab7cef2ca76a1
-Assisted-By: OpenAI
 ---
  .../fullscreen-view/FullscreenView.test.ts    |  55 ++-
  .../fullscreen-view/FullscreenView.vue        | 230 ++++++-------

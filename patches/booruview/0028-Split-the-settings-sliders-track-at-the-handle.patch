@@ -1,7 +1,7 @@
-From dd7fd97ec24cec8b5032b258a7f8a18f18ee715f Mon Sep 17 00:00:00 2001
+From 9c79b1821fcb3efff17527d42618ddeb825b3d0b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:58:22 +0000
-Subject: [PATCH 3/4] Split the settings sliders' track at the handle
+Subject: [PATCH] Split the settings sliders' track at the handle
 
 The native range port painted one uniform inactive rail
 behind the handle, so the primary handle read as a bar
@@ -210,5 +210,5 @@ index 450ccd0..8d9dd1c 100644
                      />
                      <span class="value">{{
 -- 
-2.43.0
+2.47.3
 

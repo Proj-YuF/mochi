@@ -1,4 +1,4 @@
-From 372a93bac7b59b5dc2aada70cbf0f515eda4bca3 Mon Sep 17 00:00:00 2001
+From 4ef6478c5b4812227e2cb3cbe783093415e4e09e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:57:54 +0000
 Subject: [PATCH] Use Material 3 menu styles for the dropdown menus
@@ -276,5 +276,5 @@ index 8b83572..5073e85 100644
  
      &:not(:last-of-type),
 -- 
-2.43.0
+2.47.3
 

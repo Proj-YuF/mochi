@@ -1,7 +1,7 @@
-From 23af517ac28279d326b5babfff40c2474090a6ca Mon Sep 17 00:00:00 2001
+From b3e006bff0e42e14d9bb19541ec2556bd52e84fd Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:57:37 +0000
-Subject: [PATCH 2/4] Ripple a label's control instead of the label
+Subject: [PATCH] Ripple a label's control instead of the label
 
 The settings switch rows are <label> elements wrapping a
 checkbox and the row's text. The delegated handler matched
@@ -140,5 +140,5 @@ index 8cff941..5a71886 100644
          target.style.setProperty("--ripple-y", `${y * 100}%`);
  
 -- 
-2.43.0
+2.47.3
 

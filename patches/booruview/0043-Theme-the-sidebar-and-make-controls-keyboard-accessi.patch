@@ -1,4 +1,4 @@
-From 5211a836d517e0d6e8d4e6e71174efa3d0749112 Mon Sep 17 00:00:00 2001
+From affdbeb5d47132051757714183a508580c78b4ff Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:24:23 -0500
 Subject: [PATCH] Theme the sidebar and make controls keyboard accessible
@@ -10,7 +10,6 @@ Use native dialogs to contain focus and restore the opener. Keep
 theme controls compatible with strict Content Security Policy.
 
 Change-Id: I0a9347eb4f1d54588dc938387e66f93a1b45005e
-Assisted-By: OpenAI
 ---
  client/index.html                             |   2 +-
  client/src/assets/_form.scss                  |   6 +-

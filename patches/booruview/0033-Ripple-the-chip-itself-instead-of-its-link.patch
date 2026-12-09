@@ -1,4 +1,4 @@
-From 941932fe0a2a900585777d987c4949ac9b41a892 Mon Sep 17 00:00:00 2001
+From 2a2e0e098c5da0d836521c70aea9a5fff38272a2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 19:42:41 +0000
 Subject: [PATCH] Ripple the chip itself instead of its link
@@ -26,10 +26,10 @@ Change-Id: I1d4103787e4c42b40d69992d07960077871dccc2
  2 files changed, 16 insertions(+), 1 deletion(-)
 
 diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
-index 61adf20..1a84bef 100644
+index ebb9a78..37f4ea9 100644
 --- a/client/src/components/tag-chip/Chip.test.ts
 +++ b/client/src/components/tag-chip/Chip.test.ts
-@@ -174,6 +174,21 @@ describe("the chip stylesheet", () => {
+@@ -194,6 +194,21 @@ describe("the chip stylesheet", () => {
          expect(chip).toContain("--gap-horizontal: 0px");
      });
  
@@ -52,10 +52,10 @@ index 61adf20..1a84bef 100644
          expect(mixinBody(mdChipScss, "md-chip-with-leading-icon")).toContain(
              "--padding-leading: var(--md-sys-space-100)",
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index a477b24..eed1a96 100644
+index dd1e26b..e351fd9 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
-@@ -135,7 +135,7 @@ onMounted(() => {
+@@ -137,7 +137,7 @@ onMounted(() => {
  
  <template>
      <a :href="openInNewTabLink" target="_blank" @click="onClickLink">
@@ -65,5 +65,5 @@ index a477b24..eed1a96 100644
                  ><IconCheckLg
                      class="bi"
 -- 
-2.43.0
+2.47.3
 

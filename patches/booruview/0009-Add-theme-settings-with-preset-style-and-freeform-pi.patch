@@ -1,8 +1,7 @@
-From e93a4a1daee7b2a6e2fb35534fbf69b213443d28 Mon Sep 17 00:00:00 2001
+From 3b8381bffa9018cdc9358c2971b4be77e9891b4c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:14:31 +0000
-Subject: [PATCH 09/10] Add theme settings with preset, style, and freeform
- pickers
+Subject: [PATCH] Add theme settings with preset, style, and freeform pickers
 
 Add a theme section at the top of the settings tab: a row
 of preset circles whose previews follow ThemePicker's
@@ -2274,5 +2273,5 @@ index 0000000..fffc1a6
 +    return schemeVars(buildCustomScheme(hueSeedArgb(hue), style, isDark));
 +}
 -- 
-2.43.0
+2.47.3
 

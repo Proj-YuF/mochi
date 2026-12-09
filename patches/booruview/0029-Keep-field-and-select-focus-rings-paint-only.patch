@@ -1,7 +1,7 @@
-From d3856a55ddcf9a1b3667a9b7ee74d449fa415081 Mon Sep 17 00:00:00 2001
+From b7cf86584bfdcfc26ef9b3916326aadf76a0affa Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:58:35 +0000
-Subject: [PATCH 4/4] Keep field and select focus rings paint-only
+Subject: [PATCH] Keep field and select focus rings paint-only
 
 Focusing a text field widened its border from 1px to 3px
 (--outline-width in md-field-focus; the native select in
@@ -20,10 +20,10 @@ Change-Id: I7d826acb98f537408e3a7e372b430551eeea9eab
  3 files changed, 19 insertions(+), 2 deletions(-)
 
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index f6210e3..863e678 100644
+index 3b981b6..83925d2 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
-@@ -86,7 +86,9 @@ select {
+@@ -88,7 +88,9 @@ select {
  
      &:focus {
          border-color: var(--md-sys-color-primary);
@@ -81,5 +81,5 @@ index b2ac782..adcba87 100644
      it("splits the track at the handle from the gb tokens", () => {
          expect(mixinBody(mdFormScss, "md-slider-root")).toContain(
 -- 
-2.43.0
+2.47.3
 

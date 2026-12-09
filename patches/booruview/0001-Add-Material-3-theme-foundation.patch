@@ -1,7 +1,7 @@
-From 091e7e056cc941b073ebac8da6b4f9212585f671 Mon Sep 17 00:00:00 2001
+From 3afd1e5fcae98ae209f4ac499c7b3c099f5d78bf Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 16:10:09 +0000
-Subject: [PATCH 01/10] Add Material 3 theme foundation
+Subject: [PATCH] Add Material 3 theme foundation
 
 Add material-color-utilities 0.4.0 as a runtime dependency,
 with a pnpm patch that fixes its extensionless ESM imports,
@@ -1361,5 +1361,5 @@ index ad60013..1906928 100644
          alias: {
              "@": fileURLToPath(new URL("./src", import.meta.url)),
 -- 
-2.43.0
+2.47.3
 
