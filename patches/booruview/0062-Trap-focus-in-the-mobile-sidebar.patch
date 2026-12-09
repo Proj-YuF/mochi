@@ -1,0 +1,176 @@
+From 69e6a89ad987049b8fa069d1942a560ddb513d66 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 10:04:07 -0500
+Subject: [PATCH] Trap focus in the mobile sidebar
+
+---
+ client/src/components/sidebar/Sidebar.vue | 124 ++++++++++++++++++++--
+ 1 file changed, 113 insertions(+), 11 deletions(-)
+
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 93d51ae..e5937f7 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -1,5 +1,12 @@
+ <script setup lang="ts">
+-import { computed, nextTick, onUnmounted, ref, useTemplateRef } from "vue";
++import {
++    computed,
++    nextTick,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import { useIsMobile } from "@/composable";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/styles/icon/md-gb-icon";
+@@ -15,26 +22,118 @@ const sidebarStyle = computed(() => ({ "--sidebar-width": `${store.settings.side
+ let resizePointer: number | null = null;
+ let resizeStartX = 0;
+ let resizeStartWidth = 0;
++const returnFocusTo = ref<HTMLElement | null>(null);
++const backgroundInertStates = new Map<HTMLElement, boolean>();
++
++function setBackgroundInert(inert: boolean) {
++    const container = sidebar.value?.parentElement;
++    if (!container) return;
++
++    if (inert) {
++        for (const child of container.children) {
++            if (!(child instanceof HTMLElement) || child === sidebar.value) {
++                continue;
++            }
++            if (child.classList.contains("sidebar-scrim")) continue;
++            if (!backgroundInertStates.has(child)) {
++                backgroundInertStates.set(child, child.inert);
++            }
++            child.inert = true;
++        }
++        return;
++    }
++
++    for (const [element, wasInert] of backgroundInertStates) {
++        if (element.isConnected) element.inert = wasInert;
++    }
++    backgroundInertStates.clear();
++}
++
++function focusableElements() {
++    if (!sidebar.value) return [];
++    return Array.from(
++        sidebar.value.querySelectorAll<HTMLElement>(
++            'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), md-gb-icon-button',
++        ),
++    ).filter(
++        (element) =>
++            !element.closest('[inert], [aria-hidden="true"]') &&
++            getComputedStyle(element).visibility !== "hidden" &&
++            element.getClientRects().length > 0,
++    );
++}
++
++function trapFocus(event: KeyboardEvent) {
++    if (!isOpen.value || event.key !== "Tab") return;
++
++    const focusable = focusableElements();
++    if (focusable.length === 0) {
++        event.preventDefault();
++        sidebar.value?.focus();
++        return;
++    }
+ 
+-function toggleSidebar(event: MouseEvent) {
+-    const toggle =
+-        event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
++    const first = focusable[0];
++    const last = focusable[focusable.length - 1];
++    const active = document.activeElement;
++    if (event.shiftKey && (active === first || !sidebar.value?.contains(active))) {
++        event.preventDefault();
++        last.focus();
++    } else if (!event.shiftKey && (active === last || !sidebar.value?.contains(active))) {
++        event.preventDefault();
++        first.focus();
++    }
++}
++
++watch(
++    isOpen,
++    async (opened) => {
++        if (opened) {
++            const active = document.activeElement;
++            const sidebarTrigger = sidebar.value?.querySelector<HTMLElement>(
++                ".sidebar-toggle",
++            );
++            returnFocusTo.value =
++                active instanceof HTMLElement && sidebar.value?.contains(active)
++                    ? sidebarTrigger ?? active
++                    : active instanceof HTMLElement
++                      ? active
++                      : sidebarTrigger ?? null;
++
++            setBackgroundInert(true);
++            await nextTick();
++            const initialTarget =
++                sidebar.value?.querySelector<HTMLElement>(
++                    ".content input:not([disabled])",
++                ) ?? sidebar.value;
++            initialTarget?.focus();
++            return;
++        }
++
++        setBackgroundInert(false);
++        await nextTick();
++        const target = returnFocusTo.value;
++        returnFocusTo.value = null;
++        if (target?.isConnected) {
++            target.focus();
++        } else {
++            sidebar.value?.querySelector<HTMLElement>(".sidebar-toggle")?.focus();
++        }
++    },
++    { flush: "post" },
++);
++
++function toggleSidebar() {
+     runViewTransition(sidebar.value, async () => {
+         store.settings.sidebarClosed = !store.settings.sidebarClosed;
+         store.saveSettings();
+-        if (event.detail === 0) {
+-            await nextTick();
+-            toggle.focus();
+-        }
+     });
+ }
+ 
+-async function closeSidebar() {
++function closeSidebar() {
+     if (!mobile.value) return;
+     store.settings.sidebarClosed = true;
+     store.saveSettings();
+-    await nextTick();
+-    sidebar.value?.querySelector<HTMLElement>("md-gb-icon-button")?.focus();
+ }
+ 
+ function resizeStart(event: PointerEvent) {
+@@ -100,6 +199,8 @@ onUnmounted(() => {
+         :role="isOpen ? 'dialog' : undefined"
+         :aria-modal="isOpen ? 'true' : undefined"
+         aria-label="Sidebar"
++        :tabindex="isOpen ? -1 : undefined"
++        @keydown="trapFocus"
+     >
+         <div class="sidebar-content">
+         <div class="buttons">
+@@ -109,6 +210,7 @@ onUnmounted(() => {
+                 size="sm"
+                 width="wide"
+                 type="button"
++                class="sidebar-toggle"
+                 @click="toggleSidebar"
+                 :aria-expanded="!store.settings.sidebarClosed"
+                 aria-controls="sidebar-content"
+-- 
+2.47.3
+
