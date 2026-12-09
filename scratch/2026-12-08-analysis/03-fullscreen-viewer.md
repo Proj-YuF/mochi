@@ -27,4 +27,8 @@ Scope gesture policy to image manipulation. Preserve image zoom, pan, tap naviga
 
 Sources: `patches/booruview/0049-Use-the-Material-toolbar-in-the-viewer.patch`, upstream `FullscreenView.vue`, `ContentTab.vue`, `composable.ts`, and `store.ts` at the pinned revision.
 
+## Fine-pointer edge clicks
+
+Clicking the left or right of the fullscreen viewer with a fine pointer should dismiss the viewer. Current hidden left/right regions navigate posts when `enableClickImageToChange` is enabled; image clicks can be forwarded to those regions. Replace or adapt that behavior for fine pointers without breaking touch gestures, pan/zoom, toolbar controls, or explicit previous/next actions. Test clicks versus drags and both settings states.
+
 </details>

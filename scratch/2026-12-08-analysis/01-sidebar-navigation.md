@@ -27,4 +27,16 @@ Mixin specifies 64px minimum height and 4px inline edge padding. Leading control
 
 Sources: `patches/booruview/0043-Theme-the-sidebar-and-make-controls-keyboard-accessi.patch`, `0045-Slide-the-sidebar-and-its-tab-panels.patch`, `0021-Style-the-top-bar-as-a-Material-3-app-bar.patch`.
 
+## Desktop sidebar sizing
+
+Keep the sidebar always expanded on large screens. Remove desktop collapse behavior. Make its width resizable and persistent, with reasonable bounds and keyboard-accessible resizing. Keep mobile modal behavior separate.
+
+## Home screen
+
+Add a recent posts view to the home screen. Turn existing home links into clickable cards. Preserve routes, labels, keyboard access, and focus. Clarify data loading, empty states, and how recent posts interact with content filters during implementation.
+
+## Grid width
+
+Lower the default Max Column Width from 400px to 390px. Preserve existing user-selected values unless a migration is explicitly chosen. The default is `columnWidth: 400` in upstream `store.ts`; grid sizing uses it in `PostContainer.vue`.
+
 </details>

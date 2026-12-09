@@ -27,4 +27,12 @@ The dropdown's generic menu surface defaults to `surface-container-low`; its tab
 
 Sources: patches `0003`, `0004`, `0007`, `0008`, and `0011` under `patches/booruview/`; composed `SearchForm.vue`, `QuickTagsButton.vue`, and `SearchFooterButtons.vue`.
 
+## Default and mandatory blacklists
+
+Always exclude posts tagged `real_life`, with no opt-in or opt-out. Treat this as a mandatory product rule, not an editable ordinary blacklist entry. Enforce it across search, recent posts, favorites, direct post access, and any other display paths; investigate upstream tag completeness and server/API enforcement. The stated legal reason is a product requirement, not a verified legal conclusion.
+
+Enable the existing controversial/extreme tag blacklist by default. Offer an opt-out in the content-level dialog. Add a persisted setting and migration/default behavior for existing users, including account and local storage paths. Preserve explicit choices after migration. Avoid overwriting other blacklist entries.
+
+Current `defaultNSFWBlacklist()` contains `all_the_way_through`, `guro`, `loli`, `rape`, `scat`, `shota`, `torture`, and `vomit`. The existing settings blacklist presents this as an optional selection. Content ratings are stored as blacklist entries. Check interactions between these mechanisms and filtering before implementation. User-facing prose requires user review.
+
 </details>
