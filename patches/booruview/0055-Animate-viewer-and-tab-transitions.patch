@@ -1,0 +1,496 @@
+From a87d1641f562151ca137c80d09d7d5e2cc48f092 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 09:57:57 -0500
+Subject: [PATCH] Animate viewer and tab transitions
+
+---
+ client/src/components/PostContent.vue         | 101 +++++++-------
+ client/src/components/ProgressiveImage.vue    |   3 +-
+ .../components/fullscreen-view/ContentTab.vue |  15 +--
+ .../sidebar/footer/SidebarFooter.vue          | 127 +++++++++---------
+ .../components/sidebar/main/SidebarMain.vue   |  55 +++++++-
+ client/src/store.ts                           |   4 +
+ 6 files changed, 171 insertions(+), 134 deletions(-)
+
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 01777d6..5004d77 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -1,7 +1,6 @@
+ <script setup lang="ts">
+ import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
+-import { runViewTransition } from "@/view-transition";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
+ import IconCrop from "~icons/bi/crop";
+@@ -52,59 +51,65 @@ const content = computed<{
+ 
+ const showImage = ref(false);
+ const containerRef = useTemplateRef("container");
++let openingAnimation: Animation | undefined;
++let openingRequest = 0;
+ 
+-function openPost() {
++async function openPost() {
++    openingAnimation?.cancel();
++    const request = ++openingRequest;
+     const source = containerRef.value?.querySelector("img");
+-    const scope = containerRef.value?.closest<HTMLElement>(".app");
+-    const open = () => {
++    const reducedMotion = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
++    if (!source?.naturalWidth || isVideo.value || reducedMotion) {
++        store.openingPostPreview = false;
+         store.fullscreenPostIndex = index;
+-    };
+-    if (
+-        !source?.naturalWidth ||
+-        isVideo.value ||
+-        !scope ||
+-        !("startViewTransition" in scope) ||
+-        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+-    ) {
+-        open();
+         return;
+     }
+ 
+-    const name = "opened-post";
+-    source.style.viewTransitionName = name;
+-    const transition = runViewTransition(scope as HTMLElement & {
+-        startViewTransition: Document["startViewTransition"];
+-    }, async () => {
+-        source.style.viewTransitionName = "";
+-        open();
+-        scope.classList.add("opening-post");
+-        await nextTick();
+-        const destination = document.querySelector<HTMLImageElement>(
+-            "img.fullscreen-content",
+-        );
+-        if (!destination?.getAttribute("src")) {
+-            // A cold image should open normally if its snapshot is not ready.
+-            transition?.skipTransition();
+-            return;
+-        }
+-        let timeout: number | undefined;
+-        try {
+-            const decoded = await Promise.race([
+-                destination.decode().then(() => true, () => false),
+-                new Promise<false>((resolve) => {
+-                    timeout = window.setTimeout(() => resolve(false), 80);
+-                }),
+-            ]);
+-            if (!decoded) transition?.skipTransition();
+-        } finally {
+-            window.clearTimeout(timeout);
++    const sourceRect = source.getBoundingClientRect();
++    store.openingPostPreview = true;
++    store.fullscreenPostIndex = index;
++    await nextTick();
++
++    const destination = document.querySelector<HTMLImageElement>(
++        ".fullscreen-viewer img.fullscreen-content",
++    );
++    if (!destination?.getAttribute("src")) {
++        if (request === openingRequest) store.openingPostPreview = false;
++        return;
++    }
++
++    const destinationRect = destination.getBoundingClientRect();
++    if (!destinationRect.width || !destinationRect.height || !destination.animate) {
++        if (request === openingRequest) store.openingPostPreview = false;
++        return;
++    }
++    const scaleX = sourceRect.width / destinationRect.width;
++    const scaleY = sourceRect.height / destinationRect.height;
++    const translateX = sourceRect.left - destinationRect.left;
++    const translateY = sourceRect.top - destinationRect.top;
++    openingAnimation = destination.animate(
++        [
++            {
++                transformOrigin: "top left",
++                transform: `translate(${translateX}px, ${translateY}px) scale(${scaleX}, ${scaleY})`,
++            },
++            { transformOrigin: "top left", transform: "none" },
++        ],
++        {
++            duration: 650,
++            easing: "cubic-bezier(0.39, 1.29, 0.35, 0.98)",
++        },
++    );
++    try {
++        await openingAnimation.finished;
++    } catch {
++        // A cancelled open should not strand the low resolution preview.
++    } finally {
++        if (request === openingRequest) {
++            store.openingPostPreview = false;
++            openingAnimation = undefined;
+         }
+-    });
+-    void transition?.finished
+-        .finally(() => {
+-            scope.classList.remove("opening-post");
+-        })
+-        .catch(() => {});
++    }
+ }
+ 
+ // Load images that are close to being visible
+@@ -184,7 +189,7 @@ onUnmounted(() => {
+     width: 100%;
+     padding: 0;
+     border: 0;
+-    background: transparent;
++    background: var(--md-sys-color-surface-bright);
+     break-inside: avoid;
+     font-size: 0;
+     position: relative;
+diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
+index 9030d89..4558370 100644
+--- a/client/src/components/ProgressiveImage.vue
++++ b/client/src/components/ProgressiveImage.vue
+@@ -15,6 +15,7 @@ const img = useTemplateRef("img");
+ const props = defineProps<{
+     urls: string[];
+     previewUrls: string[];
++    holdPreview?: boolean;
+ }>();
+ 
+ const loaded = ref(false);
+@@ -33,7 +34,7 @@ const previewUrl = computed(
+ );
+ 
+ const src = computed(() => {
+-    if (loaded.value) {
++    if (loaded.value && !props.holdPreview) {
+         return fullUrl.value || previewUrl.value;
+     }
+     return previewUrl.value || fullUrl.value;
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index 536bc82..0e69d61 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -116,6 +116,7 @@ onUnmounted(() => {
+             class="fullscreen-content"
+             :urls="[content.optimized_url, content.url]"
+             :previewUrls="previewUrls"
++            :holdPreview="store.openingPostPreview"
+             :width="content.width"
+             :height="content.height"
+             :key="post.id"
+@@ -128,6 +129,7 @@ onUnmounted(() => {
+                 class="fullscreen-content"
+                 :urls="[content.optimized_url, content.url]"
+                 :previewUrls="previewUrls"
++                :holdPreview="store.openingPostPreview"
+                 @mousedown="onImageStationaryClick.mouseDown"
+                 @mouseup="onImageStationaryClick.mouseUp"
+             />
+@@ -136,19 +138,6 @@ onUnmounted(() => {
+ </template>
+ 
+ <style lang="scss">
+-.app.opening-post img.fullscreen-content {
+-    view-transition-name: opened-post;
+-}
+-
+-.app.opening-post::view-transition-group(root) {
+-    animation: none;
+-}
+-
+-.app.opening-post::view-transition-group(opened-post) {
+-    animation-duration: var(--md-sys-motion-spring-slow-spatial-duration);
+-    animation-timing-function: var(--md-sys-motion-spring-slow-spatial);
+-}
+-
+ /* unscoped so it applies to FallbackVideo */
+ .fullscreen-content {
+     position: relative;
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index 40d6e86..80ffc33 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -1,7 +1,6 @@
+ <script setup lang="ts">
+-import { type Component, computed, useTemplateRef } from "vue";
++import { type Component, computed, nextTick, ref, useTemplateRef } from "vue";
+ import store, { type SidebarFooterTab } from "@/store";
+-import { runViewTransition } from "@/view-transition";
+ import IconChevronDown from "~icons/bi/chevron-down";
+ import AboutTab from "./AboutTab.vue";
+ import AccountTab from "./AccountTab.vue";
+@@ -16,17 +15,30 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
+ };
+ 
+ const footer = useTemplateRef("footer");
++const panel = useTemplateRef("panel");
++const tabOrder: SidebarFooterTab[] = ["about", "help", "settings", "account"];
++const tabDirection = ref("forward");
++const scrollPositions = new Map<SidebarFooterTab, number>();
+ 
+ function switchTab(tab: SidebarFooterTab | null) {
+     if (store.settings.selectedSidebarFooterTab === tab) return;
+-    runViewTransition(footer.value, () => {
+-        if (tab === null)
+-            footer.value
+-                ?.querySelector<HTMLButtonElement>(".tab-btn.active")
+-                ?.focus();
+-        store.settings.selectedSidebarFooterTab = tab;
+-        store.saveSettings();
+-    });
++    const current = store.settings.selectedSidebarFooterTab;
++    if (current && tab && panel.value) {
++        scrollPositions.set(current, panel.value.scrollTop);
++        tabDirection.value = tabOrder.indexOf(tab) > tabOrder.indexOf(current) ? "forward" : "backward";
++    }
++    if (tab === null) {
++        footer.value
++            ?.querySelector<HTMLButtonElement>(".tab-btn.active")
++            ?.focus();
++    }
++    store.settings.selectedSidebarFooterTab = tab;
++    store.saveSettings();
++}
++
++async function restoreTabScroll(tab: SidebarFooterTab) {
++    await nextTick();
++    if (panel.value) panel.value.scrollTop = scrollPositions.get(tab) ?? 0;
+ }
+ 
+ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -97,19 +109,17 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container" v-if="isOpen">
+-            <div class="tab-content">
+-                <KeepAlive>
+-                    <component
+-                        :is="
+-                            tabComponents[
+-                                store.settings.selectedSidebarFooterTab!
+-                            ]
+-                        "
+-                    />
+-                </KeepAlive>
++        <Transition name="panel-vertical">
++            <div ref="panel" class="tab-content-container" v-if="isOpen">
++                <div class="tab-content" :class="`footer-slide-${tabDirection}`">
++                    <Transition :name="`footer-slide-${tabDirection}`" @after-enter="restoreTabScroll(store.settings.selectedSidebarFooterTab!)">
++                        <KeepAlive>
++                            <component :is="tabComponents[store.settings.selectedSidebarFooterTab!]" :key="store.settings.selectedSidebarFooterTab" />
++                        </KeepAlive>
++                    </Transition>
++                </div>
+             </div>
+-        </div>
++        </Transition>
+     </div>
+ </template>
+ 
+@@ -122,12 +132,6 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+     flex-direction: column;
+     flex: none;
+     min-height: 0;
+-    view-transition-scope: all;
+-
+-    .tab-content-container {
+-        view-transition-name: sidebar-footer-panel;
+-    }
+-
+     &:not(.closed) {
+         // Keep the tabs anchored when their panels have different content heights.
+         flex: 1 1 0;
+@@ -165,6 +169,35 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+     margin: var(--md-sys-space-150);
+ }
+ 
++@media (prefers-reduced-motion: no-preference) {
++    .panel-vertical-enter-active,
++    .panel-vertical-leave-active {
++        transition:
++            transform var(--md-sys-motion-spring-default-spatial-duration) var(--md-sys-motion-spring-default-spatial),
++            opacity var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-standard);
++    }
++
++    .panel-vertical-enter-from,
++    .panel-vertical-leave-to {
++        transform: translateY(1rem);
++        opacity: 0;
++    }
++
++    .footer-slide-forward-enter-active,
++    .footer-slide-forward-leave-active,
++    .footer-slide-backward-enter-active,
++    .footer-slide-backward-leave-active {
++        transition:
++            transform var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized),
++            opacity var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-standard);
++    }
++
++    .footer-slide-forward-enter-from { transform: translateX(1rem); opacity: 0; }
++    .footer-slide-forward-leave-to { transform: translateX(-1rem); opacity: 0; }
++    .footer-slide-backward-enter-from { transform: translateX(-1rem); opacity: 0; }
++    .footer-slide-backward-leave-to { transform: translateX(1rem); opacity: 0; }
++}
++
+ // Material 3 secondary tabs, from @/assets/md-tabs; they override the
+ // tab styles above. The close button shares .tab-btn, so it takes the
+ // base tab styles too, as it did before; it is never .active, so it
+@@ -228,41 +261,3 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+     }
+ }
+ </style>
+-
+-<style>
+-/* Material 3 Expressive default spatial web curve. */
+-@media (prefers-reduced-motion: no-preference) {
+-    .tab-container::view-transition-group(sidebar-footer-panel) {
+-        animation-duration: var(
+-            --md-sys-motion-spring-default-spatial-duration
+-        );
+-        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
+-    }
+-    .tab-container::view-transition-old(sidebar-footer-panel) {
+-        animation: footer-slide-out
+-            var(--md-sys-motion-spring-default-spatial-duration)
+-            var(--md-sys-motion-spring-default-spatial) both;
+-    }
+-    .tab-container::view-transition-new(sidebar-footer-panel) {
+-        animation: footer-slide-in
+-            var(--md-sys-motion-spring-default-spatial-duration)
+-            var(--md-sys-motion-spring-default-spatial) both;
+-    }
+-}
+-@keyframes footer-slide-in {
+-    from {
+-        transform: translateY(100%);
+-    }
+-    to {
+-        transform: translateY(0);
+-    }
+-}
+-@keyframes footer-slide-out {
+-    from {
+-        transform: translateY(0);
+-    }
+-    to {
+-        transform: translateY(100%);
+-    }
+-}
+-</style>
+diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
+index e940d9f..b7ebb2a 100644
+--- a/client/src/components/sidebar/main/SidebarMain.vue
++++ b/client/src/components/sidebar/main/SidebarMain.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { type Component, computed, ref } from "vue";
++import { type Component, computed, nextTick, ref, useTemplateRef } from "vue";
+ import news from "@/news";
+ import store from "@/store";
+ import NewsTab from "./NewsTab.vue";
+@@ -15,11 +15,36 @@ const tabComponents: Record<Tab, Component> = {
+     news: NewsTab,
+ };
+ const currentTab = ref<Tab>("search");
++const tabOrder: Tab[] = ["search", "recent", "saved", "news"];
++const tabDirection = ref("forward");
++const tabContentContainer = useTemplateRef("tabContentContainer");
++const scrollPositions = new Map<Tab, number>();
++const focusedElements = new Map<Tab, HTMLElement>();
+ 
+ function switchTab(tab: Tab) {
++    if (tab === currentTab.value) return;
++    const currentIndex = tabOrder.indexOf(currentTab.value);
++    const nextIndex = tabOrder.indexOf(tab);
++    tabDirection.value = nextIndex > currentIndex ? "forward" : "backward";
++    if (tabContentContainer.value) {
++        scrollPositions.set(currentTab.value, tabContentContainer.value.scrollTop);
++    }
++    const activeElement = document.activeElement;
++    if (activeElement instanceof HTMLElement && tabContentContainer.value?.contains(activeElement)) {
++        focusedElements.set(currentTab.value, activeElement);
++    }
+     currentTab.value = tab;
+ }
+ 
++async function restoreTabState(tab: Tab) {
++    await nextTick();
++    if (tabContentContainer.value) {
++        tabContentContainer.value.scrollTop = scrollPositions.get(tab) ?? 0;
++    }
++    const focused = focusedElements.get(tab);
++    if (focused?.isConnected) focused.focus({ preventScroll: true });
++}
++
+ const numUnreadNews = computed(() => {
+     let i = 0;
+     for (const { date } of news) {
+@@ -73,11 +98,13 @@ const numUnreadNews = computed(() => {
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container">
+-            <div class="tab-content">
+-                <KeepAlive>
+-                    <component :is="tabComponents[currentTab]" />
+-                </KeepAlive>
++        <div ref="tabContentContainer" class="tab-content-container">
++            <div class="tab-content" :class="`tab-slide-${tabDirection}`">
++                <Transition :name="`tab-slide-${tabDirection}`" @after-enter="restoreTabState(currentTab)">
++                    <KeepAlive>
++                        <component :is="tabComponents[currentTab]" :key="currentTab" />
++                    </KeepAlive>
++                </Transition>
+             </div>
+         </div>
+     </div>
+@@ -133,6 +160,22 @@ const numUnreadNews = computed(() => {
+     margin: var(--md-sys-space-150);
+ }
+ 
++@media (prefers-reduced-motion: no-preference) {
++    .tab-slide-forward .tab-slide-forward-enter-active,
++    .tab-slide-forward .tab-slide-forward-leave-active,
++    .tab-slide-backward .tab-slide-backward-enter-active,
++    .tab-slide-backward .tab-slide-backward-leave-active {
++        transition:
++            transform var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-emphasized),
++            opacity var(--md-sys-motion-duration-medium1) var(--md-sys-motion-easing-standard);
++    }
++
++    .tab-slide-forward .tab-slide-forward-enter-from { transform: translateX(1rem); opacity: 0; }
++    .tab-slide-forward .tab-slide-forward-leave-to { transform: translateX(-1rem); opacity: 0; }
++    .tab-slide-backward .tab-slide-backward-enter-from { transform: translateX(-1rem); opacity: 0; }
++    .tab-slide-backward .tab-slide-backward-leave-to { transform: translateX(1rem); opacity: 0; }
++}
++
+ p,
+ li {
+     font-size: 16px;
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 32d96b1..58e2ac0 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -158,6 +158,8 @@ type Store = {
+ 
+     fullscreenPostIndex: number | null;
+ 
++    openingPostPreview: boolean;
++
+     userIsSwipingToChangePage: boolean;
+ 
+     settings: {
+@@ -638,6 +640,8 @@ const store = reactive<Store>({
+ 
+     fullscreenPostIndex: null,
+ 
++    openingPostPreview: false,
++
+     userIsSwipingToChangePage: false,
+ 
+     settings: {
+-- 
+2.47.3
+
