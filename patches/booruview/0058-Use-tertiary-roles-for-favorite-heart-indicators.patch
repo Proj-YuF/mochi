@@ -1,0 +1,51 @@
+From 46d0665ddac66b545b63b1cd270aa468a80fb09e Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 09:58:33 -0500
+Subject: [PATCH] Use tertiary roles for favorite heart indicators
+
+---
+ client/src/components/PostContent.vue        | 2 +-
+ client/src/components/search/Suggestions.vue | 1 +
+ client/src/components/tag-chip/Chip.vue      | 1 +
+ 3 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 5004d77..f32bfc7 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -230,7 +230,7 @@ onUnmounted(() => {
+     }
+ 
+     .fav-icon {
+-        color: pink;
++        color: var(--md-sys-color-tertiary);
+     }
+ 
+     .gif-text {
+diff --git a/client/src/components/search/Suggestions.vue b/client/src/components/search/Suggestions.vue
+index f465fde..0c2a3ed 100644
+--- a/client/src/components/search/Suggestions.vue
++++ b/client/src/components/search/Suggestions.vue
+@@ -98,6 +98,7 @@ watchPostEffect(() => {
+ 
+ .fav-icon {
+     font-size: 0.8em;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ .count {
+diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
+index babc909..9d5ed89 100644
+--- a/client/src/components/tag-chip/Chip.vue
++++ b/client/src/components/tag-chip/Chip.vue
+@@ -272,6 +272,7 @@ onMounted(() => {
+ 
+ .fav-heart {
+     font-size: 0.8em;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ // Name chips only while their wrapping list has an active scoped transition.
+-- 
+2.47.3
+
