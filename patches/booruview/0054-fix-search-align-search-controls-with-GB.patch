@@ -1,0 +1,487 @@
+From a2770fc6009ddef5df417589a5fb7baca780204b Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 09:57:51 -0500
+Subject: [PATCH] fix(search): align search controls with GB
+
+---
+ client/src/components/DropdownMenu.vue        |  2 +
+ .../src/components/search/QuickTagsButton.vue | 53 +++++++++++++----
+ .../components/search/SearchFooterButtons.vue | 42 +++++++-------
+ client/src/components/search/SearchForm.vue   |  9 ++-
+ .../src/components/sidebar/main/RecentTab.vue | 55 +++++++++++++-----
+ .../src/components/sidebar/main/SavedTab.vue  | 57 ++++++++++++++-----
+ 6 files changed, 155 insertions(+), 63 deletions(-)
+
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 0f48922..05dc7d8 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -7,6 +7,7 @@ const container = useTemplateRef("container");
+ const props = defineProps<{
+     el: RefOrGetter<HTMLElement | null>;
+     menuLabel?: string;
++    popupClass?: string;
+ }>();
+ const show = defineModel("show", { required: true });
+ 
+@@ -135,6 +136,7 @@ const menuPosition = computed(() => {
+             v-if="show"
+             ref="container"
+             class="dropdown"
++            :class="popupClass"
+             :role="menuLabel ? 'menu' : undefined"
+             :aria-label="menuLabel"
+             :style="menuPosition"
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index 524f787..32d7652 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -5,6 +5,7 @@ import { sortTags } from "@/tag";
+ import IconCaretDownFill from "~icons/bi/caret-down-fill";
+ import IconCaretUpFill from "~icons/bi/caret-up-fill";
+ import IconTagsFill from "~icons/bi/tags-fill";
++import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import Chip from "../tag-chip/Chip.vue";
+ 
+@@ -58,7 +59,8 @@ type Tab = "favs" | "sortfilter";
+ const currentTab = ref<Tab>("favs");
+ 
+ const open = ref(false);
+-const btnRef = useTemplateRef("button");
++const btnRef = useTemplateRef<HTMLElement>("button");
++const getButton = () => btnRef.value;
+ 
+ const favTags = store.favoriteTags();
+ 
+@@ -87,17 +89,27 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ </script>
+ 
+ <template>
+-    <button
++    <md-gb-icon-button
+         ref="button"
++        type="button"
++        color="outlined"
++        size="sm"
++        width="wide"
+         :aria-expanded="open"
+-        class="btn-quick-tags btn-primary"
++        class="btn-quick-tags"
++        aria-label="Quick tags"
++        title="Quick tags"
+         @click="open = !open"
+     >
+         <IconCaretUpFill v-if="open" class="bi" />
+         <IconCaretDownFill v-else class="bi" />{{ " "
+         }}<IconTagsFill class="bi" />
+-    </button>
+-    <DropdownMenu :el="() => btnRef" v-model:show="open">
++    </md-gb-icon-button>
++    <DropdownMenu
++        popup-class="quick-tags-popup"
++        :el="getButton"
++        v-model:show="open"
++    >
+         <div class="tabs">
+             <button
+                 class="tab-btn"
+@@ -187,7 +199,7 @@ const sortedFavTags = computed<TagChip[]>(() => {
+     @include md-tabs-root;
+     @include md-tabs-secondary;
+     @include md-tabs-bar;
+-    --container-color: var(--md-sys-color-surface-container);
++    --container-color: var(--md-sys-color-surface-container-high);
+     // The tabs sit flush with the top of the dropdown, as in labs/gb;
+     // the horizontal padding stays so the labels line up with the
+     // content below.
+@@ -224,10 +236,15 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ 
+ .btn-quick-tags {
+     /* attached to the search input on its left side */
+-    border-top-left-radius: 0;
+-    border-bottom-left-radius: 0;
+-    border-top-right-radius: 4px;
+-    border-bottom-right-radius: 4px;
++    --outline-color: var(--md-sys-color-outline);
++    margin-left: -1px;
++
++    &::part(icon-btn) {
++        border-top-left-radius: 0;
++        border-bottom-left-radius: 0;
++        border-top-right-radius: 4px;
++        border-bottom-right-radius: 4px;
++    }
+ 
+     .bi + .bi {
+         margin-left: 0.4em;
+@@ -236,7 +253,7 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ 
+ .content-container {
+     padding: var(--md-sys-space-150);
+-    background-color: var(--md-sys-color-surface-container);
++    background-color: var(--md-sys-color-surface-container-high);
+     overflow-y: auto;
+     max-width: 300px;
+     max-height: 350px;
+@@ -250,6 +267,20 @@ const sortedFavTags = computed<TagChip[]>(() => {
+     }
+ }
+ 
++:global(.dropdown.quick-tags-popup:not(:has(> .menu-group))) {
++    --container-color: var(--md-sys-color-surface-container-high);
++    background-color: var(--md-sys-color-surface-container-high);
++}
++
++:global(.quick-tags-popup .tabs),
++:global(.quick-tags-popup .content-container) {
++    background-color: var(--md-sys-color-surface-container-high);
++}
++
++:global(.quick-tags-popup .chip) {
++    --container-color: var(--md-sys-color-surface-container-high) !important;
++}
++
+ .chip-list {
+     display: flex;
+     flex-direction: column;
+diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
+index 5be30a4..176c58d 100644
+--- a/client/src/components/search/SearchFooterButtons.vue
++++ b/client/src/components/search/SearchFooterButtons.vue
+@@ -4,6 +4,7 @@ import store from "@/store";
+ import IconBookmark from "~icons/bi/bookmark";
+ import IconBookmarkFill from "~icons/bi/bookmark-fill";
+ import IconEraserFill from "~icons/bi/eraser-fill";
++import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ 
+ const savedSearches = store.savedSearches();
+ const isSaved = computed(() => {
+@@ -15,6 +16,7 @@ const isSaved = computed(() => {
+ 
+ function clearTags() {
+     store.query.clear();
++    store.onFocusSearchInput.dispatchEvent(new Event("focus_search_input"));
+ }
+ 
+ function saveSearch() {
+@@ -33,17 +35,26 @@ function unsaveSearch() {
+ 
+ <template>
+     <div class="footer-btns">
+-        <button title="clear tags" @click="clearTags()">
++        <md-gb-icon-button
++            type="button"
++            aria-label="Clear search"
++            title="Clear search"
++            @click="clearTags()"
++        >
+             <IconEraserFill class="bi" />
+-        </button>
+-        <template v-if="store.canSaveSearches">
+-            <button v-if="!isSaved" title="save search" @click="saveSearch()">
+-                <IconBookmark class="bi" />
+-            </button>
+-            <button v-else title="unsave search" @click="unsaveSearch()">
+-                <IconBookmarkFill class="bi" />
+-            </button>
+-        </template>
++        </md-gb-icon-button>
++        <md-gb-icon-button
++            v-if="store.canSaveSearches"
++            type="toggle"
++            :selected="isSaved"
++            :aria-pressed="isSaved"
++            :aria-label="isSaved ? 'Unsave search' : 'Save search'"
++            :title="isSaved ? 'Unsave search' : 'Save search'"
++            @click="isSaved ? unsaveSearch() : saveSearch()"
++        >
++            <IconBookmarkFill v-if="isSaved" class="bi" />
++            <IconBookmark v-else class="bi" />
++        </md-gb-icon-button>
+     </div>
+ </template>
+ 
+@@ -54,16 +65,5 @@ function unsaveSearch() {
+     gap: 0.8em;
+     margin-top: 0.8em;
+ 
+-    button {
+-        background-color: var(--md-sys-color-surface-container);
+-        border: 1px solid var(--md-sys-color-outline-variant);
+-        color: var(--md-sys-color-on-surface-variant);
+-        border-radius: 4px;
+-        padding: 0.3em 0.4em;
+-        width: 36px;
+-        height: 36px;
+-        font-size: 1.2em;
+-        cursor: pointer;
+-    }
+ }
+ </style>
+diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
+index ca8d737..99a9098 100644
+--- a/client/src/components/search/SearchForm.vue
++++ b/client/src/components/search/SearchForm.vue
+@@ -10,6 +10,7 @@ import {
+ import { useDismiss } from "@/composable";
+ import store, { searchCache } from "@/store";
+ import IconPlus from "~icons/bi/plus";
++import "@/material-web/labs/gb/components/button/md-gb-button";
+ import QuickTagsButton from "./QuickTagsButton.vue";
+ import SearchSuggestions from "./Suggestions.vue";
+ 
+@@ -303,7 +304,6 @@ onUnmounted(() => {
+     <div
+         class="container"
+         @keydown.enter.prevent="onSubmit()"
+-        @keydown.tab.prevent="autoComplete()"
+         @keydown.up.prevent="changeSelection(-1)"
+         @keydown.down.prevent="changeSelection(1)"
+         @keydown.esc.prevent="showSuggestions = false"
+@@ -332,8 +332,10 @@ onUnmounted(() => {
+             v-if="showSuggestions"
+         />
+     </div>
+-    <button
++    <md-gb-button
+         class="submit-btn btn-primary btn-rounded"
++        color="filled"
++        size="md"
+         type="submit"
+         @click="onSubmit"
+         :disabled="showSpinner"
+@@ -344,7 +346,7 @@ onUnmounted(() => {
+         >
+         <span v-else-if="$route.name === 'favorites'"> search favorites </span>
+         <span v-else>search</span>
+-    </button>
++    </md-gb-button>
+ </template>
+ 
+ <style lang="scss" scoped>
+@@ -381,6 +383,7 @@ onUnmounted(() => {
+ 
+     display: block;
+     width: 100%;
++    min-height: 56px;
+     line-height: $spinner-size;
+ 
+     span {
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index 9a1a18e..8c807be 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -1,12 +1,15 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, ref, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+ import store from "@/store";
+ import IconTrash3 from "~icons/bi/trash3";
++import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ 
+ const history = store.searchHistory();
++const listRef = useTemplateRef("recentList");
++const pendingDeletes = ref(new Set<number>());
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -23,16 +26,42 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSearchHistory([history.value[index].query.toJSONSimple()]);
++async function onDelete(index: number) {
++    const entry = history.value[index];
++    if (!entry || pendingDeletes.value.has(entry.date.getTime())) return;
++
++    const key = entry.date.getTime();
++    pendingDeletes.value = new Set(pendingDeletes.value).add(key);
++    // labs/gb's ripple keeps the press for 225ms, then runs a 375ms release.
++    await new Promise((resolve) => setTimeout(resolve, 600));
++    const currentIndex = history.value.findIndex(
++        (item) => item.date.getTime() === key,
++    );
++    if (currentIndex !== -1) {
++        store.removeFromSearchHistory([
++            history.value[currentIndex].query.toJSONSimple(),
++        ]);
++    }
++    const pending = new Set(pendingDeletes.value);
++    pending.delete(key);
++    pendingDeletes.value = pending;
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
++        ".btn-delete",
++    );
++    if (buttons?.length) {
++        buttons[Math.min(currentIndex, buttons.length - 1)]?.focus();
++    } else {
++        listRef.value?.focus();
++    }
+ }
+ </script>
+ 
+ <template>
+-    <p v-if="history.length === 0">
++    <p v-if="history.length === 0" ref="recentList" tabindex="-1">
+         Your recent search history will appear here.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="recentList" class="recent-list" tabindex="-1">
+         <div
+             class="history-entry"
+             v-for="(entry, i) of history"
+@@ -42,13 +71,17 @@ function onDelete(index: number) {
+                 <TagList :tags="styledTags(entry.query).value" />
+             </div>
+             <div class="entry-footer">
+-                <button
++                <md-gb-icon-button
++                    type="button"
++                    color="standard"
++                    size="sm"
+                     class="btn-delete"
+-                    title="remove from history"
++                    aria-label="Remove search from history"
++                    title="Remove search from history"
+                     @click="onDelete(i)"
+                 >
+                     <IconTrash3 class="bi" />
+-                </button>
++                </md-gb-icon-button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+                 }}</span>
+@@ -109,12 +142,8 @@ function onDelete(index: number) {
+ }
+ 
+ .btn-delete {
+-    border: none;
+-    background: none;
++    --icon-color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+-    padding: 0.6rem;
+     margin: 0.6rem;
+-    font-size: 20px;
+-    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index 91a7392..af00122 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, ref, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+@@ -7,8 +7,11 @@ import store from "@/store";
+ import IconBookmark from "~icons/bi/bookmark";
+ import IconBookmarkFill from "~icons/bi/bookmark-fill";
+ import IconTrash3 from "~icons/bi/trash3";
++import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ 
+ const savedSearches = store.savedSearches();
++const listRef = useTemplateRef("savedList");
++const pendingDeletes = ref(new Set<number>());
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -25,10 +28,34 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSavedSearches([
+-        savedSearches.value[index].query.toJSONSimple(),
+-    ]);
++async function onDelete(index: number) {
++    const entry = savedSearches.value[index];
++    if (!entry || pendingDeletes.value.has(entry.date.getTime())) return;
++
++    const key = entry.date.getTime();
++    pendingDeletes.value = new Set(pendingDeletes.value).add(key);
++    // labs/gb's ripple keeps the press for 225ms, then runs a 375ms release.
++    await new Promise((resolve) => setTimeout(resolve, 600));
++    const currentIndex = savedSearches.value.findIndex(
++        (item) => item.date.getTime() === key,
++    );
++    if (currentIndex !== -1) {
++        store.removeFromSavedSearches([
++            savedSearches.value[currentIndex].query.toJSONSimple(),
++        ]);
++    }
++    const pending = new Set(pendingDeletes.value);
++    pending.delete(key);
++    pendingDeletes.value = pending;
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
++        ".btn-delete",
++    );
++    if (buttons?.length) {
++        buttons[Math.min(currentIndex, buttons.length - 1)]?.focus();
++    } else {
++        listRef.value?.focus();
++    }
+ }
+ 
+ function tip() {
+@@ -37,11 +64,11 @@ function tip() {
+ </script>
+ 
+ <template>
+-    <p v-if="savedSearches.length === 0">
++    <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
+         Your saved searches will appear here. Searches can be saved with the
+         <IconBookmark class="bi" @click="tip" /> button.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="savedList" class="recent-list" tabindex="-1">
+         <div
+             class="saved-search-entry"
+             v-for="(entry, i) of savedSearches"
+@@ -53,13 +80,17 @@ function tip() {
+                 <TagList :tags="styledTags(entry.query).value" />
+             </div>
+             <div class="entry-footer">
+-                <button
++                <md-gb-icon-button
++                    type="button"
++                    color="standard"
++                    size="sm"
+                     class="btn-delete"
+-                    title="remove from saved searches"
++                    aria-label="Remove saved search"
++                    title="Remove saved search"
+                     @click="onDelete(i)"
+                 >
+                     <IconTrash3 class="bi" />
+-                </button>
++                </md-gb-icon-button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+                 }}</span>
+@@ -125,12 +156,8 @@ function tip() {
+ }
+ 
+ .btn-delete {
+-    border: none;
+-    background: none;
++    --icon-color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+-    padding: 0.6rem;
+     margin: 0.6rem;
+-    font-size: 20px;
+-    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+-- 
+2.47.3
+
