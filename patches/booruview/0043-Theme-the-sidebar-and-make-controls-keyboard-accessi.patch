@@ -1,4 +1,4 @@
-From 74b0e1c7392f25ef05181c3cbe83bc392ec2159a Mon Sep 17 00:00:00 2001
+From 5211a836d517e0d6e8d4e6e71174efa3d0749112 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:24:23 -0500
 Subject: [PATCH] Theme the sidebar and make controls keyboard accessible
@@ -6,19 +6,21 @@ Subject: [PATCH] Theme the sidebar and make controls keyboard accessible
 Use Material 3 color and spacing roles throughout the sidebar and
 viewer. Keep tab placement stable, animate scoped panel changes,
 and provide keyboard navigation for pickers and command menus.
-Use native dialogs to contain focus and restore the opener.
+Use native dialogs to contain focus and restore the opener. Keep
+theme controls compatible with strict Content Security Policy.
 
+Change-Id: I0a9347eb4f1d54588dc938387e66f93a1b45005e
 Assisted-By: OpenAI
 ---
  client/index.html                             |   2 +-
  client/src/assets/_form.scss                  |   6 +-
- client/src/assets/_md-theme.scss              |  36 +-
+ client/src/assets/_md-theme.scss              |  48 ++-
  client/src/components/DropdownMenu.test.ts    |  36 +-
  client/src/components/DropdownMenu.vue        | 102 +++++-
- client/src/components/FeedbackModal.vue       | 296 +++++++++--------
+ client/src/components/FeedbackModal.vue       | 296 ++++++++--------
  client/src/components/PostContent.vue         |  70 +++-
  client/src/components/ScreenCover.vue         |   2 +-
- .../favorites/ImportGelbooruFavs.vue          | 165 +++++-----
+ .../favorites/ImportGelbooruFavs.vue          | 165 +++++----
  .../components/fullscreen-view/ContentTab.vue |   8 +
  .../fullscreen-view/FullscreenView.vue        |  35 +-
  .../fullscreen-view/ViewSourceButton.vue      |  50 +--
@@ -26,15 +28,16 @@ Assisted-By: OpenAI
  client/src/components/search/Suggestions.vue  |  46 +--
  client/src/components/sidebar/Sidebar.test.ts |  10 +-
  client/src/components/sidebar/Sidebar.vue     |  87 +++--
- .../components/sidebar/footer/SettingsTab.vue |  24 +-
+ .../components/sidebar/footer/SettingsTab.vue |  28 +-
  .../sidebar/footer/SidebarFooter.vue          |  61 ++--
  .../sidebar/footer/ThemeSettings.test.ts      |  49 +--
- .../sidebar/footer/ThemeSettings.vue          | 311 +++++++++++-------
+ .../sidebar/footer/ThemeSettings.vue          | 328 +++++++++++-------
  .../components/sidebar/main/SidebarMain.vue   |  20 +-
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
  .../components/tag-chip/ChipMenuOptions.vue   |  39 ++-
+ .../gb/components/slider/slider-element.ts    |   9 +-
  client/src/view-transition.ts                 |  27 ++
- 24 files changed, 945 insertions(+), 562 deletions(-)
+ 25 files changed, 971 insertions(+), 578 deletions(-)
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/index.html b/client/index.html
@@ -75,7 +78,7 @@ index d7a09ab..b7fa8f1 100644
  
  .rounded {
 diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
-index a55f380..639d483 100644
+index a55f380..1e544dc 100644
 --- a/client/src/assets/_md-theme.scss
 +++ b/client/src/assets/_md-theme.scss
 @@ -12,7 +12,7 @@
@@ -133,10 +136,41 @@ index a55f380..639d483 100644
  }
  
  .theme-style-option {
-@@ -305,3 +309,21 @@
+@@ -281,7 +285,7 @@
+ // centered on it.
+ 
+ .theme-freeform-body {
+-    padding: 8px 0 4px;
++    padding: var(--md-sys-space-100) var(--md-sys-space-200) var(--md-sys-space-50);
+ }
+ 
+ .hue-slider {
+@@ -293,10 +297,18 @@
+     align-self: center;
+     height: 24px;
+     border-radius: var(--md-sys-shape-corner-full);
++    mask-image: linear-gradient(
++        to right,
++        black calc(var(--hue-position) - 8px),
++        transparent calc(var(--hue-position) - 8px),
++        transparent calc(var(--hue-position) + 8px),
++        black calc(var(--hue-position) + 8px)
++    );
+ }
+ 
+ .hue-slider-control {
+     grid-area: 1 / 1;
++    inline-size: 100%;
+ }
+ 
+ // The slider part holds the component's tokens; setting the track
+@@ -304,4 +316,24 @@
+ .hue-slider-control::part(slider) {
      --active-track-color: transparent;
      --inactive-track-color: transparent;
- }
++    --stop-indicator-color: transparent;
++    --stop-indicator-color-selected: transparent;
++}
 +
 +.theme-seed-option:focus-visible,
 +.theme-style-option:focus-visible {
@@ -154,7 +188,7 @@ index a55f380..639d483 100644
 +    .theme-style-preview {
 +        transition: none;
 +    }
-+}
+ }
 diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
 index 3bf5d07..4c3d19c 100644
 --- a/client/src/components/DropdownMenu.test.ts
@@ -1635,9 +1669,20 @@ index cca1964..6f54caf 100644
      // route's button overrides it via .router-link-active above.
      --icon-color: var(--trailing-icon-color);
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index 6fb3eb7..be92f59 100644
+index 6fb3eb7..a20a6dd 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
 +++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -54,8 +54,8 @@ const MAX_POST_HEIGHT = 1500;
+ // The slider track's split (in @/assets/md-form) is painted from
+ // the filled proportion, supplied as the --slider-fill custom
+ // property; see md-slider-native.
+-function rangeFill(value: number, min: number, max: number): string {
+-    return `--slider-fill: ${((value - min) / (max - min)) * 100}%`;
++function rangeFill(value: number, min: number, max: number): Record<string, string> {
++    return { "--slider-fill": `${((value - min) / (max - min)) * 100}%` };
+ }
+ 
+ function onChangePostHeight(e: Event) {
 @@ -408,8 +408,7 @@ function importData() {
                          :value="store.settings.maxPostHeight ?? MAX_POST_HEIGHT"
                          :style="
@@ -1720,7 +1765,7 @@ index 6fb3eb7..be92f59 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index 83d3a33..c28d8e5 100644
+index 83d3a33..32abf95 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
 @@ -1,6 +1,7 @@
@@ -1814,7 +1859,7 @@ index 83d3a33..c28d8e5 100644
  
      &:not(.closed) {
 +        // Keep the tabs anchored when their panels have different content heights.
-+        block-size: max(450px, 70cqh);
++        flex: 1 1 0;
 +
          .tabs {
              border-bottom: var(--divider-thickness) solid var(--divider-color);
@@ -1996,7 +2041,7 @@ index 2fa11f7..bd40f8d 100644
  );
  
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index 19224de..f7dfcbe 100644
+index 19224de..5291093 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
 @@ -1,5 +1,12 @@
@@ -2013,7 +2058,33 @@ index 19224de..f7dfcbe 100644
  import {
      ALL_PRESETS,
      isSingleStyleSeed,
-@@ -164,6 +171,49 @@ function onSystemDarkChange(e: MediaQueryListEvent) {
+@@ -38,6 +45,7 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
+ import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/components/slider/md-gb-slider";
++import * as schemes from "@/theme/schemes";
+ 
+ // The slice of the md-dialog element API this component uses.
+ interface MdDialogElement extends HTMLElement {
+@@ -46,15 +54,8 @@ interface MdDialogElement extends HTMLElement {
+     close(returnValue?: string): Promise<void>;
+ }
+ 
+-// material-color-utilities is only needed for the preview circles and
+-// the freeform picker, so it is loaded on demand and stays out of the
+-// main bundle.
+-type SchemesModule = typeof import("@/theme/schemes");
+-
+-let schemesPromise: Promise<SchemesModule> | null = null;
+-function loadSchemes(): Promise<SchemesModule> {
+-    schemesPromise ??= import("@/theme/schemes");
+-    return schemesPromise;
++function loadSchemes(): Promise<typeof schemes> {
++    return Promise.resolve(schemes);
+ }
+ 
+ const STYLE_LABELS: Record<ThemeStyle, string> = {
+@@ -164,6 +165,49 @@ function onSystemDarkChange(e: MediaQueryListEvent) {
  // Preset circles.
  
  const seedRow = useTemplateRef<HTMLElement>("seedRow");
@@ -2063,7 +2134,7 @@ index 19224de..f7dfcbe 100644
  
  async function onPresetClick(preset: Preset) {
      if (selection.value.seed === preset.slug) {
-@@ -290,6 +340,7 @@ const styleDialogTitle = computed(
+@@ -290,6 +334,7 @@ const styleDialogTitle = computed(
  );
  
  function openStyleDialog() {
@@ -2071,7 +2142,7 @@ index 19224de..f7dfcbe 100644
      void styleDialog.value?.show();
  }
  
-@@ -470,7 +521,7 @@ onUnmounted(() => {
+@@ -470,7 +515,7 @@ onUnmounted(() => {
              <span class="theme-header-title">Select a color</span>
              <md-gb-icon-button
                  class="theme-freeform-btn"
@@ -2080,7 +2151,7 @@ index 19224de..f7dfcbe 100644
                  aria-label="Freeform colour picker"
                  @click="openFreeform"
              >
-@@ -478,81 +529,97 @@ onUnmounted(() => {
+@@ -478,81 +523,97 @@ onUnmounted(() => {
              </md-gb-icon-button>
          </div>
  
@@ -2252,7 +2323,7 @@ index 19224de..f7dfcbe 100644
          </div>
  
          <div class="input-group">
-@@ -568,7 +635,7 @@ onUnmounted(() => {
+@@ -568,7 +629,7 @@ onUnmounted(() => {
                  >
                      <md-gb-button
                          color="filled"
@@ -2261,7 +2332,7 @@ index 19224de..f7dfcbe 100644
                          data-mode="system"
                          :selected="selection.theme === 'system'"
                      >
-@@ -576,7 +643,7 @@ onUnmounted(() => {
+@@ -576,7 +637,7 @@ onUnmounted(() => {
                      </md-gb-button>
                      <md-gb-button
                          color="filled"
@@ -2270,7 +2341,7 @@ index 19224de..f7dfcbe 100644
                          data-mode="light"
                          :selected="selection.theme === 'light'"
                      >
-@@ -584,7 +651,7 @@ onUnmounted(() => {
+@@ -584,7 +645,7 @@ onUnmounted(() => {
                      </md-gb-button>
                      <md-gb-button
                          color="filled"
@@ -2279,7 +2350,7 @@ index 19224de..f7dfcbe 100644
                          data-mode="dark"
                          :selected="selection.theme === 'dark'"
                      >
-@@ -598,43 +665,57 @@ onUnmounted(() => {
+@@ -598,43 +659,57 @@ onUnmounted(() => {
              <span slot="headline">{{ styleDialogTitle }}</span>
              <div
                  slot="content"
@@ -2371,7 +2442,19 @@ index 19224de..f7dfcbe 100644
              </div>
          </md-dialog>
  
-@@ -664,7 +745,7 @@ onUnmounted(() => {
+@@ -644,7 +719,10 @@ onUnmounted(() => {
+                 <div class="hue-slider">
+                     <div
+                         class="hue-spectrum"
+-                        :style="{ backgroundImage: gradientImage }"
++                        :style="{
++                            backgroundImage: gradientImage,
++                            '--hue-position': `calc(2px + (100% - 4px) * ${rtl ? 1 - hue / 360 : hue / 360})`,
++                        }"
+                         aria-hidden="true"
+                     ></div>
+                     <md-gb-slider
+@@ -664,7 +742,7 @@ onUnmounted(() => {
                  <md-gb-icon-button
                      class="theme-dialog-btn cancel"
                      color="tonal"
@@ -2380,7 +2463,7 @@ index 19224de..f7dfcbe 100644
                      width="wide"
                      aria-label="Undo theme style change"
                      @click="onCancelFreeform"
-@@ -674,7 +755,7 @@ onUnmounted(() => {
+@@ -674,7 +752,7 @@ onUnmounted(() => {
                  <md-gb-icon-button
                      class="theme-dialog-btn confirm"
                      color="filled"
@@ -2580,6 +2663,54 @@ index 8941bf5..143b9d2 100644
  }
  
  .rounded {
+diff --git a/client/src/material-web/labs/gb/components/slider/slider-element.ts b/client/src/material-web/labs/gb/components/slider/slider-element.ts
+index 1d6c063..4156ab3 100644
+--- a/client/src/material-web/labs/gb/components/slider/slider-element.ts
++++ b/client/src/material-web/labs/gb/components/slider/slider-element.ts
+@@ -8,7 +8,6 @@
+ import {type CSSResultOrNative, html, isServer, LitElement, nothing, type PropertyValues, } from 'lit';
+ import {property, query, state} from 'lit/decorators.js';
+ import {classMap} from 'lit/directives/class-map.js';
+-import {styleMap} from 'lit/directives/style-map.js';
+ import {when} from 'lit/directives/when.js';
+ import {type ARIAMixinStrict} from '../../../../internal/aria/aria.js';
+ import {mixinDelegatesAria} from '../../../../internal/aria/delegate.js';
+@@ -157,6 +156,7 @@ export class SliderElement extends baseClass {
+   readonly handleEnd!: HTMLDivElement | null;
+ 
+   @query('.slider') private readonly sliderEl!: HTMLElement | null;
++  private trackStyles: Record<string, string> = {};
+ 
+   @state() protected renderValueStart?: number;
+   @state() protected renderValueEnd?: number;
+@@ -317,6 +317,9 @@ export class SliderElement extends baseClass {
+   }
+ 
+   protected override updated(changed: PropertyValues) {
++    for (const [name, value] of Object.entries(this.trackStyles)) {
++      this.sliderEl?.style.setProperty(name, String(value));
++    }
+     if (this.isRange && this.inputStart) {
+       this.renderValueStart = this.inputStart.valueAsNumber;
+     }
+@@ -822,6 +825,7 @@ export class SliderElement extends baseClass {
+       '--__end-stop-selected': _endStopSelected,
+       ...cssStyles
+     } = styles;
++    this.trackStyles = cssStyles;
+ 
+     return html`
+       <div
+@@ -833,8 +837,7 @@ export class SliderElement extends baseClass {
+             centered: this.centered,
+             vertical: isVertical,
+           }),
+-        )}"
+-        style=${styleMap(cssStyles)}>
++        )}">
+         ${when(
+           isRange,
+           () => html`
 diff --git a/client/src/view-transition.ts b/client/src/view-transition.ts
 new file mode 100644
 index 0000000..d367391

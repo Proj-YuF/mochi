@@ -1,0 +1,103 @@
+From 3b9071e8bd19fe8704eee989c8efe54e4704edf8 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:10:51 -0500
+Subject: [PATCH] Scope the image opening transition
+
+Keep the image transition inside the viewer and use the expressive slow spatial motion for its size change.
+
+Change-Id: I3f00f32d55fb24b34fd9d8b23516645a1b268ace
+
+Assisted-By: OpenAI
+---
+ client/src/assets/_md-sys-tokens.scss                |  2 ++
+ client/src/components/PostContent.vue                | 12 ++++++++----
+ client/src/components/fullscreen-view/ContentTab.vue |  9 +++++++--
+ 3 files changed, 17 insertions(+), 6 deletions(-)
+
+diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
+index c26650c..dfe23fa 100644
+--- a/client/src/assets/_md-sys-tokens.scss
++++ b/client/src/assets/_md-sys-tokens.scss
+@@ -85,6 +85,8 @@
+     // https://m3.material.io/styles/motion/overview/specs
+     --md-sys-motion-spring-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
+     --md-sys-motion-spring-default-spatial-duration: 500ms;
++    --md-sys-motion-spring-slow-spatial: cubic-bezier(0.39, 1.29, 0.35, 0.98);
++    --md-sys-motion-spring-slow-spatial-duration: 650ms;
+ 
+     // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
+     --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 5a4a758..01777d6 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -55,13 +55,15 @@ const containerRef = useTemplateRef("container");
+ 
+ function openPost() {
+     const source = containerRef.value?.querySelector("img");
++    const scope = containerRef.value?.closest<HTMLElement>(".app");
+     const open = () => {
+         store.fullscreenPostIndex = index;
+     };
+     if (
+         !source?.naturalWidth ||
+         isVideo.value ||
+-        !document.startViewTransition ||
++        !scope ||
++        !("startViewTransition" in scope) ||
+         window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
+     ) {
+         open();
+@@ -70,10 +72,12 @@ function openPost() {
+ 
+     const name = "opened-post";
+     source.style.viewTransitionName = name;
+-    const transition = runViewTransition(document, async () => {
++    const transition = runViewTransition(scope as HTMLElement & {
++        startViewTransition: Document["startViewTransition"];
++    }, async () => {
+         source.style.viewTransitionName = "";
+         open();
+-        document.documentElement.classList.add("opening-post");
++        scope.classList.add("opening-post");
+         await nextTick();
+         const destination = document.querySelector<HTMLImageElement>(
+             "img.fullscreen-content",
+@@ -98,7 +102,7 @@ function openPost() {
+     });
+     void transition?.finished
+         .finally(() => {
+-            document.documentElement.classList.remove("opening-post");
++            scope.classList.remove("opening-post");
+         })
+         .catch(() => {});
+ }
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index c5539e1..536bc82 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -136,14 +136,19 @@ onUnmounted(() => {
+ </template>
+ 
+ <style lang="scss">
+-html.opening-post img.fullscreen-content {
++.app.opening-post img.fullscreen-content {
+     view-transition-name: opened-post;
+ }
+ 
+-html.opening-post::view-transition-group(root) {
++.app.opening-post::view-transition-group(root) {
+     animation: none;
+ }
+ 
++.app.opening-post::view-transition-group(opened-post) {
++    animation-duration: var(--md-sys-motion-spring-slow-spatial-duration);
++    animation-timing-function: var(--md-sys-motion-spring-slow-spatial);
++}
++
+ /* unscoped so it applies to FallbackVideo */
+ .fullscreen-content {
+     position: relative;
+-- 
+2.47.3
+

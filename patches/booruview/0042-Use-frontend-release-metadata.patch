@@ -1,44 +1,17 @@
 From 6f8adb5a4700bb96914548761539a4488b5ed9c1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:16:36 -0500
-Subject: [PATCH] Use Mochi media and frontend release metadata
+Subject: [PATCH] Use frontend release metadata
 
-Keep media on the Pages origin and notify readers only when a new
-frontend build becomes available.
+Notify readers only when a new frontend build becomes available.
 
 Assisted-By: OpenAI
 ---
- client/src/composable.ts | 14 +++++++++---
  client/src/main.test.ts  | 46 +++++++++++++++++++++++++++-------------
  client/src/main.ts       | 40 ++++++++++++++++++++++------------
  client/vite.config.ts    |  7 ++++++
- 4 files changed, 75 insertions(+), 32 deletions(-)
+ 3 files changed, 64 insertions(+), 29 deletions(-)
 
-diff --git a/client/src/composable.ts b/client/src/composable.ts
-index d63d1a6..73f4a57 100644
---- a/client/src/composable.ts
-+++ b/client/src/composable.ts
-@@ -351,9 +351,17 @@ export function useFullscreenMediaURLs(post: RefOrGetter<Post>) {
- }
- 
- export function useFilterMediaURLs(urls: string[]) {
--    return urls.filter((url) => url.length > 0);
--    // deprecated:
--    //(store.settings.enableWebp || !url.endsWith(".webp")),
-+    const oldOrigin = "https://media.booruview.com/";
-+    const localOrigin = store.s3Origin;
-+    return urls
-+        .filter(Boolean)
-+        .map((url) =>
-+            (localOrigin === "/media" ||
-+                localOrigin === "https://mochi.yuri.foundation/media") &&
-+            url.startsWith(oldOrigin)
-+                ? localOrigin + "/" + url.slice(oldOrigin.length)
-+                : url,
-+        );
- }
- 
- export function useIsMobile() {
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
 index 6d5429d..22d3117 100644
 --- a/client/src/main.test.ts

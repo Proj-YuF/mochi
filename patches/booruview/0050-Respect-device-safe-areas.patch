@@ -1,0 +1,44 @@
+From 7d9fed9b411df2ec68e64c41f06913c59a39f26a Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:07:39 -0500
+Subject: [PATCH] Respect device safe areas
+
+Keep app controls visible near screen cutouts and resize the layout when the on-screen keyboard opens.
+
+Change-Id: I91c21bd7de005bed8838c4ccdef2f1f93cd28f7b
+
+Assisted-By: OpenAI
+---
+ client/index.html  | 2 +-
+ client/src/App.vue | 2 ++
+ 2 files changed, 3 insertions(+), 1 deletion(-)
+
+diff --git a/client/index.html b/client/index.html
+index 5d7cdb2..3f61d21 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -11,7 +11,7 @@
+         <meta charset="UTF-8" />
+         <meta
+             name="viewport"
+-            content="width=device-width, initial-scale=1.0"
++            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+         />
+         <meta
+             name="description"
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 6d65f19..30ed254 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -154,6 +154,8 @@ onUnmounted(() =>
+     flex-direction: column;
+     width: 100%;
+     height: 100%;
++    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
++        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+ }
+ 
+ .app {
+-- 
+2.47.3
+

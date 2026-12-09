@@ -1,0 +1,380 @@
+From e62b6897dc7c049f795e0becf3217db0b4abf75b Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:23:43 -0500
+Subject: [PATCH] Animate tag selection and wrapping
+
+Capture the tag list with a scoped view transition so selected chips and their neighbors move together without animating layout. Respect reduced motion.
+
+Change-Id: I954cedc13691b9ed793186139618670d57c38b3d
+
+Assisted-By: OpenAI
+---
+ client/src/components/tag-chip/Chip.test.ts | 155 ++++++++++++++------
+ client/src/components/tag-chip/Chip.vue     | 102 +++++++++----
+ 2 files changed, 184 insertions(+), 73 deletions(-)
+
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+index 37f4ea9..b531149 100644
+--- a/client/src/components/tag-chip/Chip.test.ts
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -1,7 +1,7 @@
+ import { readFileSync } from "node:fs";
+ import { resolve } from "node:path";
+ import { flushPromises, mount } from "@vue/test-utils";
+-import { beforeEach, describe, expect, it, vi } from "vitest";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { makeTag, resetStore } from "@/test-helpers";
+ import Chip from "./Chip.vue";
+ 
+@@ -22,10 +22,26 @@ function mountChip(style: ChipStyle) {
+ }
+ 
+ describe("Chip", () => {
++    let originalStartViewTransition: PropertyDescriptor | undefined;
++
+     beforeEach(() => {
+         resetStore();
+     });
+ 
++    afterEach(() => {
++        if (originalStartViewTransition) {
++            Object.defineProperty(
++                Element.prototype,
++                "startViewTransition",
++                originalStartViewTransition,
++            );
++            originalStartViewTransition = undefined;
++        } else {
++            Reflect.deleteProperty(Element.prototype, "startViewTransition");
++        }
++        vi.unstubAllGlobals();
++    });
++
+     it.each([
+         { style: "default", selected: false, strikethrough: false },
+         { style: "checkmark", selected: true, strikethrough: false },
+@@ -50,80 +66,103 @@ describe("Chip", () => {
+         expect(mountChip("default").find(".icons .bi").exists()).toBe(false);
+     });
+ 
+-    // jsdom has no layout and no WAAPI, so both are stubbed on
+-    // the chip element: the rect width changes across the toggle
+-    // and animate records what the component asks it to play.
+-    function stubLayout(wrapper: ReturnType<typeof mountChip>) {
+-        const el = wrapper.find(".chip").element as HTMLElement;
+-        let reads = 0;
+-        el.getBoundingClientRect = () =>
+-            ({ width: reads++ === 0 ? 100 : 118 }) as DOMRect;
+-        const animate = vi.fn();
+-        el.animate = animate as unknown as HTMLElement["animate"];
+-        return animate;
++    function stubScopedViewTransition(ready = Promise.resolve()) {
++        originalStartViewTransition = Object.getOwnPropertyDescriptor(
++            Element.prototype,
++            "startViewTransition",
++        );
++        let scope: Element | undefined;
++        const markedAtStart: boolean[] = [];
++        const start = vi.fn(function (
++            this: Element,
++            update: () => void | Promise<void>,
++        ) {
++            scope = this;
++            markedAtStart.push(this.hasAttribute("data-tag-chip-transition"));
++            const finished = Promise.resolve().then(update);
++            return { ready, finished };
++        });
++        Object.defineProperty(Element.prototype, "startViewTransition", {
++            configurable: true,
++            value: start,
++        });
++        return { start, getScope: () => scope, markedAtStart };
+     }
+ 
+-    it("animates the width in steps when the check toggles on", async () => {
++    it.each([
++        { from: "default", to: "checkmark" },
++        { from: "checkmark", to: "default" },
++    ] as const)(
++        "uses a scoped transition toggling $from to $to",
++        async ({ from, to }) => {
++            const { start, getScope, markedAtStart } =
++                stubScopedViewTransition();
++            const wrapper = mountChip(from);
++            const scope = wrapper.element.parentElement;
++            const neighbor = document.createElement("div");
++            neighbor.className = "chip";
++            scope?.append(neighbor);
++
++            await wrapper.setProps({ tag: { tag: makeTag("dog"), style: to } });
++            await flushPromises();
++
++            expect(start).toHaveBeenCalledTimes(1);
++            expect(getScope()).toBe(scope);
++            expect(markedAtStart).toEqual([true]);
++            expect(scope?.querySelectorAll(".chip")).toHaveLength(2);
++        },
++    );
++
++    it("does not animate when the check is not involved", async () => {
++        const { start } = stubScopedViewTransition();
+         const wrapper = mountChip("default");
+-        const animate = stubLayout(wrapper);
+-        expect(animate).not.toHaveBeenCalled();
+ 
+         await wrapper.setProps({
+-            tag: { tag: makeTag("dog"), style: "checkmark" },
++            tag: { tag: makeTag("dog"), style: "strikethrough" },
+         });
+         await flushPromises();
+ 
+-        expect(animate).toHaveBeenCalledWith(
+-            [{ width: "100px" }, { width: "118px" }],
+-            { duration: 200, easing: "steps(8, jump-start)" },
+-        );
++        expect(start).not.toHaveBeenCalled();
+     });
+ 
+-    it("animates the width in steps when the check toggles off", async () => {
+-        const wrapper = mountChip("checkmark");
+-        const animate = stubLayout(wrapper);
++    it("updates immediately when scoped transitions are unsupported", async () => {
++        const wrapper = mountChip("default");
+ 
+         await wrapper.setProps({
+-            tag: { tag: makeTag("dog"), style: "default" },
++            tag: { tag: makeTag("dog"), style: "checkmark" },
+         });
+-        await flushPromises();
+ 
+-        expect(animate).toHaveBeenCalledWith(
+-            [{ width: "100px" }, { width: "118px" }],
+-            { duration: 200, easing: "steps(8, jump-start)" },
+-        );
++        expect(wrapper.find(".chip").classes()).toContain("selected");
+     });
+ 
+-    it("reads the duration from the motion token in seconds", async () => {
+-        // The token's computed value serializes as ".2s".
+-        vi.stubGlobal("getComputedStyle", () => ({
+-            getPropertyValue: () => ".2s",
+-        }));
++    it("updates immediately when reduced motion is preferred", async () => {
++        const { start } = stubScopedViewTransition();
++        vi.stubGlobal("matchMedia", () => ({ matches: true }));
+         const wrapper = mountChip("default");
+-        const animate = stubLayout(wrapper);
+ 
+         await wrapper.setProps({
+             tag: { tag: makeTag("dog"), style: "checkmark" },
+         });
+-        await flushPromises();
+ 
+-        expect(animate).toHaveBeenCalledWith(
+-            [{ width: "100px" }, { width: "118px" }],
+-            { duration: 200, easing: "steps(8, jump-start)" },
+-        );
+-        vi.unstubAllGlobals();
++        expect(wrapper.find(".chip").classes()).toContain("selected");
++        expect(start).not.toHaveBeenCalled();
+     });
+ 
+-    it("does not animate when the check is not involved", async () => {
++    it("handles rapid toggles that skip an active transition", async () => {
++        const { start } = stubScopedViewTransition(
++            Promise.reject(new Error("transition skipped")),
++        );
+         const wrapper = mountChip("default");
+-        const animate = stubLayout(wrapper);
+ 
+         await wrapper.setProps({
+-            tag: { tag: makeTag("dog"), style: "strikethrough" },
++            tag: { tag: makeTag("dog"), style: "checkmark" },
++        });
++        await wrapper.setProps({
++            tag: { tag: makeTag("dog"), style: "default" },
+         });
+         await flushPromises();
+ 
+-        expect(animate).not.toHaveBeenCalled();
++        expect(start).toHaveBeenCalledTimes(2);
+     });
+ });
+ 
+@@ -200,13 +239,35 @@ describe("the chip stylesheet", () => {
+         // it, whose inline background paints outside the chip's
+         // rounded shape. The .ripple class opts the div in.
+         expect(chipVue).toContain('class="chip ripple"');
+-        // The chip declares no transition of its own, so the
++        // The chip declares no CSS transition of its own, so the
+         // ripple layer's transition governs its fades.
+         const chip = chipVue.slice(
+             chipVue.indexOf(".chip {"),
+             chipVue.indexOf(".icons {"),
+         );
+-        expect(chip).not.toContain("transition");
++        expect(chip).not.toMatch(/\btransition\s*:/);
++    });
++
++    it("names chips for scoped transitions and uses M3 Fast Spatial", () => {
++        expect(chipVue).toContain("[data-tag-chip-transition] .chip");
++        expect(chipVue).toContain("view-transition-name: match-element");
++        expect(chipVue).toContain("view-transition-class: tag-chip");
++        expect(chipVue).toContain(
++            "[data-tag-chip-transition]::view-transition-group(.tag-chip)",
++        );
++        expect(chipVue).toContain("::view-transition-group(.tag-chip)");
++        expect(chipVue).toContain("animation-duration: 350ms");
++        expect(chipVue).toContain("animation-timing-function: linear(");
++        expect(chipVue).not.toContain("steps(8, jump-start)");
++    });
++
++    it("disables view transition animation for reduced motion", () => {
++        expect(chipVue).toContain("@media (prefers-reduced-motion: reduce)");
++        expect(chipVue).toContain(
++            "[data-tag-chip-transition]::view-transition-group(*)",
++        );
++        expect(chipVue).toContain("::view-transition-group(*)");
++        expect(chipVue).toContain("animation: none !important");
+     });
+ 
+     it("shrinks the leading padding when the chip has a leading icon", () => {
+diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
+index e351fd9..babc909 100644
+--- a/client/src/components/tag-chip/Chip.vue
++++ b/client/src/components/tag-chip/Chip.vue
+@@ -11,6 +11,7 @@ import {
+ import { useRouter } from "vue-router";
+ import store from "@/store";
+ import type { ChipActions } from "@/types";
++import { runViewTransition } from "@/view-transition";
+ import IconBan from "~icons/bi/ban";
+ import IconCheckLg from "~icons/bi/check-lg";
+ import IconHeartFill from "~icons/bi/heart-fill";
+@@ -42,43 +43,47 @@ const cls = computed(() => ({
+     jiggle: jiggle && !hasJiggled,
+ }));
+ 
+-// When the check toggles, the chip's width changes by the
+-// icon's space: animate the change in steps instead of
+-// jumping. CSS transitions cannot do this: on the way out the
+-// icon is already gone, so its space has nothing to shrink.
+-// The first render does not animate (the watch only fires on
+-// changes), and other style changes leave the width alone.
+-let widthAnim: Animation | undefined;
++// Start before Vue patches this chip so the scoped transition captures the
++// old layout; nextTick lets Vue finish the new layout before it is captured.
+ watch(
+     () => tag.style,
+-    async (style, prevStyle) => {
++    (style, prevStyle) => {
+         if (style !== "checkmark" && prevStyle !== "checkmark") {
+             return;
+         }
+-        const el = chipRef.value;
+-        if (!el) {
++
++        const chip = chipRef.value;
++        const scope = chip?.parentElement?.parentElement as
++            | (Element & {
++                  startViewTransition?: Document["startViewTransition"];
++              })
++            | undefined;
++        if (!chip || !scope) {
+             return;
+         }
+-        const from = el.getBoundingClientRect().width;
+-        await nextTick();
+-        const to = el.getBoundingClientRect().width;
+-        if (from === to) {
++        if (
++            typeof scope.startViewTransition !== "function" ||
++            window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
++        ) {
+             return;
+         }
+-        const raw = getComputedStyle(el)
+-            .getPropertyValue("--md-sys-motion-duration-short4")
+-            .trim();
+-        // The token computes to a seconds value (".2s").
+-        const parsed = /([\d.]+)(m?s)/.exec(raw);
+-        const duration = parsed
+-            ? parseFloat(parsed[1]) * (parsed[2] === "s" ? 1000 : 1)
+-            : 200;
+-        widthAnim?.cancel();
+-        widthAnim = el.animate(
+-            [{ width: `${from}px` }, { width: `${to}px` }],
+-            { duration, easing: "steps(8, jump-start)" },
++
++        const sequence = String(
++            Number(scope.getAttribute("data-tag-chip-transition") || 0) + 1,
+         );
++        scope.setAttribute("data-tag-chip-transition", sequence);
++        const transition = runViewTransition(scope, () => nextTick());
++        void transition?.finished
++            .finally(() => {
++                if (
++                    scope.getAttribute("data-tag-chip-transition") === sequence
++                ) {
++                    scope.removeAttribute("data-tag-chip-transition");
++                }
++            })
++            .catch(() => {});
+     },
++    { flush: "pre" },
+ );
+ 
+ const router = useRouter();
+@@ -268,4 +273,49 @@ onMounted(() => {
+ .fav-heart {
+     font-size: 0.8em;
+ }
++
++// Name chips only while their wrapping list has an active scoped transition.
++:global([data-tag-chip-transition] .chip) {
++    view-transition-name: match-element;
++    view-transition-class: tag-chip;
++}
++
++// Material 3 Expressive Fast Spatial, from the Material Web button-group
++// token. View-transition snapshots move chips and their row neighbors without
++// laying out intermediate widths, so text keeps its captured line layout.
++:global([data-tag-chip-transition]::view-transition-group(.tag-chip)),
++:global([data-tag-chip-transition]::view-transition-group(root)) {
++    animation-duration: 350ms;
++    animation-timing-function: linear(
++        0,
++        0.099,
++        0.317,
++        0.561,
++        0.775,
++        0.934,
++        1.034,
++        1.083,
++        1.095,
++        1.084,
++        1.063,
++        1.04,
++        1.02,
++        1.005,
++        0.996,
++        0.992,
++        0.991,
++        0.992,
++        0.994,
++        0.996,
++        1
++    );
++}
++
++@media (prefers-reduced-motion: reduce) {
++    :global([data-tag-chip-transition]::view-transition-group(*)),
++    :global([data-tag-chip-transition]::view-transition-old(*)),
++    :global([data-tag-chip-transition]::view-transition-new(*)) {
++        animation: none !important;
++    }
++}
+ </style>
+-- 
+2.47.3
+
