@@ -1,0 +1,2949 @@
+From 00abfb4139763f31194735f9319efe5ac2a28b86 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 09:58:04 -0500
+Subject: [PATCH] feat: add responsive sidebar navigation and home cards
+
+---
+ client/src/App.vue                            |   6 +
+ .../components/sidebar/PrimaryNavigation.vue  | 106 +++++
+ client/src/components/sidebar/Sidebar.vue     | 228 ++++++----
+ client/src/material-web/README.md             |  11 +-
+ .../labs/aria/query-associated.ts             |  45 ++
+ client/src/material-web/labs/aria/tabs/tab.ts | 108 +++++
+ .../material-web/labs/aria/tabs/tablist.ts    | 249 +++++++++++
+ .../labs/behaviors/custom-state-set.ts        | 161 ++++++++
+ .../material-web/labs/behaviors/focusable.ts  | 117 ++++++
+ .../components/navbar/md-gb-nav-bar-item.ts   |  19 +
+ .../gb/components/navbar/md-gb-nav-bar.ts     |  19 +
+ .../gb/components/navbar/nav-bar-element.ts   | 120 ++++++
+ .../components/navbar/nav-bar-item-element.ts | 152 +++++++
+ .../gb/components/navbar/nav-bar.cssresult.ts |  17 +
+ .../labs/gb/components/navbar/nav-bar.ts      | 137 ++++++
+ .../components/navrail/md-gb-nav-rail-item.ts |  19 +
+ .../gb/components/navrail/md-gb-nav-rail.ts   |  19 +
+ .../gb/components/navrail/nav-rail-element.ts | 389 ++++++++++++++++++
+ .../navrail/nav-rail-item-element.ts          | 179 ++++++++
+ .../components/navrail/nav-rail.cssresult.ts  |  18 +
+ .../labs/gb/components/navrail/nav-rail.ts    | 176 ++++++++
+ client/src/store.ts                           |   4 +-
+ client/src/views/LandingView.vue              | 284 +++++++++----
+ 23 files changed, 2412 insertions(+), 171 deletions(-)
+ create mode 100644 client/src/components/sidebar/PrimaryNavigation.vue
+ create mode 100644 client/src/material-web/labs/aria/query-associated.ts
+ create mode 100644 client/src/material-web/labs/aria/tabs/tab.ts
+ create mode 100644 client/src/material-web/labs/aria/tabs/tablist.ts
+ create mode 100644 client/src/material-web/labs/behaviors/custom-state-set.ts
+ create mode 100644 client/src/material-web/labs/behaviors/focusable.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar-item.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/nav-bar-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/nav-bar-item-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/nav-bar.cssresult.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navbar/nav-bar.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail-item.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/nav-rail-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/nav-rail-item-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/nav-rail.cssresult.ts
+ create mode 100644 client/src/material-web/labs/gb/components/navrail/nav-rail.ts
+
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 30ed254..27a62f6 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -11,6 +11,7 @@ import {
+ } from "vue";
+ import { RouterView, useRoute } from "vue-router";
+ import Sidebar from "@/components/sidebar/Sidebar.vue";
++import PrimaryNavigation from "@/components/sidebar/PrimaryNavigation.vue";
+ import store from "@/store";
+ import Banner from "./components/Banner.vue";
+ import ContentWarning from "./components/ContentWarning.vue";
+@@ -117,6 +118,7 @@ onUnmounted(() =>
+                     :postIndex="store.fullscreenPostIndex"
+                     :pushExtraRoute="!store.viewingSinglePost"
+                 />
++                <PrimaryNavigation />
+                 <Sidebar />
+                 <ChipMenu />
+                 <main
+@@ -185,6 +187,10 @@ main {
+     &.hide-overflow {
+         overflow-y: hidden;
+     }
++
++    @media (max-width: $mobile-width) {
++        padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px));
++    }
+ }
+ 
+ .prevent-pull-to-refresh {
+diff --git a/client/src/components/sidebar/PrimaryNavigation.vue b/client/src/components/sidebar/PrimaryNavigation.vue
+new file mode 100644
+index 0000000..2218877
+--- /dev/null
++++ b/client/src/components/sidebar/PrimaryNavigation.vue
+@@ -0,0 +1,106 @@
++<script setup lang="ts">
++import { computed } from "vue";
++import { useRoute, useRouter } from "vue-router";
++import "@/material-web/labs/gb/components/navbar/md-gb-nav-bar";
++import "@/material-web/labs/gb/components/navbar/md-gb-nav-bar-item";
++import "@/material-web/labs/gb/components/navrail/md-gb-nav-rail";
++import "@/material-web/labs/gb/components/navrail/md-gb-nav-rail-item";
++import store from "@/store";
++import IconHeart from "~icons/bi/heart";
++import IconSearch from "~icons/bi/search";
++
++const route = useRoute();
++const router = useRouter();
++const searchSelected = computed(() => route.name === "search" || route.name === "landing");
++const favoritesSelected = computed(() => route.name === "favorites");
++
++function goSearch() {
++    void router.push(store.lastSearchRoute || { name: "landing" });
++}
++
++function goFavorites() {
++    void router.push(store.routes.favorites.lastRoute || {
++        name: "favorites",
++        params: { page: "1" },
++    });
++}
++</script>
++
++<template>
++    <md-gb-nav-rail class="desktop-navigation" aria-label="Main navigation">
++        <md-gb-nav-rail-item
++            :selected="searchSelected"
++            label="Search"
++            aria-label="Search"
++            @click="goSearch"
++        >
++            <IconSearch slot="icon" class="nav-icon" aria-hidden="true" />
++        </md-gb-nav-rail-item>
++        <md-gb-nav-rail-item
++            :selected="favoritesSelected"
++            label="Favourites"
++            aria-label="Favourites"
++            @click="goFavorites"
++        >
++            <IconHeart slot="icon" class="nav-icon" aria-hidden="true" />
++        </md-gb-nav-rail-item>
++    </md-gb-nav-rail>
++
++    <md-gb-nav-bar class="mobile-navigation" aria-label="Main navigation">
++        <md-gb-nav-bar-item
++            :selected="searchSelected"
++            label="Search"
++            aria-label="Search"
++            @click="goSearch"
++        >
++            <IconSearch slot="icon" class="nav-icon" aria-hidden="true" />
++        </md-gb-nav-bar-item>
++        <md-gb-nav-bar-item
++            :selected="favoritesSelected"
++            label="Favourites"
++            aria-label="Favourites"
++            @click="goFavorites"
++        >
++            <IconHeart slot="icon" class="nav-icon" aria-hidden="true" />
++        </md-gb-nav-bar-item>
++    </md-gb-nav-bar>
++</template>
++
++<style scoped lang="scss">
++@import "@/assets/breakpoints";
++
++.desktop-navigation {
++    flex: 0 0 80px;
++    height: 100%;
++    --container-color: var(--md-sys-color-surface-container);
++}
++
++.mobile-navigation {
++    display: none;
++}
++
++.nav-icon {
++    width: 24px;
++    height: 24px;
++}
++
++@media (max-width: $mobile-width) {
++    .desktop-navigation {
++        display: none;
++    }
++
++    .mobile-navigation {
++        display: flex;
++        position: fixed;
++        z-index: 2;
++        inset-inline: 0;
++        bottom: 0;
++        height: calc(64px + env(safe-area-inset-bottom, 0px));
++        padding-bottom: env(safe-area-inset-bottom, 0px);
++        box-sizing: border-box;
++        --container-height: 64px;
++        --container-color: var(--md-sys-color-surface-container);
++        box-shadow: 0 -1px 0 var(--md-sys-color-outline-variant);
++    }
++}
++</style>
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index ce3ff14..93d51ae 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -1,15 +1,21 @@
+ <script setup lang="ts">
+-import { nextTick, useTemplateRef } from "vue";
++import { computed, nextTick, onUnmounted, ref, useTemplateRef } from "vue";
++import { useIsMobile } from "@/composable";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/styles/icon/md-gb-icon";
+ import { runViewTransition } from "@/view-transition";
+ import store from "@/store";
+-import IconHeart from "~icons/bi/heart";
+-import IconSearch from "~icons/bi/search";
+ import SidebarFooter from "./footer/SidebarFooter.vue";
+ import SidebarMain from "./main/SidebarMain.vue";
+ 
+ const sidebar = useTemplateRef("sidebar");
++const mobile = ref(useIsMobile()());
++const isOpen = computed(() => mobile.value && !store.settings.sidebarClosed);
++const sidebarStyle = computed(() => ({ "--sidebar-width": `${store.settings.sidebarWidth}px` }));
++let resizePointer: number | null = null;
++let resizeStartX = 0;
++let resizeStartWidth = 0;
++
+ function toggleSidebar(event: MouseEvent) {
+     const toggle =
+         event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
+@@ -22,16 +28,83 @@ function toggleSidebar(event: MouseEvent) {
+         }
+     });
+ }
++
++async function closeSidebar() {
++    if (!mobile.value) return;
++    store.settings.sidebarClosed = true;
++    store.saveSettings();
++    await nextTick();
++    sidebar.value?.querySelector<HTMLElement>("md-gb-icon-button")?.focus();
++}
++
++function resizeStart(event: PointerEvent) {
++    if (mobile.value) return;
++    event.preventDefault();
++    resizePointer = event.pointerId;
++    resizeStartX = event.clientX;
++    resizeStartWidth = store.settings.sidebarWidth;
++    (event.currentTarget as HTMLElement).setPointerCapture(event.pointerId);
++}
++
++function resizeMove(event: PointerEvent) {
++    if (resizePointer !== event.pointerId) return;
++    setSidebarWidth(resizeStartWidth + event.clientX - resizeStartX);
++}
++
++function resizeEnd(event: PointerEvent) {
++    if (resizePointer !== event.pointerId) return;
++    resizePointer = null;
++    store.saveSettings();
++}
++
++function resizeKeys(event: KeyboardEvent) {
++    if (event.key !== "ArrowLeft" && event.key !== "ArrowRight") return;
++    event.preventDefault();
++    setSidebarWidth(store.settings.sidebarWidth + (event.key === "ArrowRight" ? 16 : -16));
++    store.saveSettings();
++}
++
++function setSidebarWidth(width: number) {
++    store.settings.sidebarWidth = Math.min(720, Math.max(320, Math.round(width)));
++}
++
++function onKeydown(event: KeyboardEvent) {
++    if (event.key === "Escape" && isOpen.value) closeSidebar();
++}
++
++function onResize() {
++    mobile.value = useIsMobile()();
++}
++
++window.addEventListener("keydown", onKeydown);
++window.addEventListener("resize", onResize);
++onUnmounted(() => {
++    window.removeEventListener("keydown", onKeydown);
++    window.removeEventListener("resize", onResize);
++});
+ </script>
+ 
+ <template>
++    <button
++        v-if="isOpen"
++        class="sidebar-scrim"
++        type="button"
++        aria-label="Close sidebar"
++        @click="closeSidebar"
++    />
+     <header
+         ref="sidebar"
+         class="sidebar-container"
+-        :class="{ closed: store.settings.sidebarClosed }"
++        :class="{ closed: mobile && store.settings.sidebarClosed, modal: isOpen }"
++        :style="sidebarStyle"
++        :role="isOpen ? 'dialog' : undefined"
++        :aria-modal="isOpen ? 'true' : undefined"
++        aria-label="Sidebar"
+     >
++        <div class="sidebar-content">
+         <div class="buttons">
+             <md-gb-icon-button
++                v-if="mobile"
+                 color="tonal"
+                 size="sm"
+                 width="wide"
+@@ -47,54 +120,48 @@ function toggleSidebar(event: MouseEvent) {
+ 
+             <div class="spacing"></div>
+ 
+-            <RouterLink
+-                :to="store.lastSearchRoute || { name: 'landing' }"
+-                class="btn-sidebar btn-nav"
+-                aria-label="View search results"
+-                title="View search results"
+-            >
+-                <IconSearch class="bi" aria-hidden="true" />
+-            </RouterLink>
+-            <RouterLink
+-                :to="
+-                    store.routes.favorites.lastRoute || {
+-                        name: 'favorites',
+-                        params: { page: '1' },
+-                    }
+-                "
+-                class="btn-sidebar btn-nav"
+-                aria-label="View favorites"
+-                title="View favorites"
+-            >
+-                <IconHeart class="bi" aria-hidden="true" />
+-            </RouterLink>
+         </div>
+ 
+         <div
+             id="sidebar-content"
+             class="content"
+-            v-show="!store.settings.sidebarClosed"
++            v-show="!mobile || !store.settings.sidebarClosed"
+         >
+             <SidebarMain />
+             <SidebarFooter />
+         </div>
++        </div>
++        <div
++            v-if="!mobile"
++            class="resize-handle"
++            role="separator"
++            aria-label="Resize sidebar"
++            aria-orientation="vertical"
++            :aria-valuenow="store.settings.sidebarWidth"
++            aria-valuemin="320"
++            aria-valuemax="720"
++            tabindex="0"
++            @pointerdown="resizeStart"
++            @pointermove="resizeMove"
++            @pointerup="resizeEnd"
++            @pointercancel="resizeEnd"
++            @keydown="resizeKeys"
++        />
+     </header>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
+ @import "@/assets/breakpoints";
+-@import "@/assets/colors";
+ @import "@/assets/md-app-bar";
+-@import "@/assets/md-icon-button";
+ 
+ .sidebar-container {
+     display: flex;
+-    flex-direction: column;
++    flex-direction: row;
+     background-color: var(--md-sys-color-surface-container);
+     container-type: size;
+-    width: 450px;
++    width: var(--sidebar-width, 450px);
+     height: 100%;
++    position: relative;
+ 
+     &.closed {
+         container-type: normal;
+@@ -102,24 +169,31 @@ function toggleSidebar(event: MouseEvent) {
+     }
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            position: absolute;
++        &.modal {
++            position: fixed;
++            inset: 0 24px 0 0;
++            z-index: 5;
+             width: auto;
+-            top: 0;
+-            left: 0;
+-            right: 0;
+-            bottom: 0;
+-            z-index: 1;
++            height: auto;
++            box-shadow: var(--md-sys-elevation-shadow-3);
+         }
+ 
+-        .sidebar-closed & {
++        &.closed {
+             height: auto;
++            width: 100%;
+         }
+     }
+ }
+ 
++.sidebar-content {
++    flex: 1;
++    min-width: 0;
++    display: flex;
++    flex-direction: column;
++    position: relative;
++}
++
+ .content {
+-    width: 450px;
+     position: relative;
+     display: flex;
+     flex-direction: column;
+@@ -127,11 +201,6 @@ function toggleSidebar(event: MouseEvent) {
+     min-height: 0;
+     overflow-y: auto;
+ 
+-    @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
+-        }
+-    }
+ }
+ 
+ $sidebar-btn-width: 60px;
+@@ -145,62 +214,39 @@ $sidebar-btn-width: 60px;
+     font-size: 0;
+     align-items: center;
+ 
+-    .sidebar-open & {
+-        width: 100%;
+-    }
+-
+-    .router-link-active {
+-        --icon-color: var(--md-sys-color-on-surface);
+-    }
+ }
+ 
+-.btn-sidebar {
+-    @include md-icon-btn-root;
+-    @include md-icon-btn-sm;
+-    @include md-icon-btn-base;
+-    font-size: 0;
+-    // The app bar buttons use the small standard icon button:
+-    // no container color, and the icon takes the app bar's leading
+-    // icon color (press feedback is the ripple and the gb pressed
+-    // shape, as in labs/gb).
+-    --icon-color: var(--leading-icon-color);
+-
+-    &:is(:active, .active):where(
+-            :not(:disabled, .disabled, [aria-disabled="true"])
+-        ) {
+-        @include md-icon-btn-pressed;
+-    }
+-
+-    .bi {
+-        width: var(--icon-size);
+-        height: var(--icon-size);
++@media (min-width: $mobile-width) {
++    .buttons {
++        display: none;
+     }
+ }
+ 
+-.btn-nav {
+-    text-decoration: none;
+-    // Trailing app bar icons take the variant color; the active
+-    // route's button overrides it via .router-link-active above.
+-    --icon-color: var(--trailing-icon-color);
++.spacing {
++    margin: auto;
+ }
+ 
+-@media (min-width: $mobile-width) {
+-    .closed {
+-        .buttons {
+-            flex-direction: column;
+-            height: 100%;
+-            width: $sidebar-btn-width;
+-            padding-inline: 0;
+-        }
++.resize-handle {
++    position: absolute;
++    z-index: 2;
++    inset-block: 0;
++    inset-inline-end: -4px;
++    width: 8px;
++    cursor: col-resize;
++    touch-action: none;
++}
+ 
+-        .btn-small {
+-            width: $sidebar-btn-width;
+-        }
+-    }
++.resize-handle:focus-visible {
++    outline: 2px solid var(--md-sys-color-primary);
++    outline-offset: -2px;
+ }
+ 
+-.spacing {
+-    margin: auto;
++.sidebar-scrim {
++    position: fixed;
++    z-index: 4;
++    inset: 0;
++    border: 0;
++    background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
+ }
+ </style>
+ 
+diff --git a/client/src/material-web/README.md b/client/src/material-web/README.md
+index bf52fda..0985ec2 100644
+--- a/client/src/material-web/README.md
++++ b/client/src/material-web/README.md
+@@ -1,13 +1,14 @@
+ # Vendored material-web components
+ 
+ This directory holds the import closure of the material-web components
+-Mochi's settings and content rating UI use, copied from the pinned material-web tree
++Mochi's settings, content rating, and primary navigation UI use, copied from the pinned material-web tree
+ (`46a045119726ee955824676abef18d1d7f355c4a`, the pin in the patch
+ queue's compose script):
+ 
+ - `md-gb-slider`, `md-gb-icon-button`, `md-gb-button`,
+   `md-gb-button-group`, `md-gb-checkbox`, `md-gb-list`, and
+-  `md-gb-list-item`, and `md-gb-toolbar` from `labs/gb/components/`
++  `md-gb-list-item`, `md-gb-toolbar`, `md-gb-nav-bar`, and
++  `md-gb-nav-rail` from `labs/gb/components/`
+ - `md-dialog` from `dialog/` (labs/gb has no dialog at this pin, so
+   the main tree's dialog element is used)
+ 
+@@ -17,9 +18,9 @@ imports resolve unchanged. Two adaptations were needed:
+ - Upstream imports its compiled stylesheets inconsistently
+   (`./x.css` with import attributes in some files, `./x.cssresult.js`
+   in others), and neither form exists in a source checkout. Every
+-  style import is normalized to `./x.cssresult.js`, and the sibling
+-  `x.cssresult.ts` modules are generated from the upstream `.scss`
+-  with sass-embedded, exporting the styles as a Lit `css` result.
++  style import is normalized to `./x.cssresult.js`. The existing component
++  styles are generated from upstream SCSS with sass-embedded; the navigation
++  styles use the CSS needed for their layout and selected states.
+ - Imports of type-only names (`CSSResultOrNative`, `PropertyValues`,
+   `ARIAMixinStrict`, and similar) gained inline `type` modifiers:
+   upstream's compiler elides them from type information, while this
+diff --git a/client/src/material-web/labs/aria/query-associated.ts b/client/src/material-web/labs/aria/query-associated.ts
+new file mode 100644
+index 0000000..c7d69aa
+--- /dev/null
++++ b/client/src/material-web/labs/aria/query-associated.ts
+@@ -0,0 +1,45 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++/**
++ * Queries for an associated element with the given ID that is in the same root
++ * as the given element.
++ *
++ * @param element The element to query from.
++ * @param id The ID of the associated element to query for.
++ * @return The associated element with the given ID, or null if not found.
++ */
++export function queryAssociatedById(
++  element: Element,
++  id: string,
++): Element | null {
++  if (!id) return null;
++  return (
++    element.getRootNode() as Document | ShadowRoot | Element
++  ).querySelector(`#${id}`);
++}
++
++/**
++ * Queries for one or more associated elements that match the given
++ * space-separated ID string that are in the same root as the given element.
++ *
++ * @param element The element to query from.
++ * @param ids The space-separated IDs of the associated elements to query for.
++ * @return An array of associated elements with the given IDs.
++ */
++export function queryAssociatedByIds(element: Element, ids: string): Element[] {
++  const selectors = ids
++    .split(/\s+/)
++    .filter((id) => !!id)
++    .map((id) => `#${id}`);
++  if (!selectors.length) return [];
++  return Array.from(
++    (element.getRootNode() as Document | ShadowRoot | Element).querySelectorAll(
++      selectors.join(','),
++    ),
++  );
++}
+diff --git a/client/src/material-web/labs/aria/tabs/tab.ts b/client/src/material-web/labs/aria/tabs/tab.ts
+new file mode 100644
+index 0000000..424a941
+--- /dev/null
++++ b/client/src/material-web/labs/aria/tabs/tab.ts
+@@ -0,0 +1,108 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultGroup, html, isServer, LitElement} from 'lit';
++import {property} from 'lit/decorators.js';
++
++import {
++  afterDispatch,
++  setupDispatchHooks,
++} from '../../../internal/events/dispatch-hooks.js';
++import {queryAssociatedById} from '../../aria/query-associated.js';
++import {
++  mixinCustomStateSet,
++  toggleState,
++} from '../../behaviors/custom-state-set.js';
++import {
++  internals,
++  mixinElementInternals,
++} from '../../behaviors/element-internals.js';
++import {mixinFocusable} from '../../behaviors/focusable.js';
++
++const baseClass = mixinFocusable(
++  mixinCustomStateSet(mixinElementInternals(LitElement)),
++);
++
++/**
++ * An ARIA tab element.
++ *
++ * @cssstate selected - Whether the tab is selected.
++ */
++export class AriaTabElement extends baseClass {
++  /** @nocollapse */
++  static override styles: CSSResultGroup = css`
++    :host {
++      display: inline-block;
++      cursor: pointer;
++    }
++  `;
++
++  /**
++   * ID of the associated `md-aria-tabpanel` element.
++   */
++  @property({type: String, reflect: true, noAccessor: true})
++  get tabpanel(): string {
++    return this.tabpanelElement?.id || '';
++  }
++  set tabpanel(value: string) {
++    this.tabpanelElement = queryAssociatedById(this, value);
++  }
++
++  /**
++   * The tabpanel element that is controlled by this tab.
++   */
++  get tabpanelElement(): Element | null {
++    return this[internals].ariaControlsElements?.[0] || null;
++  }
++  set tabpanelElement(value: Element | null) {
++    const previousValue = this.tabpanelElement;
++    if (value === previousValue) return;
++    this[internals].ariaControlsElements = value ? [value] : [];
++  }
++
++  /**
++   * Whether the tab is selected.
++   */
++  @property({type: Boolean, reflect: true})
++  get selected(): boolean {
++    return this[internals].ariaSelected === 'true';
++  }
++  set selected(value: boolean) {
++    const oldValue = this.selected;
++    value = Boolean(value); // coerce for safety
++    this[internals].ariaSelected = String(value);
++    this[toggleState]('selected', value);
++    // Request update manually for Lit 2 compatibility, where user-defined
++    // accessors are not automatically wrapped by createProperty().
++    // May be removed once Lit 2 is no longer supported.
++    this.requestUpdate('selected', oldValue);
++  }
++
++  constructor() {
++    super();
++    if (isServer) return;
++    this[internals].role = 'tab';
++    setupDispatchHooks(this, 'keydown');
++    this.addEventListener('keydown', (event: KeyboardEvent) => {
++      afterDispatch(event, () => {
++        if (event.defaultPrevented) {
++          return;
++        }
++
++        if (event.key === 'Enter' || event.key === ' ') {
++          // Prevent default behavior such as scrolling when pressing spacebar.
++          event.preventDefault();
++          this.click();
++        }
++      });
++    });
++  }
++
++  protected override render() {
++    return html`<slot></slot>`;
++  }
++}
+diff --git a/client/src/material-web/labs/aria/tabs/tablist.ts b/client/src/material-web/labs/aria/tabs/tablist.ts
+new file mode 100644
+index 0000000..628ef1c
+--- /dev/null
++++ b/client/src/material-web/labs/aria/tabs/tablist.ts
+@@ -0,0 +1,249 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2023 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {
++  css,
++  type CSSResultGroup,
++  html,
++  isServer,
++  LitElement,
++  type PropertyValues,
++} from 'lit';
++import {property, query} from 'lit/decorators.js';
++
++import {
++  afterDispatch,
++  setupDispatchHooks,
++} from '../../../internal/events/dispatch-hooks.js';
++import {
++  internals,
++  mixinElementInternals,
++} from '../../behaviors/element-internals.js';
++
++const baseClass = mixinElementInternals(LitElement);
++
++/**
++ * An ARIA tablist element.
++ */
++export class AriaTablistElement extends baseClass {
++  /** @nocollapse */
++  static override styles: CSSResultGroup = css`
++    :host {
++      display: flex;
++    }
++    :host([orientation='vertical']) {
++      flex-direction: column;
++    }
++  `;
++
++  /**
++   * The tabs of this tablist.
++   */
++  get tabs(): HTMLElement[] {
++    return (
++      this.slotElement
++        ?.assignedElements({flatten: true})
++        .filter((el): el is HTMLElement => this.isTab(el as HTMLElement)) ?? []
++    );
++  }
++
++  /**
++   * The currently selected tab, `null` only when there are no tab children.
++   *
++   * @export
++   */
++  get selectedTab() {
++    return this.tabs.find((tab) => this.isTabSelected(tab)) ?? null;
++  }
++  set selectedTab(tab: HTMLElement | null) {
++    // Ignore setting selectedTab to null. As long as there are children, one
++    // tab must be selected.
++    if (tab) {
++      this.updateSelectedTab(tab);
++    }
++  }
++
++  /**
++   * The index of the currently selected tab.
++   *
++   * @export
++   */
++  @property({type: Number})
++  get selectedTabIndex() {
++    return this.tabs.findIndex((tab) => this.isTabSelected(tab));
++  }
++  set selectedTabIndex(index: number) {
++    const selectTabAtIndex = () => {
++      const tab = this.tabs[index];
++      // Ignore out-of-bound indices.
++      if (tab) {
++        this.updateSelectedTab(tab);
++      }
++    };
++
++    if (!this.slotElement) {
++      // This is needed to support setting the selectedTabIndex via a lit
++      // property binding.
++      //
++      // ```ts
++      // html`
++      //   <md-aria-tablist .selectedTabIndex=${1}>
++      //     <md-aria-tab>First</md-aria-tab>
++      //     <md-aria-tab>Second</md-aria-tab>
++      //   </md-aria-tablist>
++      // `;
++      // ```
++      //
++      // It's needed since lit's rendering lifecycle is asynchronous, and the
++      // `<slot>` element hasn't rendered, so `tabs` is empty.
++      this.updateComplete.then(selectTabAtIndex);
++      return;
++    }
++
++    selectTabAtIndex();
++  }
++
++  /**
++   * Whether or not to automatically select a tab when it is focused.
++   */
++  @property({type: Boolean}) autoSelect = false;
++
++  /**
++   * Orientation of the tablist ('horizontal' or 'vertical').
++   */
++  @property({reflect: true}) orientation: 'horizontal' | 'vertical' =
++    'horizontal';
++
++  @query('slot:not([name])')
++  private readonly slotElement!: HTMLSlotElement | null;
++
++  constructor() {
++    super();
++    if (isServer) return;
++    this[internals].role = 'tablist';
++    setupDispatchHooks(this, 'click', 'focusin');
++    this.addEventListener('click', this.handleClick.bind(this));
++    this.addEventListener('focusin', this.handleFocusin.bind(this));
++  }
++
++  protected override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (
++      changedProperties.has('orientation') ||
++      !this.hasAttribute('focusgroup')
++    ) {
++      const isVertical = this.orientation === 'vertical';
++      this[internals].ariaOrientation = isVertical ? 'vertical' : 'horizontal';
++      this.setAttribute(
++        'focusgroup',
++        `tablist ${isVertical ? 'block' : 'inline'}`,
++      );
++    }
++  }
++
++  protected override render() {
++    return html`<slot @slotchange=${this.handleSlotChange}></slot>`;
++  }
++
++  /**
++   * Returns true if the element is a valid tab component or role. Subclasses
++   * may override this method to determine if an element is a supported tab.
++   */
++  protected isTab(element: HTMLElement): boolean {
++    return isAriaTabLike(element);
++  }
++
++  /**
++   * Returns true if the tab is currently selected. Subclasses may override this
++   * method to support custom tab selection implementations.
++   */
++  protected isTabSelected(tab: HTMLElement): boolean {
++    if (!isAriaTabLike(tab)) return false;
++    return tab.selected;
++  }
++
++  /**
++   * Updates the selection state of the tab element and visibility of its
++   * tabpanel. Subclasses may override this method to support custom tab
++   * selection implementations.
++   */
++  protected setTabSelected(tab: HTMLElement, isSelected: boolean): void {
++    if (!isAriaTabLike(tab)) return;
++    tab.selected = isSelected;
++    const panel = tab.tabpanelElement as HTMLElement | null;
++    if (panel) {
++      panel.hidden = !isSelected;
++    }
++  }
++
++  protected onTabChange(previousTab: HTMLElement | null): void {
++    this.dispatchEvent(new Event('change', {bubbles: true}));
++  }
++
++  protected updateSelectedTab(tabToSelect: HTMLElement) {
++    const {tabs} = this;
++    const tabToSelectIndex = tabs.indexOf(tabToSelect);
++    if (tabToSelectIndex === -1) {
++      // Ignore setting selectedTab to a tab element that is not a child.
++      return;
++    }
++
++    for (const tab of tabs) {
++      this.setTabSelected(tab, tab === tabToSelect);
++    }
++  }
++
++  private handleClick(event: Event) {
++    // event.composedPath() needs to be called before dispatch completes.
++    const tab = event
++      .composedPath()
++      .find((el): el is HTMLElement => this.isTab(el as HTMLElement));
++
++    // Allow event to bubble
++    afterDispatch(event, () => {
++      if (event.defaultPrevented) {
++        return;
++      }
++
++      if (tab && !this.isTabSelected(tab)) {
++        const previousTab = this.selectedTab;
++        this.updateSelectedTab(tab);
++        this.onTabChange(previousTab);
++      }
++    });
++  }
++
++  private handleFocusin(event: FocusEvent) {
++    if (this.autoSelect) {
++      this.handleClick(event);
++    }
++  }
++
++  protected handleSlotChange() {
++    const tabToSelect = this.selectedTab ?? this.tabs[0];
++    if (tabToSelect) {
++      // Sync tab selection state when slotted content changes. If the active
++      // tab was removed or none selected, auto-select the first tab. There
++      // should always be a single selected tab while the tablist has children.
++      this.updateSelectedTab(tabToSelect);
++    }
++  }
++}
++
++interface AriaTabLike extends HTMLElement {
++  selected: boolean;
++  tabpanelElement: Element | null;
++}
++
++function isAriaTabLike(element: unknown): element is AriaTabLike {
++  return Boolean(
++    element &&
++    typeof element === 'object' &&
++    'selected' in element &&
++    'tabpanelElement' in element,
++  );
++}
+diff --git a/client/src/material-web/labs/behaviors/custom-state-set.ts b/client/src/material-web/labs/behaviors/custom-state-set.ts
+new file mode 100644
+index 0000000..28c195f
+--- /dev/null
++++ b/client/src/material-web/labs/behaviors/custom-state-set.ts
+@@ -0,0 +1,161 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2024 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {LitElement} from 'lit';
++
++import {internals, type WithElementInternals} from './element-internals.js';
++import {type MixinBase, type MixinReturn} from './mixin.js';
++
++/**
++ * A unique symbol used to check if an element's `CustomStateSet` has a state.
++ *
++ * Provides compatibility with legacy dashed identifier syntax (`:--state`) used
++ * by the element-internals-polyfill for Chrome extension support.
++ *
++ * @example
++ * ```ts
++ * const baseClass = mixinCustomStateSet(mixinElementInternals(LitElement));
++ *
++ * class MyElement extends baseClass {
++ *   get checked() {
++ *     return this[hasState]('checked');
++ *   }
++ *   set checked(value: boolean) {
++ *     this[toggleState]('checked', value);
++ *   }
++ * }
++ * ```
++ */
++export const hasState = Symbol('hasState');
++
++/**
++ * A unique symbol used to add or delete a state from an element's
++ * `CustomStateSet`.
++ *
++ * Provides compatibility with legacy dashed identifier syntax (`:--state`) used
++ * by the element-internals-polyfill for Chrome extension support.
++ *
++ * @example
++ * ```ts
++ * const baseClass = mixinCustomStateSet(mixinElementInternals(LitElement));
++ *
++ * class MyElement extends baseClass {
++ *   get checked() {
++ *     return this[hasState]('checked');
++ *   }
++ *   set checked(value: boolean) {
++ *     this[toggleState]('checked', value);
++ *   }
++ * }
++ * ```
++ */
++export const toggleState = Symbol('toggleState');
++
++/**
++ * An instance with `[hasState]()` and `[toggleState]()` symbol functions that
++ * provide compatibility with `CustomStateSet` legacy dashed identifier syntax,
++ * used by the element-internals-polyfill and needed for Chrome extension
++ * compatibility.
++ */
++export interface WithCustomStateSet {
++  /**
++   * Checks if the state is active, returning true if the element matches
++   * `:state(customstate)`.
++   *
++   * @param customState the `CustomStateSet` state to check. Do not use the
++   *     `--customstate` dashed identifier syntax.
++   * @return true if the custom state is active, or false if not.
++   */
++  [hasState](customState: string): boolean;
++
++  /**
++   * Toggles the state to be active or inactive based on the provided value.
++   * When active, the element matches `:state(customstate)`.
++   *
++   * @param customState the `CustomStateSet` state to check. Do not use the
++   *     `--customstate` dashed identifier syntax.
++   * @param isActive true to add the state, or false to delete it.
++   */
++  [toggleState](customState: string, isActive: boolean): void;
++}
++
++// Private symbols
++const privateUseDashedIdentifier = Symbol('privateUseDashedIdentifier');
++const privateGetStateIdentifier = Symbol('privateGetStateIdentifier');
++
++/**
++ * Mixes in compatibility functions for access to an element's `CustomStateSet`.
++ *
++ * Use this mixin's `[hasState]()` and `[toggleState]()` symbol functions for
++ * compatibility with `CustomStateSet` legacy dashed identifier syntax.
++ *
++ * https://developer.mozilla.org/en-US/docs/Web/API/CustomStateSet#compatibility_with_dashed-ident_syntax.
++ *
++ * The dashed identifier syntax is needed for element-internals-polyfill, a
++ * requirement for Chome extension compatibility.
++ *
++ * @example
++ * ```ts
++ * const baseClass = mixinCustomStateSet(mixinElementInternals(LitElement));
++ *
++ * class MyElement extends baseClass {
++ *   get checked() {
++ *     return this[hasState]('checked');
++ *   }
++ *   set checked(value: boolean) {
++ *     this[toggleState]('checked', value);
++ *   }
++ * }
++ * ```
++ *
++ * @param base The class to mix functionality into.
++ * @return The provided class with `[hasState]()` and `[toggleState]()`
++ *     functions mixed in.
++ */
++export function mixinCustomStateSet<
++  T extends MixinBase<LitElement & WithElementInternals>,
++>(base: T): MixinReturn<T, WithCustomStateSet> {
++  abstract class WithCustomStateSetElement
++    extends base
++    implements WithCustomStateSet
++  {
++    [hasState](state: string) {
++      state = this[privateGetStateIdentifier](state);
++      return this[internals].states.has(state);
++    }
++
++    [toggleState](state: string, isActive: boolean) {
++      state = this[privateGetStateIdentifier](state);
++      if (isActive) {
++        this[internals].states.add(state);
++      } else {
++        this[internals].states.delete(state);
++      }
++    }
++
++    [privateUseDashedIdentifier]: boolean | null = null;
++
++    [privateGetStateIdentifier](state: string) {
++      if (this[privateUseDashedIdentifier] === null) {
++        // Check if `--state-string` needs to be used. See
++        // https://developer.mozilla.org/en-US/docs/Web/API/CustomStateSet#compatibility_with_dashed-ident_syntax
++        try {
++          const testState = '_test';
++          this[internals].states.add(testState);
++          this[internals].states.delete(testState);
++          this[privateUseDashedIdentifier] = false;
++        } catch {
++          this[privateUseDashedIdentifier] = true;
++        }
++      }
++
++      return this[privateUseDashedIdentifier] ? `--${state}` : state;
++    }
++  }
++
++  return WithCustomStateSetElement;
++}
+diff --git a/client/src/material-web/labs/behaviors/focusable.ts b/client/src/material-web/labs/behaviors/focusable.ts
+new file mode 100644
+index 0000000..7ecd775
+--- /dev/null
++++ b/client/src/material-web/labs/behaviors/focusable.ts
+@@ -0,0 +1,117 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2023 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {LitElement} from 'lit';
++import {property} from 'lit/decorators.js';
++
++import {type MixinBase, type MixinReturn} from './mixin.js';
++
++/**
++ * An element that can enable and disable `tabindex` focusability.
++ */
++export interface Focusable {
++  /**
++   * Whether or not the element can be focused. Defaults to true. Set to false
++   * to disable focusing (unless a user has set a `tabindex`).
++   */
++  [isFocusable]: boolean;
++}
++
++/**
++ * A property symbol that indicates whether or not a `Focusable` element can be
++ * focused.
++ */
++export const isFocusable = Symbol('isFocusable');
++
++const privateIsFocusable = Symbol('privateIsFocusable');
++const externalTabIndex = Symbol('externalTabIndex');
++const isUpdatingTabIndex = Symbol('isUpdatingTabIndex');
++const updateTabIndex = Symbol('updateTabIndex');
++
++/**
++ * Mixes in focusable functionality for a class.
++ *
++ * Elements can enable and disable their focusability with the `isFocusable`
++ * symbol property. Changing `tabIndex` will trigger a lit render, meaning
++ * `this.tabIndex` can be used in template expressions.
++ *
++ * This mixin will preserve externally-set tabindices. If an element turns off
++ * focusability, but a user sets `tabindex="0"`, it will still be focusable.
++ *
++ * To remove user overrides and restore focusability control to the element,
++ * remove the `tabindex` attribute.
++ *
++ * @param base The class to mix functionality into.
++ * @return The provided class with `Focusable` mixed in.
++ */
++export function mixinFocusable<T extends MixinBase<LitElement>>(
++  base: T,
++): MixinReturn<T, Focusable> {
++  abstract class FocusableElement extends base implements Focusable {
++    @property({noAccessor: true})
++    declare tabIndex: number;
++
++    get [isFocusable]() {
++      return this[privateIsFocusable];
++    }
++
++    set [isFocusable](value: boolean) {
++      if (this[isFocusable] === value) {
++        return;
++      }
++
++      this[privateIsFocusable] = value;
++      this[updateTabIndex]();
++    }
++
++    [privateIsFocusable] = true;
++    [externalTabIndex]: number | null = null;
++    [isUpdatingTabIndex] = false;
++
++    override connectedCallback() {
++      super.connectedCallback();
++      this[updateTabIndex]();
++    }
++
++    override attributeChangedCallback(
++      name: string,
++      old: string | null,
++      value: string | null,
++    ) {
++      if (name !== 'tabindex') {
++        super.attributeChangedCallback(name, old, value);
++        return;
++      }
++
++      this.requestUpdate('tabIndex', Number(old ?? -1));
++      if (this[isUpdatingTabIndex]) {
++        // Not an externally-initiated update.
++        return;
++      }
++
++      if (!this.hasAttribute('tabindex')) {
++        // User removed the attribute, can now use internal tabIndex
++        this[externalTabIndex] = null;
++        this[updateTabIndex]();
++        return;
++      }
++
++      this[externalTabIndex] = this.tabIndex;
++    }
++
++    [updateTabIndex]() {
++      const internalTabIndex = this[isFocusable] ? 0 : -1;
++      const computedTabIndex = this[externalTabIndex] ?? internalTabIndex;
++
++      this[isUpdatingTabIndex] = true;
++      this.tabIndex = computedTabIndex;
++      this[isUpdatingTabIndex] = false;
++    }
++  }
++
++  return FocusableElement;
++}
+diff --git a/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar-item.ts b/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar-item.ts
+new file mode 100644
+index 0000000..62084ae
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar-item.ts
+@@ -0,0 +1,19 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {NavBarItemElement} from './nav-bar-item-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design gBreeze navigation bar item custom element. */
++    'md-gb-nav-bar-item': NavBarItemElement;
++  }
++}
++
++if (!customElements.get('md-gb-nav-bar-item')) {
++  customElements.define('md-gb-nav-bar-item', NavBarItemElement);
++}
+diff --git a/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar.ts b/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar.ts
+new file mode 100644
+index 0000000..7f5b2de
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/md-gb-nav-bar.ts
+@@ -0,0 +1,19 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {NavBarElement} from './nav-bar-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design gBreeze navigation bar custom element. */
++    'md-gb-nav-bar': NavBarElement;
++  }
++}
++
++if (!customElements.get('md-gb-nav-bar')) {
++  customElements.define('md-gb-nav-bar', NavBarElement);
++}
+diff --git a/client/src/material-web/labs/gb/components/navbar/nav-bar-element.ts b/client/src/material-web/labs/gb/components/navbar/nav-bar-element.ts
+new file mode 100644
+index 0000000..d058e04
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/nav-bar-element.ts
+@@ -0,0 +1,120 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, type PropertyValues} from 'lit';
++import {property} from 'lit/decorators.js';
++import {AriaTablistElement} from '../../../aria/tabs/tablist.js';
++import {adoptStyles} from '../../styles/adopt-styles.js';
++
++import navBarStyles from './nav-bar.cssresult.js'; // github-only
++// import {styles as navBarStyles} from './nav-bar.cssresult.js'; // google3-only
++
++import {navBar, type NavBarItemLayout} from './nav-bar.js';
++import {NavBarItemElement} from './nav-bar-item-element.js';
++
++/**
++ * A Material Design gBreeze navigation bar component.
++ *
++ * @slot - Used to display navigation bar items (`md-gb-nav-bar-item`).
++ * @csspart nav-bar - The navigation bar's root container.
++ * @fires {Event} change - Fired when the selected navigation bar item changes. --bubbles
++ * @cssprop --container-color
++ * @cssprop --container-elevation
++ * @cssprop --container-height
++ * @cssprop --container-leading-space
++ * @cssprop --container-shadow-color
++ * @cssprop --container-shape
++ * @cssprop --container-trailing-space
++ * @cssprop --item-active-icon-color
++ * @cssprop --item-active-indicator-color
++ * @cssprop --item-active-indicator-height
++ * @cssprop --item-active-indicator-icon-label-space
++ * @cssprop --item-active-indicator-leading-space
++ * @cssprop --item-active-indicator-shape
++ * @cssprop --item-active-indicator-trailing-space
++ * @cssprop --item-active-indicator-width
++ * @cssprop --item-active-label-text-color
++ * @cssprop --item-active-state-layer-color
++ * @cssprop --item-between-space
++ * @cssprop --item-container-between-space
++ * @cssprop --item-icon-size
++ * @cssprop --item-inactive-icon-color
++ * @cssprop --item-inactive-label-text-color
++ * @cssprop --item-inactive-state-layer-color
++ * @cssprop --item-label-text
++ * @cssprop --item-label-text-axes
++ * @cssprop --item-label-text-tracking
++ * @cssprop --motion-duration
++ * @cssprop --motion-easing
++ */
++export class NavBarElement extends AriaTablistElement {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    navBarStyles,
++    css`
++      :host {
++        display: flex;
++        width: 100%;
++      }
++    `,
++  ];
++
++  /** The layout orientation of items ('vertical' or 'horizontal'). */
++  @property({attribute: 'item-layout', reflect: true})
++  itemLayout: NavBarItemLayout = 'vertical';
++
++  /**
++   * The 0-based index of the currently active navigation bar item.
++   * Alias for `selectedTabIndex`.
++   */
++  @property({type: Number, attribute: 'selected-index', noAccessor: true})
++  get selectedIndex(): number {
++    return this.selectedTabIndex;
++  }
++  set selectedIndex(index: number) {
++    this.selectedTabIndex = index;
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    adoptStyles(this, navBarStyles);
++  }
++
++  protected override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('itemLayout')) {
++      this.syncItemsLayout();
++    }
++  }
++
++  protected override render() {
++    return html`
++      <div
++        part="nav-bar"
++        class="${navBar({
++          itemLayout: this.itemLayout,
++        })}">
++        <slot @slotchange=${this.handleSlotChange}></slot>
++      </div>
++    `;
++  }
++
++  protected override handleSlotChange() {
++    super.handleSlotChange();
++    this.syncItemsLayout();
++  }
++
++  private syncItemsLayout() {
++    for (const tab of this.tabs) {
++      if (tab instanceof NavBarItemElement) {
++        tab.itemLayout = this.itemLayout;
++      } else {
++        tab.setAttribute('item-layout', this.itemLayout);
++      }
++    }
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/navbar/nav-bar-item-element.ts b/client/src/material-web/labs/gb/components/navbar/nav-bar-item-element.ts
+new file mode 100644
+index 0000000..012f53e
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/nav-bar-item-element.ts
+@@ -0,0 +1,152 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, nothing, type PropertyValues} from 'lit';
++import {property} from 'lit/decorators.js';
++import {AriaTabElement} from '../../../aria/tabs/tab.js';
++import {internals} from '../../../behaviors/element-internals.js';
++import {isFocusable} from '../../../behaviors/focusable.js';
++import {adoptStyles} from '../../styles/adopt-styles.js';
++
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++// import {styles as focusRingStyles} from '../focus/focus-ring.cssresult.js'; // google3-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++// import {styles as rippleStyles} from '../ripple/ripple.cssresult.js'; // google3-only
++import navBarStyles from './nav-bar.cssresult.js'; // github-only
++// import {styles as navBarStyles} from './nav-bar.cssresult.js'; // google3-only
++
++import {navBarItem, type NavBarItemLayout} from './nav-bar.js';
++
++/**
++ * A Material Design gBreeze navigation bar item component.
++ *
++ * @slot - Used to display the item's label text.
++ * @slot icon - Used to display the item's icon (`md-gb-icon`).
++ * @slot badge - Used to display a custom badge on the item's icon.
++ * @csspart nav-bar-item - The navigation bar item's presentational container.
++ * @csspart indicator - The active indicator / icon container element.
++ * @csspart label - The label text container element.
++ * @cssstate selected - Whether the navigation bar item is selected.
++ */
++export class NavBarItemElement extends AriaTabElement {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    navBarStyles,
++    css`
++      :host {
++        display: flex;
++        flex: 1 1 0;
++        min-width: 48px;
++        outline: none;
++      }
++
++      :host([item-layout='horizontal']) {
++        flex: 0 1 auto;
++      }
++    `,
++  ];
++
++  constructor() {
++    super();
++    this.addEventListener('click', (event: Event) => {
++      if (this.disabled) {
++        event.preventDefault();
++        event.stopImmediatePropagation();
++      }
++    });
++  }
++
++  override get selected(): boolean {
++    return super.selected;
++  }
++  override set selected(value: boolean) {
++    const oldValue = this.selected;
++    super.selected = value;
++    this.requestUpdate('active', oldValue);
++  }
++
++  /** Whether the navigation bar item is active. Alias for `selected`. */
++  @property({type: Boolean, reflect: true, noAccessor: true})
++  get active(): boolean {
++    return this.selected;
++  }
++  set active(value: boolean) {
++    this.selected = value;
++  }
++
++  /** Whether the navigation bar item is disabled. */
++  @property({type: Boolean, reflect: true}) disabled = false;
++
++  /** The layout orientation of the item ('vertical' or 'horizontal'). */
++  @property({attribute: 'item-layout', reflect: true})
++  itemLayout: NavBarItemLayout = 'vertical';
++
++  /** Optional label text if not provided via default slot. */
++  @property() label = '';
++
++  /** Optional badge text (or 'dot' / 'true' for a small dot badge). */
++  @property() badge = '';
++
++  override connectedCallback() {
++    super.connectedCallback();
++    adoptStyles(this, [focusRingStyles, rippleStyles, navBarStyles]);
++    this.syncSlottedIcons();
++  }
++
++  protected override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('disabled')) {
++      this[internals].ariaDisabled = String(this.disabled);
++      this[isFocusable] = !this.disabled;
++    }
++  }
++
++  protected override render() {
++    const isActive = this.selected;
++    const isDotBadge = this.badge === 'dot' || this.badge === 'true';
++    const hasBadge = Boolean(this.badge);
++
++    return html`
++      <div
++        part="nav-bar-item"
++        class="${navBarItem({
++          active: isActive,
++          disabled: this.disabled,
++          itemLayout: this.itemLayout,
++        })} ripple-host focus-ring-host"
++        ?disabled=${this.disabled}>
++        <span class="nav-bar-item-content">
++          <span part="indicator" class="nav-bar-item-icon-container">
++            <span class="nav-bar-item-icon">
++              <slot name="icon" @slotchange=${this.syncSlottedIcons}></slot>
++            </span>
++            ${hasBadge
++              ? html`<span
++                  class="nav-bar-item-badge ${isDotBadge
++                    ? 'nav-bar-item-badge-dot'
++                    : ''}">
++                  ${isDotBadge ? nothing : this.badge}
++                </span>`
++              : html`<slot name="badge"></slot>`}
++          </span>
++          <span part="label" class="nav-bar-item-label">
++            <slot @slotchange=${this.syncSlottedIcons}>${this.label}</slot>
++          </span>
++        </span>
++      </div>
++    `;
++  }
++
++  private syncSlottedIcons() {
++    const icons = this.querySelectorAll('md-gb-icon:not([slot])');
++    for (const icon of Array.from(icons)) {
++      icon.setAttribute('slot', 'icon');
++    }
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/navbar/nav-bar.cssresult.ts b/client/src/material-web/labs/gb/components/navbar/nav-bar.cssresult.ts
+new file mode 100644
+index 0000000..e5315a7
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/nav-bar.cssresult.ts
+@@ -0,0 +1,17 @@
++// Essential nav-bar layout styles ported from the pinned labs/gb stylesheet.
++import {css} from "lit";
++
++const styles = css`
++  :host(md-gb-nav-bar), :host(md-gb-nav-bar-item) { box-sizing: border-box; }
++  :host(md-gb-nav-bar) { display: flex; width: 100%; --container-height: 64px; --container-color: var(--md-sys-color-surface-container); }
++  .nav-bar { display: flex; align-items: stretch; justify-content: space-around; width: 100%; height: var(--container-height); margin: 0; padding: 0; background: var(--container-color); }
++  .nav-bar-item { display: flex; flex: 1; align-items: center; justify-content: center; min-width: 48px; color: var(--md-sys-color-on-surface-variant); cursor: pointer; outline: none; }
++  .nav-bar-item-content { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 4px; min-width: 64px; }
++  .nav-bar-item-icon-container { display: flex; align-items: center; justify-content: center; width: 56px; height: 32px; border-radius: 999px; }
++  .nav-bar-item-icon { display: flex; align-items: center; justify-content: center; }
++  .nav-bar-item-label { font: var(--md-sys-typescale-label-sm); }
++  .nav-bar-item:is(.nav-bar-item-active,[aria-selected='true']) { color: var(--md-sys-color-secondary); }
++  .nav-bar-item:is(.nav-bar-item-active,[aria-selected='true']) .nav-bar-item-icon-container { background: var(--md-sys-color-secondary-container); }
++  .nav-bar-item-badge { position: absolute; }
++`;
++export default styles;
+diff --git a/client/src/material-web/labs/gb/components/navbar/nav-bar.ts b/client/src/material-web/labs/gb/components/navbar/nav-bar.ts
+new file mode 100644
+index 0000000..4487c3d
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navbar/nav-bar.ts
+@@ -0,0 +1,137 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type ClassInfo} from 'lit/directives/class-map.js';
++import {FOCUS_RING_CLASSES} from '../focus/focus-ring.js';
++import {RIPPLE_CLASSES, setupRipple} from '../ripple/ripple.js';
++import {createClassMapDirective} from '../shared/directives.js';
++
++/** Navigation bar item layout configuration types. */
++export type NavBarItemLayout = 'vertical' | 'horizontal';
++
++/** Navigation bar item layout configurations. */
++export const NAV_BAR_ITEM_LAYOUTS = {
++  vertical: 'vertical',
++  horizontal: 'horizontal',
++} as const;
++
++/** Navigation bar classes constants. */
++export const NAV_BAR_CLASSES = {
++  navBar: 'nav-bar',
++  navBarVertical: 'nav-bar-vertical',
++  navBarHorizontal: 'nav-bar-horizontal',
++} as const;
++
++/** The state provided to the `navBarClasses()` function. */
++export interface NavBarClassesState {
++  /** The layout orientation of items inside the navigation bar. */
++  itemLayout?: NavBarItemLayout;
++}
++
++/**
++ * Returns navigation bar classes to apply based on the given state.
++ *
++ * @param state The state of the navigation bar.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function navBarClasses({
++  itemLayout = NAV_BAR_ITEM_LAYOUTS.vertical,
++}: NavBarClassesState = {}): ClassInfo {
++  return {
++    [NAV_BAR_CLASSES.navBar]: true,
++    [NAV_BAR_CLASSES.navBarVertical]:
++      itemLayout === NAV_BAR_ITEM_LAYOUTS.vertical || !itemLayout,
++    [NAV_BAR_CLASSES.navBarHorizontal]:
++      itemLayout === NAV_BAR_ITEM_LAYOUTS.horizontal,
++  };
++}
++
++/**
++ * Lit directive for navigation bar element class styling.
++ *
++ * @example
++ * ```ts
++ * html`<nav class="${navBar({itemLayout: 'vertical'})}">
++ *   <button class="${navBarItem({active: true})}">Home</button>
++ * </nav>`;
++ * ```
++ */
++export const navBar = createClassMapDirective<NavBarClassesState>({
++  getClasses: navBarClasses,
++});
++
++/** Navigation bar item classes constants. */
++export const NAV_BAR_ITEM_CLASSES = {
++  navBarItem: 'nav-bar-item',
++  navBarItemActive: 'nav-bar-item-active',
++  navBarItemVertical: 'nav-bar-item-vertical',
++  navBarItemHorizontal: 'nav-bar-item-horizontal',
++  navBarItemContent: 'nav-bar-item-content',
++  navBarItemIconContainer: 'nav-bar-item-icon-container',
++  navBarItemIcon: 'nav-bar-item-icon',
++  navBarItemLabel: 'nav-bar-item-label',
++  navBarItemBadge: 'nav-bar-item-badge',
++  navBarItemBadgeDot: 'nav-bar-item-badge-dot',
++} as const;
++
++/** The state provided to the `navBarItemClasses()` function. */
++export interface NavBarItemClassesState {
++  /** Whether the navigation bar item is active/selected. */
++  active?: boolean;
++  /** Alias for `active`. */
++  selected?: boolean;
++  /** Whether the navigation bar item is disabled. */
++  disabled?: boolean;
++  /** The item layout orientation ('vertical' or 'horizontal'). */
++  itemLayout?: NavBarItemLayout;
++}
++
++/**
++ * Returns navigation bar item classes to apply based on the given state.
++ *
++ * @param state The state of the navigation bar item.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function navBarItemClasses({
++  active = false,
++  selected = false,
++  disabled = false,
++  itemLayout = NAV_BAR_ITEM_LAYOUTS.vertical,
++}: NavBarItemClassesState = {}): ClassInfo {
++  return {
++    [RIPPLE_CLASSES.ripple]: true,
++    [RIPPLE_CLASSES.disabled]: Boolean(disabled),
++    [FOCUS_RING_CLASSES.focusRingInner]: true,
++    [NAV_BAR_ITEM_CLASSES.navBarItem]: true,
++    [NAV_BAR_ITEM_CLASSES.navBarItemActive]: Boolean(active || selected),
++    [NAV_BAR_ITEM_CLASSES.navBarItemVertical]:
++      itemLayout === NAV_BAR_ITEM_LAYOUTS.vertical || !itemLayout,
++    [NAV_BAR_ITEM_CLASSES.navBarItemHorizontal]:
++      itemLayout === NAV_BAR_ITEM_LAYOUTS.horizontal,
++  };
++}
++
++/**
++ * Sets up navigation bar item functionality for the given element.
++ *
++ * @param item The element on which to set up navigation bar item functionality.
++ * @param opts Setup options, supports a cleanup `signal`.
++ */
++export function setupNavBarItem(
++  item: HTMLElement,
++  opts?: {signal?: AbortSignal},
++): void {
++  setupRipple(item, opts);
++}
++
++/**
++ * Lit directive for navigation bar item element class styling.
++ */
++export const navBarItem = createClassMapDirective<NavBarItemClassesState>({
++  getClasses: navBarItemClasses,
++  setupElement: setupNavBarItem,
++});
+diff --git a/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail-item.ts b/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail-item.ts
+new file mode 100644
+index 0000000..b7213f6
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail-item.ts
+@@ -0,0 +1,19 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {NavRailItemElement} from './nav-rail-item-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design navigation rail item custom element. */
++    'md-gb-nav-rail-item': NavRailItemElement;
++  }
++}
++
++if (!customElements.get('md-gb-nav-rail-item')) {
++  customElements.define('md-gb-nav-rail-item', NavRailItemElement);
++}
+diff --git a/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail.ts b/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail.ts
+new file mode 100644
+index 0000000..721074e
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/md-gb-nav-rail.ts
+@@ -0,0 +1,19 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {NavRailElement} from './nav-rail-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design navigation rail custom element. */
++    'md-gb-nav-rail': NavRailElement;
++  }
++}
++
++if (!customElements.get('md-gb-nav-rail')) {
++  customElements.define('md-gb-nav-rail', NavRailElement);
++}
+diff --git a/client/src/material-web/labs/gb/components/navrail/nav-rail-element.ts b/client/src/material-web/labs/gb/components/navrail/nav-rail-element.ts
+new file mode 100644
+index 0000000..4dd4f8b
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/nav-rail-element.ts
+@@ -0,0 +1,389 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, nothing, type PropertyValues} from 'lit';
++import {property, query, state} from 'lit/decorators.js';
++import {AriaTablistElement} from '../../../aria/tabs/tablist.js';
++import {adoptStyles} from '../../styles/adopt-styles.js';
++import {setupRipple} from '../ripple/ripple.js';
++
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++// import {styles as focusRingStyles} from '../focus/focus-ring.cssresult.js'; // google3-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++// import {styles as rippleStyles} from '../ripple/ripple.cssresult.js'; // google3-only
++import navRailStyles from './nav-rail.cssresult.js'; // github-only
++// import {styles as navRailStyles} from './nav-rail.cssresult.js'; // google3-only
++
++import {
++  navRail,
++  type NavRailAlignment,
++  type NavRailItemLayout,
++} from './nav-rail.js';
++import {NavRailItemElement} from './nav-rail-item-element.js';
++
++const HEADER_TOGGLE_SELECTOR = [
++  'md-gb-icon-button',
++  '.icon-btn',
++  '.nav-rail-menu-button',
++  '[data-nav-rail-toggle]',
++  '[nav-rail-toggle]',
++].join(', ');
++
++const HEADER_FAB_SELECTOR = 'md-gb-fab, .fab';
++
++/**
++ * A Material Design navigation rail component.
++ *
++ * @slot - Used to display navigation rail items (`md-gb-nav-rail-item`).
++ * @slot header - Used to display optional header controls (menu button, FAB).
++ * @csspart nav-rail - The navigation rail's root container.
++ * @csspart header - The navigation rail's header container.
++ * @csspart menu-button - The built-in expand/collapse menu button when `collapsible`.
++ * @csspart items - The navigation rail's items container.
++ * @fires {Event} change - Fired when the selected item changes. --bubbles
++ * @fires {Event} toggle - Fired when the expanded state is toggled. --bubbles
++ * @cssprop --container-color
++ * @cssprop --container-elevation
++ * @cssprop --container-shape
++ * @cssprop --container-vertical-padding
++ * @cssprop --container-width
++ * @cssprop --expanded-container-color
++ * @cssprop --expanded-container-width-maximum
++ * @cssprop --expanded-container-width-minimum
++ * @cssprop --expanded-modal-container-color
++ * @cssprop --header-space-minimum
++ * @cssprop --item-active-focused-icon-color
++ * @cssprop --item-active-focused-label-text-color
++ * @cssprop --item-active-hovered-icon-color
++ * @cssprop --item-active-hovered-label-text-color
++ * @cssprop --item-active-icon-color
++ * @cssprop --item-active-indicator-color
++ * @cssprop --item-active-indicator-height
++ * @cssprop --item-active-indicator-shape
++ * @cssprop --item-active-indicator-width
++ * @cssprop --item-active-label-text-color
++ * @cssprop --item-active-pressed-icon-color
++ * @cssprop --item-active-pressed-label-text-color
++ * @cssprop --item-active-state-layer-color
++ * @cssprop --item-container-height
++ * @cssprop --item-container-vertical-space
++ * @cssprop --item-full-width-leading-space
++ * @cssprop --item-full-width-trailing-space
++ * @cssprop --item-horizontal-active-indicator-height
++ * @cssprop --item-horizontal-icon-label-space
++ * @cssprop --item-icon-size
++ * @cssprop --item-inactive-focused-icon-color
++ * @cssprop --item-inactive-focused-label-text-color
++ * @cssprop --item-inactive-hovered-icon-color
++ * @cssprop --item-inactive-hovered-label-text-color
++ * @cssprop --item-inactive-icon-color
++ * @cssprop --item-inactive-label-text-color
++ * @cssprop --item-inactive-pressed-icon-color
++ * @cssprop --item-inactive-pressed-label-text-color
++ * @cssprop --item-inactive-state-layer-color
++ * @cssprop --item-label-text
++ * @cssprop --item-label-text-axes
++ * @cssprop --item-label-text-tracking
++ * @cssprop --item-vertical-icon-label-space
++ * @cssprop --item-vertical-leading-space
++ * @cssprop --item-vertical-trailing-space
++ * @cssprop --modal-container-elevation
++ * @cssprop --modal-container-shape
++ * @cssprop --motion-duration
++ * @cssprop --motion-easing
++ */
++export class NavRailElement extends AriaTablistElement {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    navRailStyles,
++    css`
++      :host {
++        block-size: 100%;
++        display: inline-flex;
++        flex-direction: column;
++        outline: none;
++      }
++
++      .nav-rail ::slotted(:focus-within),
++      .nav-rail-items ::slotted(:focus-within) {
++        z-index: 1;
++      }
++
++      .nav-rail-header ::slotted(md-gb-icon-button),
++      .nav-rail-header ::slotted(.icon-btn),
++      .nav-rail-header ::slotted([data-nav-rail-toggle]),
++      .nav-rail-header ::slotted([nav-rail-toggle]) {
++        margin-inline-start: 8px;
++      }
++    `,
++  ];
++
++  override orientation: 'horizontal' | 'vertical' = 'vertical';
++
++  /** Whether the navigation rail is expanded to show horizontal items. */
++  @property({type: Boolean, reflect: true}) expanded = false;
++
++  /**
++   * Whether the navigation rail renders a built-in expand/collapse menu button
++   * in the header when no toggle button is slotted into `slot="header"`.
++   */
++  @property({type: Boolean, reflect: true}) collapsible = false;
++
++  /** Whether the navigation rail uses modal elevation and shape. */
++  @property({type: Boolean, reflect: true}) modal = false;
++
++  /** Vertical alignment of items ('top', 'center', or 'bottom'). */
++  @property({reflect: true}) alignment: NavRailAlignment = 'top';
++
++  /** The layout orientation of items ('vertical' or 'horizontal'). */
++  @property({attribute: 'item-layout', reflect: true})
++  itemLayout: NavRailItemLayout = 'vertical';
++
++  @state() private hasHeader = false;
++  @state() private hasSlottedToggle = false;
++
++  @query('slot[name="header"]')
++  private readonly headerSlot!: HTMLSlotElement | null;
++
++  @query('.nav-rail-menu-button')
++  private readonly menuButtonElement!: HTMLButtonElement | null;
++
++  private menuButtonAbortController: AbortController | null = null;
++
++  /**
++   * The 0-based index of the currently active navigation rail item.
++   * Alias for `selectedTabIndex`.
++   */
++  @property({type: Number, attribute: 'selected-index', noAccessor: true})
++  get selectedIndex(): number {
++    return this.selectedTabIndex;
++  }
++  set selectedIndex(index: number) {
++    this.selectedTabIndex = index;
++  }
++
++  /**
++   * Toggles the expanded state of the navigation rail.
++   *
++   * @param force Optional boolean to force expanded (`true`) or collapsed (`false`).
++   * @return The new `expanded` state.
++   */
++  toggle(force?: boolean): boolean {
++    const nextExpanded = force !== undefined ? Boolean(force) : !this.expanded;
++    if (this.expanded === nextExpanded) {
++      return this.expanded;
++    }
++    this.expanded = nextExpanded;
++    this.dispatchEvent(new Event('toggle', {bubbles: true, composed: true}));
++    return this.expanded;
++  }
++
++  /** Expands the navigation rail. */
++  expand(): void {
++    this.toggle(true);
++  }
++
++  /** Collapses the navigation rail. */
++  collapse(): void {
++    this.toggle(false);
++  }
++
++  override connectedCallback() {
++    super.connectedCallback();
++    adoptStyles(this, [focusRingStyles, rippleStyles, navRailStyles]);
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    this.menuButtonAbortController?.abort();
++    this.menuButtonAbortController = null;
++  }
++
++  protected override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (
++      changedProperties.has('expanded') ||
++      changedProperties.has('itemLayout')
++    ) {
++      this.syncItemsLayout();
++      this.syncHeaderState();
++    }
++    if (changedProperties.has('collapsible')) {
++      this.setupBuiltInMenuButton();
++    }
++  }
++
++  protected override render() {
++    const effectiveLayout: NavRailItemLayout = this.expanded
++      ? 'horizontal'
++      : this.itemLayout;
++    const showHeader = this.hasHeader || this.collapsible;
++    const showBuiltInMenuButton = this.collapsible && !this.hasSlottedToggle;
++
++    return html`
++      <div
++        part="nav-rail"
++        class="${navRail({
++          alignment: this.alignment,
++          expanded: this.expanded,
++          itemLayout: effectiveLayout,
++          modal: this.modal,
++        })}">
++        <div
++          part="header"
++          class="nav-rail-header"
++          ?hidden=${!showHeader}
++          @click=${this.handleHeaderClick}>
++          ${showBuiltInMenuButton
++            ? html`
++                <button
++                  type="button"
++                  part="menu-button"
++                  class="nav-rail-menu-button ripple focus-ring-inner"
++                  aria-label=${this.expanded
++                    ? 'Collapse navigation rail'
++                    : 'Expand navigation rail'}
++                  aria-expanded=${this.expanded ? 'true' : 'false'}
++                  @click=${this.handleMenuButtonClick}>
++                  <span aria-hidden="true">
++                    ${this.expanded ? 'menu_open' : 'menu'}
++                  </span>
++                </button>
++              `
++            : nothing}
++          <slot name="header" @slotchange=${this.handleHeaderSlotChange}></slot>
++        </div>
++        <div part="items" class="nav-rail-items">
++          <slot @slotchange=${this.handleSlotChange}></slot>
++        </div>
++      </div>
++    `;
++  }
++
++  private setupBuiltInMenuButton() {
++    this.menuButtonAbortController?.abort();
++    this.menuButtonAbortController = null;
++    if (this.menuButtonElement) {
++      this.menuButtonAbortController = new AbortController();
++      setupRipple(this.menuButtonElement, {
++        signal: this.menuButtonAbortController.signal,
++      });
++    }
++  }
++
++  private handleMenuButtonClick(event: Event) {
++    event.stopPropagation();
++    this.toggle();
++  }
++
++  private handleHeaderClick(event: Event) {
++    if (event.defaultPrevented) {
++      return;
++    }
++    const headerElements =
++      this.headerSlot?.assignedElements({flatten: true}) ?? [];
++    if (headerElements.length === 0) {
++      return;
++    }
++    const path = event.composedPath();
++    for (const node of path) {
++      if (!(node instanceof HTMLElement)) {
++        continue;
++      }
++      if (
++        node.matches(HEADER_FAB_SELECTOR) ||
++        node.hasAttribute('data-nav-rail-no-toggle')
++      ) {
++        return;
++      }
++      if (
++        headerElements.includes(node) &&
++        node.matches(HEADER_TOGGLE_SELECTOR)
++      ) {
++        this.toggle();
++        return;
++      }
++    }
++  }
++
++  private handleHeaderSlotChange(event: Event) {
++    const slot = event.target as HTMLSlotElement;
++    const assigned = slot.assignedElements({flatten: true});
++    this.hasHeader = assigned.length > 0;
++    this.hasSlottedToggle = assigned.some(
++      (el) =>
++        el instanceof HTMLElement &&
++        !el.matches(HEADER_FAB_SELECTOR) &&
++        !el.hasAttribute('data-nav-rail-no-toggle') &&
++        el.matches(HEADER_TOGGLE_SELECTOR),
++    );
++    this.syncHeaderState();
++    this.setupBuiltInMenuButton();
++  }
++
++  private syncHeaderState() {
++    const assigned = this.headerSlot?.assignedElements({flatten: true}) ?? [];
++    for (const el of assigned) {
++      if (!(el instanceof HTMLElement)) {
++        continue;
++      }
++      if (
++        !el.matches(HEADER_FAB_SELECTOR) &&
++        !el.hasAttribute('data-nav-rail-no-toggle') &&
++        el.matches(HEADER_TOGGLE_SELECTOR)
++      ) {
++        el.setAttribute('aria-expanded', String(this.expanded));
++        const iconEl =
++          el.querySelector('md-gb-icon, .md-icon') ??
++          (el.matches('md-gb-icon, .md-icon') ? el : null);
++        if (iconEl) {
++          const targetIcon = this.expanded ? 'menu_open' : 'menu';
++          for (const childNode of Array.from(iconEl.childNodes)) {
++            if (childNode.nodeType === Node.TEXT_NODE) {
++              const text = childNode.textContent?.trim();
++              if (
++                (text === 'menu' || text === 'menu_open') &&
++                text !== targetIcon
++              ) {
++                childNode.textContent = targetIcon;
++              }
++            }
++          }
++        }
++      } else if (el.matches(HEADER_FAB_SELECTOR)) {
++        const labelElements = el.querySelectorAll(
++          ':scope > :not(md-gb-icon, .md-icon)',
++        );
++        for (const labelEl of Array.from(labelElements)) {
++          if (labelEl instanceof HTMLElement) {
++            labelEl.toggleAttribute('hidden', !this.expanded);
++          }
++        }
++      }
++    }
++  }
++
++  protected override handleSlotChange() {
++    super.handleSlotChange();
++    this.syncItemsLayout();
++  }
++
++  private syncItemsLayout() {
++    const effectiveLayout: NavRailItemLayout = this.expanded
++      ? 'horizontal'
++      : this.itemLayout;
++    for (const tab of this.tabs) {
++      if (tab instanceof NavRailItemElement) {
++        tab.itemLayout = effectiveLayout;
++      } else {
++        tab.setAttribute('item-layout', effectiveLayout);
++      }
++    }
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/navrail/nav-rail-item-element.ts b/client/src/material-web/labs/gb/components/navrail/nav-rail-item-element.ts
+new file mode 100644
+index 0000000..6313370
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/nav-rail-item-element.ts
+@@ -0,0 +1,179 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, nothing, type PropertyValues} from 'lit';
++import {property} from 'lit/decorators.js';
++import {AriaTabElement} from '../../../aria/tabs/tab.js';
++import {internals} from '../../../behaviors/element-internals.js';
++import {isFocusable} from '../../../behaviors/focusable.js';
++import {adoptStyles} from '../../styles/adopt-styles.js';
++
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++// import {styles as focusRingStyles} from '../focus/focus-ring.cssresult.js'; // google3-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++// import {styles as rippleStyles} from '../ripple/ripple.cssresult.js'; // google3-only
++import navRailStyles from './nav-rail.cssresult.js'; // github-only
++// import {styles as navRailStyles} from './nav-rail.cssresult.js'; // google3-only
++
++import {navRailItem, type NavRailItemLayout} from './nav-rail.js';
++
++/**
++ * A Material Design navigation rail item component.
++ *
++ * @slot - Used to display the item's label text.
++ * @slot icon - Used to display the item's icon (`md-gb-icon`).
++ * @slot badge - Used to display a custom badge on the item's icon.
++ * @csspart nav-rail-item - The navigation rail item's presentational container.
++ * @csspart indicator - The active indicator / icon container element.
++ * @csspart label - The label text container element.
++ * @cssstate selected - Whether the navigation rail item is selected.
++ */
++export class NavRailItemElement extends AriaTabElement {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    navRailStyles,
++    css`
++      :host {
++        display: flex;
++        inline-size: 100%;
++        outline: none;
++      }
++
++      :host(:hover) .nav-rail-item {
++        --md-icon-color: var(--item-inactive-hovered-icon-color);
++        color: var(--item-inactive-hovered-label-text-color);
++      }
++
++      :host(:focus-visible) .nav-rail-item,
++      :host(:focus-within) .nav-rail-item {
++        --md-icon-color: var(--item-inactive-focused-icon-color);
++        color: var(--item-inactive-focused-label-text-color);
++      }
++
++      :host(:active) .nav-rail-item {
++        --md-icon-color: var(--item-inactive-pressed-icon-color);
++        color: var(--item-inactive-pressed-label-text-color);
++      }
++
++      :host(:hover)
++        .nav-rail-item:is(.nav-rail-item-active, [aria-selected='true']) {
++        --md-icon-color: var(--item-active-hovered-icon-color);
++        color: var(--item-active-hovered-label-text-color);
++      }
++
++      :host(:focus-visible)
++        .nav-rail-item:is(.nav-rail-item-active, [aria-selected='true']),
++      :host(:focus-within)
++        .nav-rail-item:is(.nav-rail-item-active, [aria-selected='true']) {
++        --md-icon-color: var(--item-active-focused-icon-color);
++        color: var(--item-active-focused-label-text-color);
++      }
++
++      :host(:active)
++        .nav-rail-item:is(.nav-rail-item-active, [aria-selected='true']) {
++        --md-icon-color: var(--item-active-pressed-icon-color);
++        color: var(--item-active-pressed-label-text-color);
++      }
++    `,
++  ];
++
++  constructor() {
++    super();
++    this.addEventListener('click', (event: Event) => {
++      if (this.disabled) {
++        event.preventDefault();
++        event.stopImmediatePropagation();
++      }
++    });
++  }
++
++  override get selected(): boolean {
++    return super.selected;
++  }
++  override set selected(value: boolean) {
++    const oldValue = this.selected;
++    super.selected = value;
++    this.requestUpdate('active', oldValue);
++  }
++
++  /**
++   * Whether the navigation rail item is active. Alias for `selected`.
++   *
++   * TODO: replace reflected `[active]` with `:state(selected)`
++   */
++  @property({type: Boolean, reflect: true, noAccessor: true})
++  get active(): boolean {
++    return this.selected;
++  }
++  set active(value: boolean) {
++    this.selected = value;
++  }
++
++  /** Whether the navigation rail item is disabled. */
++  @property({type: Boolean, reflect: true}) disabled = false;
++
++  /** The layout orientation of the item ('vertical' or 'horizontal'). */
++  @property({attribute: 'item-layout', reflect: true})
++  itemLayout: NavRailItemLayout = 'vertical';
++
++  /** Optional label text if not provided via default slot. */
++  @property() label = '';
++
++  /** Optional badge text (or 'dot' / 'true' for a small dot badge). */
++  @property() badge = '';
++
++  override connectedCallback() {
++    super.connectedCallback();
++    adoptStyles(this, [focusRingStyles, rippleStyles, navRailStyles]);
++  }
++
++  protected override updated(changedProperties: PropertyValues<this>) {
++    super.updated(changedProperties);
++    if (changedProperties.has('disabled')) {
++      this[internals].ariaDisabled = String(this.disabled);
++      this[isFocusable] = !this.disabled;
++    }
++  }
++
++  protected override render() {
++    const isSelected = this.selected;
++    const isDotBadge = this.badge === 'dot' || this.badge === 'true';
++    const hasBadge = Boolean(this.badge);
++
++    return html`
++      <div
++        part="nav-rail-item"
++        class="${navRailItem({
++          disabled: this.disabled,
++          itemLayout: this.itemLayout,
++          selected: isSelected,
++        })} ripple-host focus-ring-host"
++        ?disabled=${this.disabled}>
++        <span class="nav-rail-item-content">
++          <span part="indicator" class="nav-rail-item-indicator">
++            <span class="nav-rail-item-icon">
++              <slot name="icon"></slot>
++            </span>
++          </span>
++          <span part="label" class="nav-rail-item-label">
++            <slot>${this.label}</slot>
++          </span>
++          ${hasBadge
++            ? html`<span
++                class="nav-rail-item-badge ${isDotBadge
++                  ? 'nav-rail-item-badge-dot'
++                  : ''}">
++                ${isDotBadge ? nothing : this.badge}
++              </span>`
++            : html`<slot name="badge"></slot>`}
++        </span>
++      </div>
++    `;
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/navrail/nav-rail.cssresult.ts b/client/src/material-web/labs/gb/components/navrail/nav-rail.cssresult.ts
+new file mode 100644
+index 0000000..c656dc5
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/nav-rail.cssresult.ts
+@@ -0,0 +1,18 @@
++// Essential nav-rail layout styles ported from the pinned labs/gb stylesheet.
++import {css} from "lit";
++
++const styles = css`
++  :host(md-gb-nav-rail) { display: inline-flex; flex: 0 0 80px; flex-direction: column; min-width: 80px; height: 100%; background: var(--md-sys-color-surface-container); }
++  :host(md-gb-nav-rail-item) { display: flex; width: 100%; outline: none; }
++  .nav-rail { display: flex; flex: 1; flex-direction: column; align-items: center; min-height: 0; background: var(--md-sys-color-surface-container); }
++  .nav-rail-header { display: flex; align-items: center; min-height: 56px; }
++  .nav-rail-items { display: flex; flex-direction: column; align-items: center; width: 100%; gap: 8px; }
++  .nav-rail-item { position: relative; display: flex; justify-content: center; width: 100%; color: var(--md-sys-color-on-surface-variant); cursor: pointer; }
++  .nav-rail-item-content { display: flex; flex-direction: column; align-items: center; gap: 4px; width: 100%; }
++  .nav-rail-item-indicator { display: flex; align-items: center; justify-content: center; width: 56px; height: 32px; border-radius: 999px; }
++  .nav-rail-item-icon { display: flex; align-items: center; justify-content: center; }
++  .nav-rail-item-label { font: var(--md-sys-typescale-label-sm); text-align: center; }
++  .nav-rail-item:is(.nav-rail-item-active,[aria-selected='true']) { color: var(--md-sys-color-secondary); }
++  .nav-rail-item:is(.nav-rail-item-active,[aria-selected='true']) .nav-rail-item-indicator { background: var(--md-sys-color-secondary-container); }
++`;
++export default styles;
+diff --git a/client/src/material-web/labs/gb/components/navrail/nav-rail.ts b/client/src/material-web/labs/gb/components/navrail/nav-rail.ts
+new file mode 100644
+index 0000000..1a04e19
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/navrail/nav-rail.ts
+@@ -0,0 +1,176 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type ClassInfo} from 'lit/directives/class-map.js';
++import {FOCUS_RING_CLASSES} from '../focus/focus-ring.js';
++import {RIPPLE_CLASSES, setupRipple} from '../ripple/ripple.js';
++import {createClassMapDirective} from '../shared/directives.js';
++
++/** Navigation rail vertical alignment configuration types. */
++export type NavRailAlignment = 'top' | 'center' | 'bottom';
++
++/** Navigation rail vertical alignment configurations. */
++export const NAV_RAIL_ALIGNMENTS = {
++  top: 'top',
++  center: 'center',
++  bottom: 'bottom',
++} as const;
++
++/** Navigation rail item layout configuration types. */
++export type NavRailItemLayout = 'vertical' | 'horizontal';
++
++/** Navigation rail item layout configurations. */
++export const NAV_RAIL_ITEM_LAYOUTS = {
++  vertical: 'vertical',
++  horizontal: 'horizontal',
++} as const;
++
++/** Navigation rail classes constants. */
++export const NAV_RAIL_CLASSES = {
++  navRail: 'nav-rail',
++  navRailExpanded: 'nav-rail-expanded',
++  navRailModal: 'nav-rail-modal',
++  navRailAlignTop: 'nav-rail-align-top',
++  navRailAlignCenter: 'nav-rail-align-center',
++  navRailAlignBottom: 'nav-rail-align-bottom',
++  navRailVertical: 'nav-rail-vertical',
++  navRailHorizontal: 'nav-rail-horizontal',
++  navRailHeader: 'nav-rail-header',
++  navRailMenuButton: 'nav-rail-menu-button',
++  navRailItems: 'nav-rail-items',
++} as const;
++
++/** The state provided to the `navRailClasses()` function. */
++export interface NavRailClassesState {
++  /** Vertical alignment of items within the navigation rail. */
++  alignment?: NavRailAlignment;
++  /** Whether the navigation rail is expanded. */
++  expanded?: boolean;
++  /** The layout orientation of items inside the navigation rail. */
++  itemLayout?: NavRailItemLayout;
++  /** Whether the navigation rail is in a modal state. */
++  modal?: boolean;
++}
++
++/**
++ * Returns navigation rail classes to apply based on the given state.
++ *
++ * @param state The state of the navigation rail.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function navRailClasses({
++  alignment = NAV_RAIL_ALIGNMENTS.top,
++  expanded = false,
++  itemLayout = NAV_RAIL_ITEM_LAYOUTS.vertical,
++  modal = false,
++}: NavRailClassesState = {}): ClassInfo {
++  const effectiveLayout = expanded
++    ? NAV_RAIL_ITEM_LAYOUTS.horizontal
++    : itemLayout;
++  return {
++    [NAV_RAIL_CLASSES.navRail]: true,
++    [NAV_RAIL_CLASSES.navRailExpanded]: Boolean(expanded),
++    [NAV_RAIL_CLASSES.navRailModal]: Boolean(modal),
++    [NAV_RAIL_CLASSES.navRailAlignTop]:
++      alignment === NAV_RAIL_ALIGNMENTS.top || !alignment,
++    [NAV_RAIL_CLASSES.navRailAlignCenter]:
++      alignment === NAV_RAIL_ALIGNMENTS.center,
++    [NAV_RAIL_CLASSES.navRailAlignBottom]:
++      alignment === NAV_RAIL_ALIGNMENTS.bottom,
++    [NAV_RAIL_CLASSES.navRailVertical]:
++      effectiveLayout === NAV_RAIL_ITEM_LAYOUTS.vertical || !effectiveLayout,
++    [NAV_RAIL_CLASSES.navRailHorizontal]:
++      effectiveLayout === NAV_RAIL_ITEM_LAYOUTS.horizontal,
++  };
++}
++
++/**
++ * Lit directive for navigation rail element class styling.
++ *
++ * @example
++ * ```ts
++ * html`<nav class="${navRail({alignment: 'top'})}">
++ *   <button class="${navRailItem({selected: true})}">Home</button>
++ * </nav>`;
++ * ```
++ */
++export const navRail = createClassMapDirective<NavRailClassesState>({
++  getClasses: navRailClasses,
++});
++
++/** Navigation rail item classes constants. */
++export const NAV_RAIL_ITEM_CLASSES = {
++  navRailItem: 'nav-rail-item',
++  navRailItemActive: 'nav-rail-item-active',
++  navRailItemVertical: 'nav-rail-item-vertical',
++  navRailItemHorizontal: 'nav-rail-item-horizontal',
++  navRailItemContent: 'nav-rail-item-content',
++  navRailItemIndicator: 'nav-rail-item-indicator',
++  navRailItemIcon: 'nav-rail-item-icon',
++  navRailItemLabel: 'nav-rail-item-label',
++  navRailItemBadge: 'nav-rail-item-badge',
++  navRailItemBadgeDot: 'nav-rail-item-badge-dot',
++} as const;
++
++/** The state provided to the `navRailItemClasses()` function. */
++export interface NavRailItemClassesState {
++  /** Whether the navigation rail item is active/selected. */
++  active?: boolean;
++  /** Whether the navigation rail item is disabled. */
++  disabled?: boolean;
++  /** The item layout orientation ('vertical' or 'horizontal'). */
++  itemLayout?: NavRailItemLayout;
++  /** Whether the navigation rail item is selected. */
++  selected?: boolean;
++}
++
++/**
++ * Returns navigation rail item classes to apply based on the given state.
++ *
++ * @param state The state of the navigation rail item.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function navRailItemClasses({
++  active = false,
++  disabled = false,
++  itemLayout = NAV_RAIL_ITEM_LAYOUTS.vertical,
++  selected = false,
++}: NavRailItemClassesState = {}): ClassInfo {
++  const isSelected = Boolean(selected || active);
++  return {
++    [RIPPLE_CLASSES.ripple]: true,
++    [RIPPLE_CLASSES.disabled]: Boolean(disabled),
++    [FOCUS_RING_CLASSES.focusRingInner]: true,
++    [NAV_RAIL_ITEM_CLASSES.navRailItem]: true,
++    [NAV_RAIL_ITEM_CLASSES.navRailItemActive]: isSelected,
++    [NAV_RAIL_ITEM_CLASSES.navRailItemVertical]:
++      itemLayout === NAV_RAIL_ITEM_LAYOUTS.vertical || !itemLayout,
++    [NAV_RAIL_ITEM_CLASSES.navRailItemHorizontal]:
++      itemLayout === NAV_RAIL_ITEM_LAYOUTS.horizontal,
++  };
++}
++
++/**
++ * Sets up navigation rail item functionality for the given element.
++ *
++ * @param item The element on which to set up navigation rail item behavior.
++ * @param opts Setup options, supports a cleanup `signal`.
++ */
++export function setupNavRailItem(
++  item: HTMLElement,
++  opts?: {signal?: AbortSignal},
++): void {
++  setupRipple(item, opts);
++}
++
++/**
++ * Lit directive for navigation rail item element class styling.
++ */
++export const navRailItem = createClassMapDirective<NavRailItemClassesState>({
++  getClasses: navRailItemClasses,
++  setupElement: setupNavRailItem,
++});
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 58e2ac0..f2f262b 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -168,6 +168,7 @@ type Store = {
+         checkForUpdates: boolean;
+         closeSidebarOnSearch: boolean;
+         sidebarClosed: boolean;
++        sidebarWidth: number;
+         columnCount: number;
+         columnSizing: ColumnSizing;
+         columnWidth: number;
+@@ -650,9 +651,10 @@ const store = reactive<Store>({
+         checkForUpdates: true,
+         closeSidebarOnSearch: true,
+         sidebarClosed: true,
++        sidebarWidth: 450,
+         columnCount: 3,
+         columnSizing: "dynamic",
+-        columnWidth: 400,
++        columnWidth: 320,
+         consented: true,
+         enableClickImageToChange: true,
+         enablePanZoom: true,
+diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
+index 065393c..8a90519 100644
+--- a/client/src/views/LandingView.vue
++++ b/client/src/views/LandingView.vue
+@@ -1,7 +1,46 @@
+ <script setup lang="ts">
++import { ref, watch } from "vue";
++import { excludedContentRatings } from "@/blacklist";
+ import UserTips from "@/components/UserTips.vue";
+ import store from "@/store";
+ 
++const recentPosts = ref<Post[]>([]);
++
++async function loadRecentPosts() {
++    try {
++        const blacklist = store.blacklist().value.map((tag) => tag.name);
++        // real_life is globally excluded by search, regardless of user settings.
++        const excludedTags = [...new Set([...blacklist, "real_life"])];
++        const response = await store.searchPosts(
++            { include: [], exclude: excludedTags },
++            1,
++        );
++        const excludedRatings = excludedContentRatings(store.blacklist().value);
++        recentPosts.value = response.results
++            .filter((post) => !excludedRatings.includes(post.rating))
++            .slice(0, 8);
++    } catch (error) {
++        console.error("Failed to load recent posts", error);
++    }
++}
++
++watch(
++    [
++        () => store.fetchingAccountData,
++        () => store.blacklist().value.map((tag) => tag.name).sort().join("\n"),
++    ],
++    ([fetching]) => {
++        if (!fetching) void loadRecentPosts();
++    },
++    { immediate: true },
++);
++
++function openSearch() {
++    store.settings.sidebarClosed = false;
++    store.saveSettings();
++    store.focusSearchInput();
++}
++
+ function openHelp() {
+     store.settings.sidebarClosed = false;
+     store.settings.selectedSidebarFooterTab = "help";
+@@ -16,64 +55,86 @@ function openGelbooruImportModal() {
+ </script>
+ 
+ <template>
+-    <div class="outer-container">
+-        <div class="getting-started">
+-            <p>to get started:</p>
+-            <ul>
+-                <li>
+-                    <a
+-                        href="#"
+-                        @click.prevent="
+-                            store.settings.sidebarClosed = false;
+-                            store.saveSettings();
+-                            store.focusSearchInput();
+-                        "
+-                        >search</a
+-                    >
+-                    /
+-                    <RouterLink
+-                        :to="{
+-                            name: 'search',
+-                            params: {
+-                                page: '1',
+-                                query: 'score:>1,sort:random',
+-                            },
+-                        }"
+-                        >i'm feeling lucky</RouterLink
+-                    >
+-                </li>
+-                <li v-if="store.favoritePosts().value.length > 0">
+-                    <RouterLink
+-                        :to="{ name: 'favorites', params: { page: '1' } }"
+-                        >view favorites</RouterLink
+-                    >
+-                </li>
+-                <li>
+-                    <RouterLink
+-                        :to="{ name: 'favorites', params: { page: '1' } }"
+-                        @click="openGelbooruImportModal()"
+-                        >import favorites from gelbooru</RouterLink
+-                    >
+-                </li>
+-                <li>
+-                    <a href="#" @click.prevent="openHelp()">view help</a>
+-                </li>
+-                <li>
+-                    <a
+-                        href="https://data.booruview.com/kimochii-db/"
+-                        target="_blank"
+-                        >download post/tag database</a
+-                    >
+-                </li>
+-            </ul>
+-        </div>
+-
+-        <button
+-            class="btn-primary btn-rounded btn-feedback"
+-            @click="store.openFeedbackModal()"
+-        >
+-            give feedback
+-        </button>
++    <div class="home-scroll">
++        <section class="recent-section" aria-labelledby="recent-heading">
++            <h1 id="recent-heading">recent posts</h1>
++            <div class="recent-grid">
++                <RouterLink
++                    v-for="post in recentPosts"
++                    :key="post.id"
++                    class="post-card"
++                    :to="{
++                        name: 'search',
++                        params: { page: '1', query: `id:${post.id}` },
++                    }"
++                    :aria-label="`Open post ${post.id}`"
++                >
++                    <img
++                        :src="post.lowres_url || post.image_url"
++                        :alt="`Post ${post.id}`"
++                        loading="lazy"
++                    />
++                    <span>#{{ post.id }}</span>
++                </RouterLink>
++            </div>
++        </section>
++
++        <section class="getting-started" aria-labelledby="getting-started-heading">
++            <h2 id="getting-started-heading">get started</h2>
++            <div class="home-links">
++                <button class="home-card" type="button" @click="openSearch">
++                    <span>search posts</span>
++                    <small>Browse posts by tag</small>
++                </button>
++                <RouterLink
++                    class="home-card"
++                    :to="{
++                        name: 'search',
++                        params: { page: '1', query: 'score:>1,sort:random' },
++                    }"
++                >
++                    <span>i'm feeling lucky</span>
++                    <small>Open a random selection</small>
++                </RouterLink>
++                <RouterLink
++                    v-if="store.favoritePosts().value.length > 0"
++                    class="home-card"
++                    :to="{ name: 'favorites', params: { page: '1' } }"
++                >
++                    <span>view favourites</span>
++                    <small>See saved posts</small>
++                </RouterLink>
++                <RouterLink
++                    class="home-card"
++                    :to="{ name: 'favorites', params: { page: '1' } }"
++                    @click="openGelbooruImportModal"
++                >
++                    <span>import favourites from Gelbooru</span>
++                    <small>Bring over your saved posts</small>
++                </RouterLink>
++                <button class="home-card" type="button" @click="openHelp">
++                    <span>view help</span>
++                    <small>Learn how Mochi works</small>
++                </button>
++                <a
++                    class="home-card"
++                    href="https://data.booruview.com/kimochii-db/"
++                    target="_blank"
++                    rel="noopener"
++                >
++                    <span>download post and tag database</span>
++                    <small>Open the public data download</small>
++                </a>
++                <button
++                    class="home-card"
++                    type="button"
++                    @click="store.openFeedbackModal()"
++                >
++                    <span>give feedback</span>
++                    <small>Send a note to the team</small>
++                </button>
++            </div>
++        </section>
+ 
+         <UserTips />
+     </div>
+@@ -81,33 +142,108 @@ function openGelbooruImportModal() {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/breakpoints";
+-@import "@/assets/buttons";
++@import "@/assets/md-card";
+ 
+-.outer-container {
++.home-scroll {
++    height: 100%;
++    overflow-y: auto;
++    padding: 24px;
++    box-sizing: border-box;
++}
++
++.recent-section,
++.getting-started {
++    max-width: 1100px;
++    margin: 0 auto 32px;
++}
++
++h1,
++h2 {
++    margin: 0 0 16px;
++    font-size: 1.35rem;
++    font-weight: 500;
++}
++
++.recent-grid {
++    display: grid;
++    grid-template-columns: repeat(auto-fill, minmax(160px, 1fr));
++    gap: 12px;
++}
++
++.post-card,
++.home-card {
++    @include md-card-root;
++    @include md-card-outlined;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
++    text-decoration: none;
++}
++
++.post-card {
+     display: flex;
+     flex-direction: column;
+-    justify-content: center;
+-    height: 100%;
+-    margin: auto;
+-    gap: 16px;
+-    padding: 0 12px;
+-    width: fit-content;
++    overflow: hidden;
++    min-width: 0;
++    aspect-ratio: 1;
+ 
+-    @media (max-width: $mobile-width) {
++    img {
++        flex: 1;
+         width: 100%;
++        height: 0;
++        object-fit: cover;
++        background: var(--md-sys-color-surface-bright);
++    }
++
++    span {
++        padding: 8px 12px;
++        font-size: 0.85rem;
+     }
+ }
+ 
+-.getting-started {
+-    align-self: center;
++.home-links {
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(min(100%, 230px), 1fr));
++    gap: 12px;
++}
++
++.home-card {
++    display: flex;
++    min-height: 72px;
++    flex-direction: column;
++    justify-content: center;
++    gap: 4px;
++    padding: 12px 16px;
++    box-sizing: border-box;
++    font: inherit;
++    text-align: start;
++    cursor: pointer;
++
++    span {
++        font-weight: 500;
++    }
++
++    small {
++        color: var(--md-sys-color-on-surface-variant);
++    }
++
++    &:hover {
++        background: var(--md-sys-color-surface-container-low);
++    }
++
++    &:focus-visible {
++        @include md-card-outlined-focus;
++        outline: 2px solid var(--outline-color);
++        outline-offset: 2px;
++    }
++}
+ 
+-    p,
+-    li {
+-        font-size: 1.1em;
++@media (max-width: $mobile-width) {
++    .home-scroll {
++        padding: 16px;
+     }
+ 
+-    li {
+-        margin-bottom: 0.5em;
++    .recent-grid {
++        grid-template-columns: repeat(2, minmax(0, 1fr));
+     }
+ }
+ </style>
+-- 
+2.47.3
+
