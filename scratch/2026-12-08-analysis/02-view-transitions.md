@@ -37,4 +37,8 @@ Reference: [Modern Web Guidance: directional navigation transitions](https://dev
 
 Sources: patches `0043`, `0045`, `0048`, and `0053` under `patches/booruview/`.
 
+## Motion quality
+
+Fix the poor animations across the interface, not only the listed transitions. Audit existing motion, prioritize visible defects, and test interruption, timing, clipping, geometry, and reduced-motion behavior. Keep each correction tied to an observed problem.
+
 </details>
