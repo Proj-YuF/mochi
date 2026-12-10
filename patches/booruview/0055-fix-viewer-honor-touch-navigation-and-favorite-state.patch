@@ -1,21 +1,21 @@
-From 0add4219c4af451dd4588ab23bb3a764739cfa3c Mon Sep 17 00:00:00 2001
+From 370ae17829d604b26d362bd8178b7fc5e8cb3b65 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 09:58:29 -0500
 Subject: [PATCH] fix(viewer): honor touch navigation and favorite state
 
 Queue favorite updates and restore failed optimistic changes. Add touch side navigation at default zoom, mouse-only scrim dismissal, directional post slides, and toolbar clearance.
 ---
- .../components/fullscreen-view/ContentTab.vue | 237 ++++++++++++------
- .../fullscreen-view/FullscreenView.vue        | 120 ++++++++-
+ .../components/fullscreen-view/ContentTab.vue | 244 ++++++++++++------
+ .../fullscreen-view/FullscreenView.vue        | 124 ++++++++-
  .../components/fullscreen-view/InfoTab.vue    |  25 +-
  client/src/composable.ts                      |   4 +
- 4 files changed, 280 insertions(+), 106 deletions(-)
+ 4 files changed, 291 insertions(+), 106 deletions(-)
 
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index 536bc82..2c22f72 100644
+index fe9e99f..dd0c7d1 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,27 +1,59 @@
+@@ -1,27 +1,60 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -28,6 +28,7 @@ index 536bc82..2c22f72 100644
 +} from "vue";
  import FallbackVideo from "@/components/FallbackVideo.vue";
  import ProgressiveImage from "@/components/ProgressiveImage.vue";
++import { openingSample } from "@/opening-sample";
  import {
      useFullscreenMediaURLs,
      useIsVideo,
@@ -81,7 +82,7 @@ index 536bc82..2c22f72 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url.length) {
          return [];
-@@ -29,7 +61,7 @@ const previewUrls = computed(() => {
+@@ -29,7 +62,7 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized, post.lowres_url];
  });
  
@@ -90,7 +91,7 @@ index 536bc82..2c22f72 100644
      enable: () => store.settings.enablePanZoom && !isVideo.value,
      el: () => imgRef.value?.img ?? null,
      key: () => post.id,
-@@ -51,24 +83,78 @@ function onNavRightClick() {
+@@ -51,24 +84,78 @@ function onNavRightClick() {
      }
  }
  
@@ -184,7 +185,7 @@ index 536bc82..2c22f72 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -82,57 +168,56 @@ onUnmounted(() => {
+@@ -82,57 +169,60 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -259,6 +260,8 @@ index 536bc82..2c22f72 100644
                  :previewUrls="previewUrls"
 -                @mousedown="onImageStationaryClick.mouseDown"
 -                @mouseup="onImageStationaryClick.mouseUp"
++                :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
++                :holdSample="openingSample?.id === post.id && openingSample.held"
 +                :width="content.width"
 +                :height="content.height"
 +                :key="post.id"
@@ -276,6 +279,8 @@ index 536bc82..2c22f72 100644
 +                    class="fullscreen-content"
 +                    :urls="[content.optimized_url, content.url]"
 +                    :previewUrls="previewUrls"
++                    :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
++                    :holdSample="openingSample?.id === post.id && openingSample.held"
 +                />
 +            </div>
 +        </template>
@@ -283,7 +288,7 @@ index 536bc82..2c22f72 100644
  </template>
  
  <style lang="scss">
-@@ -154,6 +239,10 @@ onUnmounted(() => {
+@@ -154,6 +244,10 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -294,8 +299,11 @@ index 536bc82..2c22f72 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -163,24 +252,8 @@ onUnmounted(() => {
+@@ -161,26 +255,12 @@ onUnmounted(() => {
+     display: flex;
+     justify-content: center;
      height: 100%;
++    position: relative;
  }
  
 -.hidden-nav-btn {
@@ -311,6 +319,7 @@ index 536bc82..2c22f72 100644
 -    right: 67%;
 +.content-tab {
 +    height: 100%;
++    position: relative;
  }
  
 -.hidden-nav-right-btn {
@@ -322,7 +331,7 @@ index 536bc82..2c22f72 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 4939e80..ebf2316 100644
+index 4939e80..93aeeb6 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -8,7 +8,6 @@ import {
@@ -333,7 +342,15 @@ index 4939e80..ebf2316 100644
  } from "@/composable";
  import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
  import IconArrowLeft from "~icons/bi/arrow-left";
-@@ -40,6 +39,9 @@ const post = computed(() => viewPosts.value[postIndex]);
+@@ -19,6 +18,7 @@ import IconHeartFill from "~icons/bi/heart-fill";
+ import IconImage from "~icons/bi/image";
+ import IconInfoCircle from "~icons/bi/info-circle";
+ import IconXLg from "~icons/bi/x-lg";
++import { openingSample } from "@/opening-sample";
+ import ScreenCover from "../ScreenCover.vue";
+ import ContentTab from "./ContentTab.vue";
+ import InfoTab from "./InfoTab.vue";
+@@ -40,6 +40,9 @@ const post = computed(() => viewPosts.value[postIndex]);
  
  const currentTab = ref<Tab>("content");
  const favAnimation = ref(false);
@@ -343,7 +360,15 @@ index 4939e80..ebf2316 100644
  
  const top = "max(env(safe-area-inset-top, 0px), 16px)";
  const right = "max(env(safe-area-inset-right, 0px), 16px)";
-@@ -123,7 +125,27 @@ const tabClasses = computed(() => {
+@@ -58,6 +61,7 @@ const menuAnchorPoints: Record<FullscreenViewMenuAnchorPoint, CSSProperties> = {
+ 
+ function close() {
+     store.chipMenu = null;
++    openingSample.value = null;
+     store.fullscreenPostIndex = null;
+ }
+ 
+@@ -123,7 +127,27 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -372,19 +397,21 @@ index 4939e80..ebf2316 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -138,6 +160,7 @@ async function showNextPost() {
+@@ -138,6 +162,8 @@ async function showNextPost() {
      }
  
      // Sync; also picks up the freshly loaded page after a boundary crossing
 +    slideFrom.value = "right";
++    openingSample.value = null;
      viewPosts.value = posts.value;
      store.fullscreenPostIndex = nav.index;
  }
-@@ -152,26 +175,91 @@ async function showPrevPost() {
+@@ -152,26 +178,92 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
 +    slideFrom.value = "left";
++    openingSample.value = null;
      viewPosts.value = posts.value;
      store.fullscreenPostIndex = nav.index;
  }
@@ -477,7 +504,7 @@ index 4939e80..ebf2316 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -219,16 +307,18 @@ onUnmounted(() => {
+@@ -219,16 +311,18 @@ onUnmounted(() => {
              <div
                  class="tab"
                  :class="tabClasses"
@@ -498,7 +525,7 @@ index 4939e80..ebf2316 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -382,6 +472,10 @@ onUnmounted(() => {
+@@ -382,6 +476,10 @@ onUnmounted(() => {
  .tab-menu {
      position: absolute;
      z-index: 3;
@@ -509,7 +536,7 @@ index 4939e80..ebf2316 100644
      @supports (backdrop-filter: blur(16px)) {
          --md-sys-color-surface-container: color-mix(
              in srgb,
-@@ -393,6 +487,14 @@ onUnmounted(() => {
+@@ -393,6 +491,14 @@ onUnmounted(() => {
      }
  }
  

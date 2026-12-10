@@ -1,4 +1,4 @@
-From 5c1f1ed61efc605d2b407414df4c0614ea81b4c3 Mon Sep 17 00:00:00 2001
+From 384ccacc8625d535442a30815c9c4a652beba8f2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 18:24:23 -0500
 Subject: [PATCH] Theme the sidebar and make controls keyboard accessible
@@ -17,8 +17,13 @@ Change-Id: I0a9347eb4f1d54588dc938387e66f93a1b45005e
  client/src/components/DropdownMenu.test.ts    |  36 +-
  client/src/components/DropdownMenu.vue        | 102 +++++-
  client/src/components/FeedbackModal.vue       | 296 ++++++++--------
- client/src/components/PostContent.vue         |  70 +++-
+ client/src/components/PostContent.test.ts     |  13 +-
+ client/src/components/PostContent.vue         |  63 +++-
+ .../src/components/ProgressiveImage.test.ts   |  27 ++
+ client/src/components/ProgressiveImage.vue    |  61 +++-
  client/src/components/ScreenCover.vue         |   2 +-
+ client/src/components/fade-image.test.ts      |  48 +++
+ client/src/components/fade-image.ts           |  51 +++
  .../favorites/ImportGelbooruFavs.vue          | 165 +++++----
  .../components/fullscreen-view/ContentTab.vue |   8 +
  .../fullscreen-view/FullscreenView.vue        |  35 +-
@@ -28,15 +33,25 @@ Change-Id: I0a9347eb4f1d54588dc938387e66f93a1b45005e
  client/src/components/sidebar/Sidebar.test.ts |  10 +-
  client/src/components/sidebar/Sidebar.vue     |  87 +++--
  .../components/sidebar/footer/SettingsTab.vue |  28 +-
- .../sidebar/footer/SidebarFooter.vue          |  61 ++--
+ .../sidebar/footer/SidebarFooter.vue          | 236 +++++++++----
  .../sidebar/footer/ThemeSettings.test.ts      |  49 +--
  .../sidebar/footer/ThemeSettings.vue          | 328 +++++++++++-------
- .../components/sidebar/main/SidebarMain.vue   |  20 +-
+ .../components/sidebar/main/SidebarMain.vue   | 104 ++++--
+ .../src/components/sidebar/tab-indicator.ts   |  57 +++
+ .../components/sidebar/tab-keyboard.test.ts   |  28 ++
+ client/src/components/sidebar/tab-keyboard.ts |  16 +
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
  .../components/tag-chip/ChipMenuOptions.vue   |  39 ++-
  .../gb/components/slider/slider-element.ts    |   9 +-
+ client/src/opening-sample.ts                  |   3 +
  client/src/view-transition.ts                 |  27 ++
- 25 files changed, 971 insertions(+), 578 deletions(-)
+ 34 files changed, 1471 insertions(+), 634 deletions(-)
+ create mode 100644 client/src/components/fade-image.test.ts
+ create mode 100644 client/src/components/fade-image.ts
+ create mode 100644 client/src/components/sidebar/tab-indicator.ts
+ create mode 100644 client/src/components/sidebar/tab-keyboard.test.ts
+ create mode 100644 client/src/components/sidebar/tab-keyboard.ts
+ create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/index.html b/client/index.html
@@ -756,28 +771,73 @@ index c2a7809..3f070b8 100644
 +    color: var(--md-sys-color-on-surface-variant);
  }
  </style>
+diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
+index 9ff2f16..76276d1 100644
+--- a/client/src/components/PostContent.test.ts
++++ b/client/src/components/PostContent.test.ts
+@@ -4,11 +4,12 @@ import { defineComponent } from "vue";
+ import type { ComponentProps } from "vue-component-type-helpers";
+ import PostContent from "@/components/PostContent.vue";
+ import store from "@/store";
++import { openingSample } from "@/opening-sample";
+ 
+ const FallbackImageStub = defineComponent({
+     name: "FallbackImage",
+     props: ["urls", "width", "height"],
+-    template: '<div class="fb-stub" :data-urls="urls.join(\',\')"></div>',
++    template: '<div class="fb-stub" :data-urls="urls.join(\',\')"><img :src="urls[0]"></div>',
+ });
+ 
+ let ioCallback: (entries: { isIntersecting: boolean }[]) => void;
+@@ -87,10 +88,20 @@ describe("PostContent", () => {
+     });
+ 
+     afterEach(() => {
++        openingSample.value = null;
+         // @ts-expect-error cleaning up global
+         delete globalThis.IntersectionObserver;
+     });
+ 
++    it("retains the displayed sample when scoped view transitions are unavailable", async () => {
++        const wrapper = mountPost();
++        await load(wrapper);
++        const image = wrapper.find("img").element as HTMLImageElement;
++        Object.defineProperty(image, "naturalWidth", { value: 80 });
++        await wrapper.find("button.post").trigger("click");
++        expect(openingSample.value).toEqual({ id: 1, url: image.src, held: false });
++    });
++
+     it("does not render the image until it intersects the viewport", async () => {
+         const wrapper = mountPost();
+         // Before any intersection: image is not rendered
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 0c3ddfe..5a4a758 100644
+index 0c3ddfe..8f9f880 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -1,6 +1,7 @@
+@@ -1,6 +1,8 @@
  <script setup lang="ts">
 -import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
 +import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
  import FallbackImage from "@/components/FallbackImage.vue";
 +import { runViewTransition } from "@/view-transition";
++import { openingSample } from "@/opening-sample";
  import { useIsVideo } from "@/composable";
  import store from "@/store";
  import IconCrop from "~icons/bi/crop";
-@@ -52,6 +53,56 @@ const content = computed<{
+@@ -52,6 +54,48 @@ const content = computed<{
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
 +function openPost() {
 +    const source = containerRef.value?.querySelector("img");
++    openingSample.value = null;
 +    const open = () => {
 +        store.fullscreenPostIndex = index;
 +    };
++    const sample = source?.naturalWidth && !isVideo.value
++        ? { id: post.id, url: source.currentSrc || source.src, held: false }
++        : null;
++    openingSample.value = sample;
 +    if (
 +        !source?.naturalWidth ||
 +        isVideo.value ||
@@ -789,36 +849,23 @@ index 0c3ddfe..5a4a758 100644
 +    }
 +
 +    const name = "opened-post";
++    if (!sample) {
++        open();
++        return;
++    }
++    sample.held = true;
++    openingSample.value = sample;
 +    source.style.viewTransitionName = name;
 +    const transition = runViewTransition(document, async () => {
 +        source.style.viewTransitionName = "";
 +        open();
 +        document.documentElement.classList.add("opening-post");
 +        await nextTick();
-+        const destination = document.querySelector<HTMLImageElement>(
-+            "img.fullscreen-content",
-+        );
-+        if (!destination?.getAttribute("src")) {
-+            // A cold image should open normally if its snapshot is not ready.
-+            transition?.skipTransition();
-+            return;
-+        }
-+        let timeout: number | undefined;
-+        try {
-+            const decoded = await Promise.race([
-+                destination.decode().then(() => true, () => false),
-+                new Promise<false>((resolve) => {
-+                    timeout = window.setTimeout(() => resolve(false), 80);
-+                }),
-+            ]);
-+            if (!decoded) transition?.skipTransition();
-+        } finally {
-+            window.clearTimeout(timeout);
-+        }
 +    });
 +    void transition?.finished
 +        .finally(() => {
 +            document.documentElement.classList.remove("opening-post");
++            if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
 +        })
 +        .catch(() => {});
 +}
@@ -826,7 +873,7 @@ index 0c3ddfe..5a4a758 100644
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -88,10 +139,12 @@ onUnmounted(() => {
+@@ -88,10 +132,12 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -841,7 +888,7 @@ index 0c3ddfe..5a4a758 100644
          ref="container"
      >
          <FallbackImage
-@@ -102,7 +155,7 @@ onUnmounted(() => {
+@@ -102,7 +148,7 @@ onUnmounted(() => {
              :height="content.height"
          />
  
@@ -850,7 +897,7 @@ index 0c3ddfe..5a4a758 100644
              <IconHeartFill
                  v-if="favorited"
                  class="bi fav-icon"
-@@ -114,15 +167,20 @@ onUnmounted(() => {
+@@ -114,15 +160,20 @@ onUnmounted(() => {
                  title="post is cropped (too tall)"
              />
              <span v-if="isGif" class="gif-text">GIF</span>
@@ -873,6 +920,159 @@ index 0c3ddfe..5a4a758 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
+diff --git a/client/src/components/ProgressiveImage.test.ts b/client/src/components/ProgressiveImage.test.ts
+index fe73991..3cc81fc 100644
+--- a/client/src/components/ProgressiveImage.test.ts
++++ b/client/src/components/ProgressiveImage.test.ts
+@@ -26,6 +26,33 @@ describe("ProgressiveImage", () => {
+         store.settings.enableWebp = true;
+     });
+ 
++    it("keeps the opening sample until the shared transition finishes", async () => {
++        const wrapper = mount(ProgressiveImage, {
++            props: { urls: fullUrls, previewUrls, openingSample: "https://example.com/open.jpg", holdSample: true },
++        });
++        await preloadImage(wrapper).trigger("load");
++        expect(visibleImage(wrapper).attributes("src")).toBe("https://example.com/open.jpg");
++        await wrapper.setProps({ holdSample: false });
++        expect(visibleImage(wrapper).attributes("src")).toBe("https://example.com/hi.webp");
++    });
++
++    it("keeps the sample after the transition until the full image loads", async () => {
++        const wrapper = mount(ProgressiveImage, {
++            props: { urls: fullUrls, previewUrls, openingSample: "https://example.com/open.jpg", holdSample: false },
++        });
++        expect(visibleImage(wrapper).attributes("src")).toBe("https://example.com/open.jpg");
++        await preloadImage(wrapper).trigger("load");
++        expect(visibleImage(wrapper).attributes("src")).toBe(fullUrls[0]);
++    });
++
++    it("falls back when the opening sample fails", async () => {
++        const wrapper = mount(ProgressiveImage, {
++            props: { urls: fullUrls, previewUrls, openingSample: "https://example.com/open.jpg", holdSample: true },
++        });
++        await visibleImage(wrapper).trigger("error");
++        expect(visibleImage(wrapper).attributes("src")).toBe(previewUrls[0]);
++    });
++
+     it("renders the first preview URL and preloads the first full-res URL", () => {
+         const wrapper = mountImage();
+ 
+diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
+index 9030d89..b2f76ea 100644
+--- a/client/src/components/ProgressiveImage.vue
++++ b/client/src/components/ProgressiveImage.vue
+@@ -5,9 +5,10 @@
+     When the high res loads it seamlessly swaps it out
+ */
+ 
+-import { computed, ref, useTemplateRef, watch } from "vue";
++import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
+ import { useFilterMediaURLs } from "@/composable";
+ import store from "@/store";
++import { fadeImageFallback } from "@/components/fade-image";
+ 
+ defineOptions({ inheritAttrs: false });
+ 
+@@ -15,6 +16,8 @@ const img = useTemplateRef("img");
+ const props = defineProps<{
+     urls: string[];
+     previewUrls: string[];
++    openingSample?: string;
++    holdSample?: boolean;
+ }>();
+ 
+ const loaded = ref(false);
+@@ -33,17 +36,42 @@ const previewUrl = computed(
+ );
+ 
+ const src = computed(() => {
++    if (
++        props.openingSample &&
++        !store.missingUrls.has(props.openingSample) &&
++        (props.holdSample || !loaded.value)
++    ) {
++        return props.openingSample;
++    }
+     if (loaded.value) {
+         return fullUrl.value || previewUrl.value;
+     }
+     return previewUrl.value || fullUrl.value;
+ });
+ 
++let stopFade: (() => void) | undefined;
++onUnmounted(() => stopFade?.());
++watch(src, (next, previous) => {
++    if (!props.openingSample || !previous || next === previous || !loaded.value) return;
++    const scope = img.value?.parentElement;
++    stopFade?.();
++    if (!scope || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
++    if (!("startViewTransition" in scope)) {
++        if (img.value) stopFade = fadeImageFallback(img.value);
++        return;
++    }
++    scope.classList.add("progressive-image-fading");
++    const transition = (scope as HTMLElement & { startViewTransition: Document["startViewTransition"] })
++        .startViewTransition(() => nextTick());
++    void transition.ready.catch(() => {});
++    void transition.finished.finally(() => scope.classList.remove("progressive-image-fading")).catch(() => {});
++}, { flush: "sync" });
++
+ const showPreload = computed(
+     () =>
+-        previewUrl.value.length > 0 &&
++        (previewUrl.value.length > 0 || !!props.openingSample) &&
+         fullUrl.value.length > 0 &&
+-        previewUrl.value !== fullUrl.value,
++        (props.openingSample || previewUrl.value) !== fullUrl.value,
+ );
+ 
+ const urlKey = computed(
+@@ -66,8 +94,21 @@ function onVisibleError(e: Event) {
+     }
+ }
+ 
+-function onPreloadError() {
+-    store.missingUrls.add(fullUrl.value);
++function onPreloadError(event: Event) {
++    const url = (event.target as HTMLImageElement).getAttribute("src");
++    if (url) store.missingUrls.add(url);
++}
++
++async function onPreloadLoad(event: Event) {
++    const image = event.target as HTMLImageElement;
++    const url = image.getAttribute("src");
++    try {
++        if (typeof image.decode === "function") await image.decode();
++    } catch {
++        if (url) store.missingUrls.add(url);
++        return;
++    }
++    if (url === fullUrl.value) loaded.value = true;
+ }
+ 
+ defineExpose({ img });
+@@ -98,7 +139,7 @@ defineExpose({ img });
+         v-if="!loaded && showPreload"
+         class="progressive-image-preload"
+         :src="fullUrl"
+-        @load="loaded = true"
++        @load="onPreloadLoad"
+         @error="onPreloadError"
+         style="display: none"
+     />
+@@ -113,3 +154,11 @@ img {
+     object-fit: fill;
+ }
+ </style>
++
++<style>
++.progressive-image-fading::view-transition-old(root),
++.progressive-image-fading::view-transition-new(root) {
++    animation-duration: var(--md-sys-motion-spring-default-spatial-duration);
++    animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++}
++</style>
 diff --git a/client/src/components/ScreenCover.vue b/client/src/components/ScreenCover.vue
 index 0a9f084..5828f33 100644
 --- a/client/src/components/ScreenCover.vue
@@ -886,6 +1086,117 @@ index 0a9f084..5828f33 100644
      opacity: 0.9;
  
      &.blackout {
+diff --git a/client/src/components/fade-image.test.ts b/client/src/components/fade-image.test.ts
+new file mode 100644
+index 0000000..733a1bd
+--- /dev/null
++++ b/client/src/components/fade-image.test.ts
+@@ -0,0 +1,48 @@
++import { afterEach, expect, it, vi } from "vitest";
++import { fadeImageFallback } from "./fade-image";
++
++afterEach(() => {
++    document.body.replaceChildren();
++    vi.restoreAllMocks();
++    vi.unstubAllGlobals();
++});
++
++it("holds the old image above the decoded image and follows pan/zoom until the fade finishes", async () => {
++    const parent = document.createElement("div");
++    const image = document.createElement("img");
++    image.src = "https://example.com/sample.jpg";
++    image.style.setProperty("--md-sys-motion-spring-default-spatial-duration", "500ms");
++    image.style.setProperty("--md-sys-motion-spring-default-spatial", "cubic-bezier(0.38, 1.21, 0.22, 1)");
++    Object.defineProperties(image, {
++        offsetParent: { value: parent }, offsetLeft: { value: 12 },
++        offsetTop: { value: 16 }, offsetWidth: { value: 200 }, offsetHeight: { value: 100 },
++    });
++    parent.append(image);
++    document.body.append(parent);
++    let frame: FrameRequestCallback = () => {};
++    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => { frame = callback; return 1; });
++    vi.stubGlobal("cancelAnimationFrame", vi.fn());
++    let finish!: () => void;
++    const finished = new Promise<void>((resolve) => { finish = resolve; });
++    const animate = vi.fn(() => ({ finished, cancel: vi.fn() }));
++    vi.stubGlobal("ResizeObserver", undefined);
++    Object.defineProperty(HTMLElement.prototype, "animate", { configurable: true, value: animate });
++
++    const cleanup = fadeImageFallback(image);
++    const sample = parent.lastElementChild as HTMLImageElement;
++    expect(sample).not.toBe(image);
++    expect(sample.src).toBe(image.src);
++    expect(sample.style.width).toBe("200px");
++    image.style.transform = "translate(30px, 20px) scale(2)";
++    await Promise.resolve();
++    expect(sample.style.transform).toBe(image.style.transform);
++    image.src = "https://example.com/full.jpg";
++    frame(0);
++    expect(animate).toHaveBeenCalledWith([{ opacity: 1 }, { opacity: 0 }], expect.objectContaining({ duration: 500 }));
++    finish();
++    await finished;
++    await Promise.resolve();
++    expect(sample.isConnected).toBe(false);
++    cleanup();
++    delete (HTMLElement.prototype as Partial<HTMLElement>).animate;
++});
+diff --git a/client/src/components/fade-image.ts b/client/src/components/fade-image.ts
+new file mode 100644
+index 0000000..8263a9b
+--- /dev/null
++++ b/client/src/components/fade-image.ts
+@@ -0,0 +1,51 @@
++/** Fade a decoded image over its previous pixels without moving the pan/zoom target. */
++export function fadeImageFallback(image: HTMLImageElement): () => void {
++    const parent = image.offsetParent as HTMLElement | null;
++    if (!parent || typeof image.animate !== "function") return () => {};
++    const sample = image.cloneNode(false) as HTMLImageElement;
++    sample.removeAttribute("id");
++    sample.removeAttribute("class");
++    sample.setAttribute("aria-hidden", "true");
++    sample.removeAttribute("srcset");
++    sample.src = image.currentSrc || image.src;
++    sample.style.cssText = "position:absolute;z-index:3;pointer-events:none;object-fit:fill;";
++
++    const align = () => {
++        sample.style.left = `${image.offsetLeft}px`;
++        sample.style.top = `${image.offsetTop}px`;
++        sample.style.width = `${image.offsetWidth}px`;
++        sample.style.height = `${image.offsetHeight}px`;
++        sample.style.transform = image.style.transform;
++        sample.style.transformOrigin = image.style.transformOrigin;
++    };
++    align();
++    parent.append(sample);
++    const mutation = new MutationObserver(align);
++    mutation.observe(image, { attributes: true, attributeFilter: ["style"] });
++    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
++    resize?.observe(image);
++    let animation: Animation | undefined;
++    let frame = 0;
++    const cleanup = () => {
++        cancelAnimationFrame(frame);
++        mutation.disconnect();
++        resize?.disconnect();
++        animation?.cancel();
++        sample.remove();
++    };
++    const tokens = getComputedStyle(image);
++    const durationToken = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial-duration").trim();
++    const duration = parseFloat(durationToken) * (durationToken.endsWith("ms") ? 1 : 1000);
++    const easing = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial").trim();
++    if (!Number.isFinite(duration) || !easing) {
++        cleanup();
++        return cleanup;
++    }
++    // Vue replaces the image source before the next frame.
++    frame = requestAnimationFrame(() => {
++        if (!sample.isConnected) return;
++        animation = sample.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing });
++        void animation.finished.then(cleanup, cleanup);
++    });
++    return cleanup;
++}
 diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
 index 4f1aa3b..577cf0e 100644
 --- a/client/src/components/favorites/ImportGelbooruFavs.vue
@@ -1764,36 +2075,49 @@ index 6fb3eb7..a20a6dd 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index 83d3a33..32abf95 100644
+index 83d3a33..0377c7b 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
-@@ -1,6 +1,7 @@
+@@ -1,7 +1,10 @@
  <script setup lang="ts">
 -import { type Component, computed } from "vue";
 +import { type Component, computed, useTemplateRef } from "vue";
  import store, { type SidebarFooterTab } from "@/store";
 +import { runViewTransition } from "@/view-transition";
  import IconChevronDown from "~icons/bi/chevron-down";
++import { onTabKeydown } from "../tab-keyboard";
++import { moveTabIndicator } from "../tab-indicator";
  import AboutTab from "./AboutTab.vue";
  import AccountTab from "./AccountTab.vue";
-@@ -14,22 +15,34 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
+ import HelpTab from "./HelpTab.vue";
+@@ -14,68 +17,148 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
      account: AccountTab,
  };
  
-+const footer = useTemplateRef("footer");
-+
- function switchTab(tab: SidebarFooterTab | null) {
+-function switchTab(tab: SidebarFooterTab | null) {
 -    store.settings.selectedSidebarFooterTab = tab;
 -    store.saveSettings();
++const footer = useTemplateRef("footer");
++const tabs = useTemplateRef("tabs");
++let tabTransition: ViewTransition | undefined;
++
++function switchTab(tab: SidebarFooterTab | null, event?: MouseEvent) {
++    tabTransition?.skipTransition();
++    tabTransition = undefined;
 +    if (store.settings.selectedSidebarFooterTab === tab) return;
-+    runViewTransition(footer.value, () => {
++    const update = () => {
 +        if (tab === null)
 +            footer.value
 +                ?.querySelector<HTMLButtonElement>(".tab-btn.active")
 +                ?.focus();
 +        store.settings.selectedSidebarFooterTab = tab;
 +        store.saveSettings();
-+    });
++    };
++    if (event?.detail && (tab === null || !isOpen.value)) {
++        tabTransition = runViewTransition(footer.value, update);
++    } else if (event && tab !== null) {
++        moveTabIndicator(tabs.value, event, update);
++    } else update();
  }
  
  const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
@@ -1803,48 +2127,163 @@ index 83d3a33..32abf95 100644
 -    <div class="tab-container" :class="{ closed: !isOpen }">
 +    <div ref="footer" class="tab-container" :class="{ closed: !isOpen }">
          <header class="tabs">
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active: store.settings.selectedSidebarFooterTab === 'about',
+-                }"
+-                @click="switchTab('about')"
+-            >
+-                about
+-            </button>
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active: store.settings.selectedSidebarFooterTab === 'help',
+-                }"
+-                @click="switchTab('help')"
+-            >
+-                help
+-            </button>
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active:
+-                        store.settings.selectedSidebarFooterTab === 'settings',
+-                }"
+-                @click="switchTab('settings')"
++            <div
++                ref="tabs"
++                class="tab-list"
++                role="tablist"
++                aria-label="Sidebar settings"
++                @keydown="onTabKeydown"
+             >
+-                settings
+-            </button>
+-
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active:
+-                        store.settings.selectedSidebarFooterTab === 'account',
+-                }"
+-                @click="switchTab('account')"
+-            >
+-                account
+-            </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-about"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'about' ||
++                        !isOpen
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab === 'about',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'about'
++                    "
++                    @click="switchTab('about', $event)"
++                >
++                    about
++                </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-help"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'help'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab === 'help',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'help'
++                    "
++                    @click="switchTab('help', $event)"
++                >
++                    help
++                </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-settings"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'settings'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab ===
++                            'settings',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'settings'
++                    "
++                    @click="switchTab('settings', $event)"
++                >
++                    settings
++                </button>
+ 
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-account"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'account'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab ===
++                            'account',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'account'
++                    "
++                    @click="switchTab('account', $event)"
++                >
++                    account
++                </button>
++            </div>
              <button
-                 class="tab-btn"
-                 :class="{
-                     active: store.settings.selectedSidebarFooterTab === 'about',
-                 }"
-+                :aria-pressed="
-+                    store.settings.selectedSidebarFooterTab === 'about'
-+                "
-                 @click="switchTab('about')"
+                 v-if="isOpen"
+                 class="tab-btn close-btn"
+                 aria-label="close"
+-                @click="switchTab(null)"
++                @click="switchTab(null, $event)"
              >
-                 about
-@@ -39,6 +52,9 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
-                 :class="{
-                     active: store.settings.selectedSidebarFooterTab === 'help',
-                 }"
-+                :aria-pressed="
-+                    store.settings.selectedSidebarFooterTab === 'help'
-+                "
-                 @click="switchTab('help')"
-             >
-                 help
-@@ -49,6 +65,9 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
-                     active:
-                         store.settings.selectedSidebarFooterTab === 'settings',
-                 }"
-+                :aria-pressed="
-+                    store.settings.selectedSidebarFooterTab === 'settings'
-+                "
-                 @click="switchTab('settings')"
-             >
-                 settings
-@@ -60,6 +79,9 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
-                     active:
-                         store.settings.selectedSidebarFooterTab === 'account',
-                 }"
-+                :aria-pressed="
-+                    store.settings.selectedSidebarFooterTab === 'account'
-+                "
-                 @click="switchTab('account')"
-             >
-                 account
-@@ -98,9 +120,18 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+                 <IconChevronDown class="bi" />
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container" v-if="isOpen">
++        <div
++            class="tab-content-container"
++            v-if="isOpen"
++            role="tabpanel"
++            id="sidebar-footer-panel"
++            :aria-labelledby="`sidebar-footer-${store.settings.selectedSidebarFooterTab}`"
++        >
+             <div class="tab-content">
+                 <KeepAlive>
+                     <component
+@@ -98,9 +181,18 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  .tab-container {
      display: flex;
      flex-direction: column;
@@ -1863,7 +2302,7 @@ index 83d3a33..32abf95 100644
          .tabs {
              border-bottom: var(--divider-thickness) solid var(--divider-color);
          }
-@@ -109,24 +140,14 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -109,23 +201,49 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  
  .tabs {
      display: flex;
@@ -1881,16 +2320,49 @@ index 83d3a33..32abf95 100644
 -    color: #999;
      cursor: pointer;
      width: min-content;
--
++}
+ 
 -    &.active {
 -        border-color: #695675;
 -        color: #bb9fce;
 -        background-color: #342b3a;
--    }
++.tab-list {
++    display: flex;
++    gap: 0.4rem;
++    position: relative;
++}
++
++@supports (anchor-name: --sidebar-footer-selected) and (left: anchor(left)) {
++    .tab-list {
++        anchor-scope: --sidebar-footer-selected;
++
++        &:has([aria-selected="true"])::after {
++            content: "";
++            position: absolute;
++            position-anchor: --sidebar-footer-selected;
++            left: anchor(left);
++            right: anchor(right);
++            bottom: 0;
++            border-block-end: var(--active-indicator-height) solid var(--active-indicator-color);
++            transform-origin: left center;
++            pointer-events: none;
++        }
++
++    }
++
++    .tab-list .tab-btn[aria-selected="true"] {
++        anchor-name: --sidebar-footer-selected;
++        &::after { display: none; }
++    }
++}
++
++@media (forced-colors: active) {
++    .tab-btn[aria-selected="true"]::after {
++        border-block-end: var(--active-indicator-height) solid CanvasText;
+     }
  }
  
- .close-btn {
-@@ -140,7 +161,8 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -140,7 +258,8 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  }
  
  .tab-content {
@@ -1900,7 +2372,7 @@ index 83d3a33..32abf95 100644
  }
  
  // Material 3 secondary tabs, from @/assets/md-tabs; they override the
-@@ -151,7 +173,7 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -151,7 +270,7 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
      @include md-tabs-root;
      @include md-tabs-secondary;
      @include md-tabs-bar;
@@ -1909,7 +2381,7 @@ index 83d3a33..32abf95 100644
  }
  
  .tab-btn {
-@@ -178,9 +200,6 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -178,9 +297,6 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
          --icon-color: var(--md-sys-color-on-surface);
          --label-text-color: var(--md-sys-color-on-surface);
          background-color: transparent;
@@ -2472,10 +2944,119 @@ index 19224de..5291093 100644
                      aria-label="Apply theme style change"
                      @click="onConfirmFreeform"
 diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
-index c9dffe0..e940d9f 100644
+index c9dffe0..ecbdc4c 100644
 --- a/client/src/components/sidebar/main/SidebarMain.vue
 +++ b/client/src/components/sidebar/main/SidebarMain.vue
-@@ -113,21 +113,10 @@ const numUnreadNews = computed(() => {
+@@ -1,7 +1,9 @@
+ <script setup lang="ts">
+-import { type Component, computed, ref } from "vue";
++import { type Component, computed, ref, useTemplateRef } from "vue";
+ import news from "@/news";
+ import store from "@/store";
++import { onTabKeydown } from "../tab-keyboard";
++import { moveTabIndicator } from "../tab-indicator";
+ import NewsTab from "./NewsTab.vue";
+ import RecentTab from "./RecentTab.vue";
+ import SavedTab from "./SavedTab.vue";
+@@ -15,9 +17,10 @@ const tabComponents: Record<Tab, Component> = {
+     news: NewsTab,
+ };
+ const currentTab = ref<Tab>("search");
++const tabs = useTemplateRef("tabs");
+ 
+-function switchTab(tab: Tab) {
+-    currentTab.value = tab;
++function switchTab(tab: Tab, event: MouseEvent) {
++    moveTabIndicator(tabs.value, event, () => { currentTab.value = tab; });
+ }
+ 
+ const numUnreadNews = computed(() => {
+@@ -33,38 +36,64 @@ const numUnreadNews = computed(() => {
+ 
+ <template>
+     <div class="tab-container">
+-        <header class="tabs">
++        <header
++            ref="tabs"
++            class="tabs"
++            role="tablist"
++            aria-label="Sidebar"
++            @keydown="onTabKeydown"
++        >
+             <button
+                 class="tab-btn"
++                id="sidebar-main-search"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'search'"
++                :tabindex="currentTab === 'search' ? 0 : -1"
+                 :class="{ active: currentTab === 'search' }"
+-                @click="switchTab('search')"
++                @click="switchTab('search', $event)"
+             >
+                 search
+             </button>
+             <button
+                 class="tab-btn"
++                id="sidebar-main-recent"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'recent'"
++                :tabindex="currentTab === 'recent' ? 0 : -1"
+                 :class="{ active: currentTab === 'recent' }"
+-                @click="switchTab('recent')"
++                @click="switchTab('recent', $event)"
+             >
+                 recent
+             </button>
+             <button
+                 class="tab-btn"
++                id="sidebar-main-saved"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'saved'"
++                :tabindex="currentTab === 'saved' ? 0 : -1"
+                 :class="{ active: currentTab === 'saved' }"
+-                @click="switchTab('saved')"
++                @click="switchTab('saved', $event)"
+             >
+                 saved
+             </button>
+ 
+-            <div class="spacer" />
++            <div class="spacer" role="presentation" />
+ 
+             <button
+                 class="tab-btn"
++                id="sidebar-main-news"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'news'"
++                :tabindex="currentTab === 'news' ? 0 : -1"
+                 :class="{
+                     active: currentTab === 'news',
+                     highlight: numUnreadNews > 0,
+                 }"
+-                @click="switchTab('news')"
++                @click="switchTab('news', $event)"
+             >
+                 news
+                 <template v-if="numUnreadNews > 0"
+@@ -73,7 +102,12 @@ const numUnreadNews = computed(() => {
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container">
++        <div
++            class="tab-content-container"
++            role="tabpanel"
++            id="sidebar-main-panel"
++            :aria-labelledby="`sidebar-main-${currentTab}`"
++        >
+             <div class="tab-content">
+                 <KeepAlive>
+                     <component :is="tabComponents[currentTab]" />
+@@ -113,21 +147,10 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-btn {
@@ -2497,7 +3078,7 @@ index c9dffe0..e940d9f 100644
      &.highlight {
          font-weight: bold;
          color: $color-primary-light;
-@@ -141,13 +130,12 @@ const numUnreadNews = computed(() => {
+@@ -141,13 +164,12 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-content {
@@ -2512,16 +3093,46 @@ index c9dffe0..e940d9f 100644
  
      a,
      a:visited {
-@@ -160,7 +148,7 @@ li {
+@@ -160,7 +182,37 @@ li {
  .tabs {
      @include md-tabs-root;
      @include md-tabs-bar;
 -    --container-color: var(--md-sys-color-surface-container-low);
 +    --container-color: var(--md-sys-color-surface-container);
++}
++
++@supports (anchor-name: --sidebar-main-selected) and (left: anchor(left)) {
++    .tabs {
++        anchor-scope: --sidebar-main-selected;
++
++        &::after {
++            content: "";
++            position: absolute;
++            position-anchor: --sidebar-main-selected;
++            left: calc(anchor(left) + var(--leading-space) + var(--active-indicator-inset));
++            right: calc(anchor(right) + var(--trailing-space) + var(--active-indicator-inset));
++            bottom: 0;
++            border-block-end: var(--active-indicator-height) solid var(--active-indicator-color);
++            transform-origin: left center;
++            pointer-events: none;
++        }
++
++    }
++
++    .tabs .tab-btn[aria-selected="true"] {
++        anchor-name: --sidebar-main-selected;
++        &::after { display: none; }
++    }
++}
++
++@media (forced-colors: active) {
++    .tab-btn[aria-selected="true"]::after {
++        border-block-end: var(--active-indicator-height) solid CanvasText;
++    }
  }
  
  .tab-btn {
-@@ -186,10 +174,6 @@ li {
+@@ -186,10 +238,6 @@ li {
          --icon-color: var(--md-sys-color-primary);
          --label-text-color: var(--md-sys-color-primary);
          background-color: transparent;
@@ -2532,6 +3143,125 @@ index c9dffe0..e940d9f 100644
          color: var(--label-text-color);
      }
  
+diff --git a/client/src/components/sidebar/tab-indicator.ts b/client/src/components/sidebar/tab-indicator.ts
+new file mode 100644
+index 0000000..0a3d1fd
+--- /dev/null
++++ b/client/src/components/sidebar/tab-indicator.ts
+@@ -0,0 +1,57 @@
++import { nextTick } from "vue";
++
++const animations = new WeakMap<HTMLElement, Animation>();
++const revisions = new WeakMap<HTMLElement, number>();
++
++function indicatorBounds(list: HTMLElement) {
++    const style = getComputedStyle(list, "::after");
++    const left = parseFloat(style.left);
++    const width = parseFloat(style.width);
++    if (!Number.isFinite(left) || !Number.isFinite(width) || width <= 0) return;
++    const matrix = style.transform && style.transform !== "none"
++        ? new DOMMatrixReadOnly(style.transform)
++        : null;
++    return { left: left + (matrix?.m41 ?? 0), width: width * (matrix?.m11 ?? 1) };
++}
++
++/** Position once, then animate only the indicator's transform. */
++export function moveTabIndicator(list: HTMLElement | null, event: MouseEvent, update: () => void) {
++    if (!list) {
++        update();
++        return;
++    }
++    const revision = (revisions.get(list) ?? 0) + 1;
++    revisions.set(list, revision);
++    if (!event.detail || !list.querySelector('[aria-selected="true"]') ||
++        !globalThis.CSS?.supports("anchor-name: --tab") ||
++        matchMedia("(prefers-reduced-motion: reduce)").matches) {
++        animations.get(list)?.cancel();
++        update();
++        return;
++    }
++    const before = indicatorBounds(list);
++    animations.get(list)?.cancel();
++    update();
++    void nextTick(() => {
++        if (revisions.get(list) !== revision || !before) return;
++        const after = indicatorBounds(list);
++        if (!after || (before.left === after.left && before.width === after.width)) return;
++        const tokens = getComputedStyle(list);
++        const durationToken = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial-duration").trim();
++        const duration = parseFloat(durationToken) * (durationToken.endsWith("ms") ? 1 : 1000);
++        const easing = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial").trim();
++        if (!Number.isFinite(duration) || !easing) return;
++        try {
++            const animation = list.animate(
++                [
++                    { transform: `translateX(${before.left - after.left}px) scaleX(${before.width / after.width})` },
++                    { transform: "translateX(0) scaleX(1)" },
++                ],
++                { duration, easing, pseudoElement: "::after" },
++            );
++            animations.set(list, animation);
++        } catch {
++            // Unsupported pseudo-element animation leaves the indicator at its destination.
++        }
++    });
++}
+diff --git a/client/src/components/sidebar/tab-keyboard.test.ts b/client/src/components/sidebar/tab-keyboard.test.ts
+new file mode 100644
+index 0000000..eec4791
+--- /dev/null
++++ b/client/src/components/sidebar/tab-keyboard.test.ts
+@@ -0,0 +1,28 @@
++import { describe, expect, it } from "vitest";
++import { onTabKeydown } from "./tab-keyboard";
++
++describe("sidebar tab keyboard navigation", () => {
++    it("moves focus without activating a tab and wraps at either end", () => {
++        const list = document.createElement("div");
++        list.innerHTML =
++            '<button role="tab">First</button><button role="tab">Second</button>';
++        document.body.append(list);
++        const [first, second] = list.querySelectorAll("button");
++        list.addEventListener("keydown", onTabKeydown);
++        let activated = false;
++        second.addEventListener("click", () => {
++            activated = true;
++        });
++        first.focus();
++        first.dispatchEvent(
++            new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(second);
++        expect(activated).toBe(false);
++        second.dispatchEvent(
++            new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(first);
++        list.remove();
++    });
++});
+diff --git a/client/src/components/sidebar/tab-keyboard.ts b/client/src/components/sidebar/tab-keyboard.ts
+new file mode 100644
+index 0000000..6922e90
+--- /dev/null
++++ b/client/src/components/sidebar/tab-keyboard.ts
+@@ -0,0 +1,16 @@
++/** Move focus without selecting: selecting footer tabs persists settings. */
++export function onTabKeydown(event: KeyboardEvent) {
++    const list = event.currentTarget as HTMLElement;
++    const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
++    const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
++    if (index < 0) return;
++    let target = index;
++    if (event.key === "ArrowRight") target = (index + 1) % tabs.length;
++    else if (event.key === "ArrowLeft")
++        target = (index + tabs.length - 1) % tabs.length;
++    else if (event.key === "Home") target = 0;
++    else if (event.key === "End") target = tabs.length - 1;
++    else return;
++    event.preventDefault();
++    tabs[target]?.focus();
++}
 diff --git a/client/src/components/tag-chip/ChipMenu.vue b/client/src/components/tag-chip/ChipMenu.vue
 index 5e0d401..680f63e 100644
 --- a/client/src/components/tag-chip/ChipMenu.vue
@@ -2710,6 +3440,15 @@ index 1d6c063..4156ab3 100644
          ${when(
            isRange,
            () => html`
+diff --git a/client/src/opening-sample.ts b/client/src/opening-sample.ts
+new file mode 100644
+index 0000000..e0c2ade
+--- /dev/null
++++ b/client/src/opening-sample.ts
+@@ -0,0 +1,3 @@
++import { shallowRef } from "vue";
++
++export const openingSample = shallowRef<{ id: number; url: string; held: boolean } | null>(null);
 diff --git a/client/src/view-transition.ts b/client/src/view-transition.ts
 new file mode 100644
 index 0000000..d367391

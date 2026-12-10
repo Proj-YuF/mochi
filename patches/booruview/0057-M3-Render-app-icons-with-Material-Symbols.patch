@@ -1,4 +1,4 @@
-From 940b5f3c93ea411d16e10bf6be8ab8939758956f Mon Sep 17 00:00:00 2001
+From 429d7f7b4403ce64ccc886f95984d414e77b18f7 Mon Sep 17 00:00:00 2001
 From: Mochi <mochi@localhost>
 Date: Wed, 9 Dec 2026 23:16:47 -0500
 Subject: [PATCH] [M3] Render app icons with Material Symbols
@@ -777,11 +777,11 @@ index bef2b56..20d31ea 100644
              </RouterLink>
          </div>
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index cb18d5a..4d45166 100644
+index 9379e4f..a6b38fe 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -4,9 +4,6 @@ import FallbackImage from "@/components/FallbackImage.vue";
- import { runViewTransition } from "@/view-transition";
+@@ -5,9 +5,6 @@ import { runViewTransition } from "@/view-transition";
+ import { openingSample } from "@/opening-sample";
  import { useIsVideo } from "@/composable";
  import store from "@/store";
 -import IconCrop from "~icons/bi/crop";
@@ -790,7 +790,7 @@ index cb18d5a..4d45166 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -160,19 +157,32 @@ onUnmounted(() => {
+@@ -153,19 +150,32 @@ onUnmounted(() => {
          />
  
          <span class="icons" v-if="favorited || cropped || isGif">
@@ -830,7 +830,7 @@ index cb18d5a..4d45166 100644
      </button>
  </template>
  
-@@ -211,9 +221,8 @@ onUnmounted(() => {
+@@ -204,9 +214,8 @@ onUnmounted(() => {
      flex-direction: column;
      gap: 0.4em;
  
@@ -842,7 +842,7 @@ index cb18d5a..4d45166 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -231,8 +240,7 @@ onUnmounted(() => {
+@@ -224,8 +233,7 @@ onUnmounted(() => {
      .gif-text {
          font-size: 16px;
          text-shadow: 0 0 3px black;
@@ -940,7 +940,7 @@ index 577cf0e..f094c9b 100644
          <div class="modal-body">
              <p>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index ebf2316..e6c52bc 100644
+index 93aeeb6..56b461c 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -10,14 +10,6 @@ import {
@@ -955,10 +955,10 @@ index ebf2316..e6c52bc 100644
 -import IconImage from "~icons/bi/image";
 -import IconInfoCircle from "~icons/bi/info-circle";
 -import IconXLg from "~icons/bi/x-lg";
+ import { openingSample } from "@/opening-sample";
  import ScreenCover from "../ScreenCover.vue";
  import ContentTab from "./ContentTab.vue";
- import InfoTab from "./InfoTab.vue";
-@@ -346,7 +338,9 @@ onUnmounted(() => {
+@@ -350,7 +342,9 @@ onUnmounted(() => {
                      title="view content"
                      aria-label="view content"
                  >
@@ -969,7 +969,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <md-gb-icon-button
                      type="toggle"
-@@ -358,7 +352,9 @@ onUnmounted(() => {
+@@ -362,7 +356,9 @@ onUnmounted(() => {
                      title="view tags"
                      aria-label="view tags"
                  >
@@ -980,7 +980,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <md-gb-icon-button
                      type="toggle"
-@@ -373,8 +369,15 @@ onUnmounted(() => {
+@@ -377,8 +373,15 @@ onUnmounted(() => {
                      title="favorite"
                      aria-label="favorite"
                  >
@@ -998,7 +998,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <md-gb-icon-button
                      class="menu-btn"
-@@ -382,7 +385,9 @@ onUnmounted(() => {
+@@ -386,7 +389,9 @@ onUnmounted(() => {
                      title="download"
                      :href="downloadUrl"
                  >
@@ -1009,7 +1009,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <div
                      :class="[
-@@ -405,7 +410,9 @@ onUnmounted(() => {
+@@ -409,7 +414,9 @@ onUnmounted(() => {
                      @click="showPrevPost"
                      :disabled="prevPost === null"
                  >
@@ -1020,7 +1020,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <md-gb-icon-button
                      type="button"
-@@ -415,7 +422,9 @@ onUnmounted(() => {
+@@ -419,7 +426,9 @@ onUnmounted(() => {
                      @click="showNextPost"
                      :disabled="nextPost === null"
                  >
@@ -1031,7 +1031,7 @@ index ebf2316..e6c52bc 100644
                  </md-gb-icon-button>
                  <md-gb-icon-button
                      type="button"
-@@ -424,7 +433,9 @@ onUnmounted(() => {
+@@ -428,7 +437,9 @@ onUnmounted(() => {
                      title="close"
                      aria-label="close"
                  >
@@ -1591,7 +1591,7 @@ index a20a6dd..cff8dfc 100644
          </p>
  
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index 40d6e86..d66bf15 100644
+index 24485f6..19cdde0 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
 @@ -2,7 +2,6 @@
@@ -1599,12 +1599,12 @@ index 40d6e86..d66bf15 100644
  import store, { type SidebarFooterTab } from "@/store";
  import { runViewTransition } from "@/view-transition";
 -import IconChevronDown from "~icons/bi/chevron-down";
+ import { onTabKeydown } from "../tab-keyboard";
+ import { moveTabIndicator } from "../tab-indicator";
  import AboutTab from "./AboutTab.vue";
- import AccountTab from "./AccountTab.vue";
- import HelpTab from "./HelpTab.vue";
-@@ -93,7 +92,9 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -148,7 +147,9 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
                  aria-label="close"
-                 @click="switchTab(null)"
+                 @click="switchTab(null, $event)"
              >
 -                <IconChevronDown class="bi" />
 +                <md-gb-icon class="ui-icon" aria-hidden="true"

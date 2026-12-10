@@ -1,4 +1,4 @@
-From 453ca7ce38f9fa6472da8f2d86a1ba9c34fa6007 Mon Sep 17 00:00:00 2001
+From fabc56ccbd61434784b317baa0e579e54aed83d5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Tue, 8 Dec 2026 21:10:51 -0500
 Subject: [PATCH] Scope the image opening transition
@@ -26,17 +26,18 @@ index c26650c..dfe23fa 100644
      // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
      --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 5a4a758..01777d6 100644
+index 8f9f880..f9aeae1 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -55,13 +55,15 @@ const containerRef = useTemplateRef("container");
- 
+@@ -57,6 +57,7 @@ const containerRef = useTemplateRef("container");
  function openPost() {
      const source = containerRef.value?.querySelector("img");
+     openingSample.value = null;
 +    const scope = containerRef.value?.closest<HTMLElement>(".app");
      const open = () => {
          store.fullscreenPostIndex = index;
      };
+@@ -67,7 +68,8 @@ function openPost() {
      if (
          !source?.naturalWidth ||
          isVideo.value ||
@@ -46,9 +47,9 @@ index 5a4a758..01777d6 100644
          window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
      ) {
          open();
-@@ -70,10 +72,12 @@ function openPost() {
- 
-     const name = "opened-post";
+@@ -82,15 +84,17 @@ function openPost() {
+     sample.held = true;
+     openingSample.value = sample;
      source.style.viewTransitionName = name;
 -    const transition = runViewTransition(document, async () => {
 +    const transition = runViewTransition(scope as HTMLElement & {
@@ -59,19 +60,16 @@ index 5a4a758..01777d6 100644
 -        document.documentElement.classList.add("opening-post");
 +        scope.classList.add("opening-post");
          await nextTick();
-         const destination = document.querySelector<HTMLImageElement>(
-             "img.fullscreen-content",
-@@ -98,7 +102,7 @@ function openPost() {
      });
      void transition?.finished
          .finally(() => {
 -            document.documentElement.classList.remove("opening-post");
 +            scope.classList.remove("opening-post");
+             if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
          })
          .catch(() => {});
- }
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index c5539e1..536bc82 100644
+index c5539e1..fe9e99f 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -136,14 +136,19 @@ onUnmounted(() => {
@@ -89,8 +87,8 @@ index c5539e1..536bc82 100644
  }
  
 +.app.opening-post::view-transition-group(opened-post) {
-+    animation-duration: var(--md-sys-motion-spring-slow-spatial-duration);
-+    animation-timing-function: var(--md-sys-motion-spring-slow-spatial);
++    animation-duration: var(--md-sys-motion-spring-default-spatial-duration);
++    animation-timing-function: var(--md-sys-motion-spring-default-spatial);
 +}
 +
  /* unscoped so it applies to FallbackVideo */
