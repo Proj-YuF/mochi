@@ -1,11 +1,14 @@
-From 91a1fd5683f0fea877c0da25ea3a868115fbf3a7 Mon Sep 17 00:00:00 2001
+From 7cf600989d7a5b843d98ed2f52bad69818cddbe3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:45:14 -0500
-Subject: [PATCH] [M3] Style native controls and add theme picker
+Subject: [PATCH] Style native controls and add theme picker
 
+Assisted-By: OpenAI
 ---
+ client/index.html                             |   2 +-
  client/package.json                           |   6 +-
  client/pnpm-lock.yaml                         |  80 ++-
+ client/src/App.vue                            |   4 +-
  client/src/assets/_buttons.scss               |  34 +-
  client/src/assets/_colors.scss                |  20 +-
  client/src/assets/_document.scss              |  37 +-
@@ -15,7 +18,7 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  client/src/assets/_md-card.scss               |  71 ++
  client/src/assets/_md-chip.scss               | 126 ++++
  client/src/assets/_md-dialog.scss             |  62 ++
- client/src/assets/_md-form.scss               | 317 +++++++++
+ client/src/assets/_md-form.scss               | 344 ++++++++++
  client/src/assets/_md-icon-button.scss        |  62 ++
  client/src/assets/_md-menu.scss               | 105 +++
  client/src/assets/_md-snackbar.scss           |  59 ++
@@ -24,11 +27,11 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  client/src/assets/_md-viewer-toolbar.scss     |  15 +
  client/src/assets/colors.test.ts              |  85 +++
  client/src/components/Banner.vue              |   4 +-
- client/src/components/Collapsable.vue         |  10 +
+ client/src/components/Collapsable.vue         |  32 +-
  client/src/components/ContentWarning.vue      |  44 +-
  client/src/components/DropdownMenu.test.ts    |  69 ++
- client/src/components/DropdownMenu.vue        |  23 +-
- client/src/components/FeedbackModal.vue       |  27 +-
+ client/src/components/DropdownMenu.vue        |  36 +-
+ client/src/components/FeedbackModal.vue       |  41 +-
  client/src/components/Toast.vue               |  17 +-
  client/src/components/UserTips.vue            |   8 +-
  .../components/favorites/FavoritesHeader.vue  |   6 +-
@@ -36,14 +39,15 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  .../fullscreen-view/FullscreenView.vue        |  30 +-
  .../src/components/search/QuickTagsButton.vue |  50 +-
  .../components/search/SearchFooterButtons.vue |  15 +-
+ client/src/components/search/Suggestions.vue  |  26 +-
  client/src/components/sidebar/Sidebar.test.ts | 115 ++++
- client/src/components/sidebar/Sidebar.vue     |  52 +-
+ client/src/components/sidebar/Sidebar.vue     |  73 +-
  .../components/sidebar/footer/Blacklist.vue   |  18 +-
  .../src/components/sidebar/footer/HelpTab.vue |   8 +-
- .../components/sidebar/footer/SettingsTab.vue |  18 +-
+ .../components/sidebar/footer/SettingsTab.vue |  25 +-
  .../sidebar/footer/SidebarFooter.vue          |  71 +-
  .../sidebar/footer/ThemeSettings.test.ts      | 373 +++++++++++
- .../sidebar/footer/ThemeSettings.vue          | 398 +++++++++++
+ .../sidebar/footer/ThemeSettings.vue          | 453 +++++++++++++
  .../sidebar/footer/account/ChangePassword.vue |   7 +-
  .../sidebar/footer/account/DeleteAccount.vue  |   7 +-
  .../components/sidebar/footer/account/FAQ.vue |   8 +-
@@ -53,7 +57,8 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  .../src/components/sidebar/main/SavedTab.vue  |  18 +-
  .../components/sidebar/main/SidebarMain.vue   |  50 +-
  client/src/components/tag-chip/Chip.test.ts   | 196 ++++++
- client/src/components/tag-chip/Chip.vue       |  95 +--
+ client/src/components/tag-chip/Chip.vue       | 133 ++--
+ .../components/tag-chip/ChipMenuOptions.vue   |  28 +-
  client/src/material-web/dialog/dialog.ts      |  50 ++
  .../dialog/internal/animations.ts             | 162 +++++
  .../internal/dialog-styles.cssresult.ts       | 211 ++++++
@@ -93,9 +98,11 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  client/src/material-web/tsconfig.json         |   6 +
  client/src/test-setup.ts                      |  42 ++
  client/src/theme/schemes.test.ts              | 256 +++++++
- client/src/theme/schemes.ts                   | 243 +++++++
+ client/src/theme/schemes.ts                   | 252 +++++++
+ client/src/theme/store.test.ts                |  25 +-
+ client/src/theme/store.ts                     |  62 +-
  client/vite.config.ts                         |  10 +-
- 91 files changed, 8910 insertions(+), 230 deletions(-)
+ 97 files changed, 9212 insertions(+), 281 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -154,6 +161,19 @@ Subject: [PATCH] [M3] Style native controls and add theme picker
  create mode 100644 client/src/theme/schemes.test.ts
  create mode 100644 client/src/theme/schemes.ts
 
+diff --git a/client/index.html b/client/index.html
+index 87a0564..6d02f45 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -27,7 +27,7 @@
+             content="script-src 'self' 'sha256-Jx4DSs3BUohJK3VbLhogE+nR/rDpAahNO0J+VNUW7Iw='"
+         />
+         <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
+-        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system";try{seed=localStorage.getItem("mochi.seed")||seed;if(seed==="custom")seed="paper";style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);})();</script>
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system";try{seed=localStorage.getItem("mochi.seed")||seed;if(seed==="custom"){var v=JSON.parse(localStorage.getItem("mochi.customVars")||"{}");Object.keys(v).forEach(function(k){if((k.indexOf("--md-sys-color-")===0||k.indexOf("--mochi-sys-color-")===0)&&typeof v[k]==="string")d.style.setProperty(k,v[k]);});}style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);})();</script>
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/package.json b/client/package.json
 index 05388f9..0ae99d2 100644
 --- a/client/package.json
@@ -376,6 +396,21 @@ index 1f9777e..4556aa9 100644
 +
    sass-embedded-android-arm64@1.87.0:
      optional: true
+ 
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 60472a0..6a42367 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -148,9 +148,7 @@ onUnmounted(() =>
+     min-height: 0;
+ 
+     @media (max-width: $mobile-width) {
+-        &.sidebar-closed {
+-            flex-direction: column;
+-        }
++        flex-direction: column;
+     }
+ }
  
 diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
 index 5986587..a846e77 100644
@@ -1196,10 +1231,10 @@ index 0000000..8324459
 +}
 diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
 new file mode 100644
-index 0000000..aae5208
+index 0000000..10c9f57
 --- /dev/null
 +++ b/client/src/assets/_md-form.scss
-@@ -0,0 +1,317 @@
+@@ -0,0 +1,344 @@
 +// Material 3 form controls: .text-input -> outlined text field,
 +// the settings checkboxes -> switch, the settings ranges -> slider.
 +// labs/gb has no text field or select, so the field values come from
@@ -1399,6 +1434,7 @@ index 0000000..aae5208
 +    --handle-width: 4px;
 +    --focus-handle-width: 2px;
 +    --handle-height: 44px;
++    --active-handle-leading-space: 6px;
 +    --track-height: 16px;
 +    --track-shape: 8px;
 +}
@@ -1411,10 +1447,15 @@ index 0000000..aae5208
 +    );
 +}
 +
-+// Slider base styles for a native range input. Chromium cannot
-+// paint a native range's active track portion without script, so
-+// the active colour shows on the handle there; Firefox paints it
-+// via ::-moz-range-progress.
++// Slider base styles for a native range input. labs/gb's slider
++// splits its track at the handle: the active track runs from the
++// start to the handle, stops --active-handle-leading-space short
++// of it, and the inactive track resumes the same distance past
++// it, so the handle reads as part of the track instead of a bar
++// laid over a uniform rail. A native range cannot express the
++// split in either engine, so the component supplies the filled
++// proportion as --slider-fill (a percentage) and both engines
++// paint the same three-stop gradient with it.
 +
 +@mixin md-slider-native {
 +    @include md-slider-root;
@@ -1426,10 +1467,28 @@ index 0000000..aae5208
 +        margin: 0;
 +        cursor: pointer;
 +
++        --_active-track-end: calc(
++            var(--slider-fill, 50%) - var(--handle-width) / 2 -
++                var(--active-handle-leading-space)
++        );
++        --_inactive-track-start: calc(
++            var(--slider-fill, 50%) + var(--handle-width) / 2 +
++                var(--active-handle-leading-space)
++        );
++        --_split-track: linear-gradient(
++            to right,
++            var(--active-track-color) 0,
++            var(--active-track-color) var(--_active-track-end),
++            transparent var(--_active-track-end),
++            transparent var(--_inactive-track-start),
++            var(--inactive-track-color) var(--_inactive-track-start),
++            var(--inactive-track-color) 100%
++        );
++
 +        &::-webkit-slider-runnable-track {
 +            height: var(--track-height);
 +            border-radius: var(--track-shape);
-+            background: var(--inactive-track-color);
++            background: var(--_split-track);
 +        }
 +
 +        &::-webkit-slider-thumb {
@@ -1449,13 +1508,16 @@ index 0000000..aae5208
 +        &::-moz-range-track {
 +            height: var(--track-height);
 +            border-radius: var(--track-shape);
-+            background: var(--inactive-track-color);
++            background: var(--_split-track);
 +        }
 +
++        // The gradient on the track already paints the active
++        // portion (with the handle gap); the progress element
++        // would repaint it solid up to the handle.
 +        &::-moz-range-progress {
 +            height: var(--track-height);
 +            border-radius: var(--track-shape);
-+            background: var(--active-track-color);
++            background: transparent;
 +        }
 +
 +        &::-moz-range-thumb {
@@ -2245,10 +2307,49 @@ index 593e9be..3ba0593 100644
  
  .banner-close {
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
-index 81b448e..a8ba427 100644
+index 81b448e..31e3ca8 100644
 --- a/client/src/components/Collapsable.vue
 +++ b/client/src/components/Collapsable.vue
-@@ -34,6 +34,16 @@ const show = ref(defaultOpen);
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { ref } from "vue";
++import { ref, useId } from "vue";
+ import IconCaretDownFill from "~icons/bi/caret-down-fill";
+ import IconCaretRightFill from "~icons/bi/caret-right-fill";
+ import IconCaretUpFill from "~icons/bi/caret-up-fill";
+@@ -14,26 +14,45 @@ const {
+     defaultOpen?: boolean;
+ }>();
+ const show = ref(defaultOpen);
++const contentId = useId();
++const content = ref<HTMLElement | null>(null);
++const toggleButton = ref<HTMLButtonElement | null>(null);
++function toggle() {
++    if (show.value && content.value?.contains(document.activeElement)) toggleButton.value?.focus();
++    show.value = !show.value;
++}
+ </script>
+ 
+ <template>
+-    <button v-if="button" class="btn-primary btn-rounded" :aria-expanded="show" @click="show = !show">
++    <button v-if="button" ref="toggleButton" class="btn-primary btn-rounded" :aria-expanded="show" :aria-controls="contentId" @click="toggle">
+         <IconCaretUpFill v-if="show" class="bi" />
+         <IconCaretDownFill v-else class="bi" />
+ 
+         {{ text }}
+     </button>
+-    <button v-else class="btn-unstyled" :aria-expanded="show" @click="show = !show">
++    <button v-else ref="toggleButton" class="btn-unstyled" :aria-expanded="show" :aria-controls="contentId" @click="toggle">
+         <IconCaretDownFill v-if="show" class="bi" />
+         <IconCaretRightFill v-else class="bi" />
+ 
+         {{ text }}
+     </button>
+-    <slot v-if="show"></slot>
++    <Transition name="disclosure">
++        <div v-show="show" :id="contentId" ref="content" class="disclosure-content"><slot v-if="show"></slot></div>
++    </Transition>
+ </template>
  
  <style lang="scss" scoped>
  @import "@/assets/buttons";
@@ -2265,6 +2366,16 @@ index 81b448e..a8ba427 100644
  
  .btn-unstyled {
      display: block;
+@@ -44,4 +63,9 @@ const show = ref(defaultOpen);
+     cursor: pointer;
+     margin: 1em 0;
+ }
++.disclosure-enter-active, .disclosure-leave-active { transition: opacity 200ms ease; }
++.disclosure-enter-from, .disclosure-leave-to { opacity: 0; }
++@media (prefers-reduced-motion: reduce) {
++    .disclosure-enter-active, .disclosure-leave-active { transition: none; }
++}
+ </style>
 diff --git a/client/src/components/ContentWarning.vue b/client/src/components/ContentWarning.vue
 index 4167040..426d4de 100644
 --- a/client/src/components/ContentWarning.vue
@@ -2332,7 +2443,7 @@ index 4167040..426d4de 100644
      from {
          /* HACK: fixes a ~500ms delay on page load in chrome browsers due to "paint holding". */
 diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
-index 9d932ba..67874ba 100644
+index 450fbb2..c7ef179 100644
 --- a/client/src/components/DropdownMenu.test.ts
 +++ b/client/src/components/DropdownMenu.test.ts
 @@ -1,3 +1,5 @@
@@ -2341,7 +2452,7 @@ index 9d932ba..67874ba 100644
  import { mount } from "@vue/test-utils";
  import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
  import { nextTick } from "vue";
-@@ -218,3 +220,70 @@ describe("DropdownMenu", () => {
+@@ -237,3 +239,70 @@ describe("DropdownMenu", () => {
          });
      });
  });
@@ -2413,18 +2524,16 @@ index 9d932ba..67874ba 100644
 +    });
 +});
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 1224ed8..5073e85 100644
+index 9efc54a..53e0bb3 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
-@@ -63,38 +63,41 @@ const menuPosition = computed(() => {
+@@ -139,38 +139,54 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
 +@import "@/assets/md-menu";
-+
  .dropdown {
 +    @include md-menu-root;
-+    @include md-menu-base;
      position: absolute;
      display: flex;
      flex-direction: column;
@@ -2434,6 +2543,22 @@ index 1224ed8..5073e85 100644
 -    padding: 4px 0;
  }
  
++.dropdown:not(:has(> .menu-group)) { @include md-menu-base; }
++.dropdown:has(> .menu-group) { gap: var(--gap); }
++.dropdown :deep(.menu-group) {
++    @include md-menu-base;
++    display: flex;
++    flex-direction: column;
++    border-radius: var(--group-shape);
++}
++.dropdown :deep(.menu-group:first-child) {
++    border-radius: var(--container-shape) var(--container-shape) var(--group-shape) var(--group-shape);
++}
++.dropdown :deep(.menu-group:last-child) {
++    border-radius: var(--group-shape) var(--group-shape) var(--container-shape) var(--container-shape);
++}
++.dropdown :deep(.menu-group:only-child) { border-radius: var(--container-shape); }
++
  .dropdown :deep(.dropdown-option) {
      .bi {
 -        margin-right: 0.4rem;
@@ -2447,12 +2572,11 @@ index 1224ed8..5073e85 100644
          width: 100%;
 -        padding: 12px;
          text-align: left;
-+        /* ported buttons are flex containers; keep menu items left aligned */
 +        justify-content: flex-start;
      }
  
 -    &:first-of-type,
-+    &:first-of-type:is(button),
++    &:first-of-type:is(button, a),
      &:first-of-type button {
 -        border-top-left-radius: 4px;
 -        border-top-right-radius: 4px;
@@ -2460,7 +2584,7 @@ index 1224ed8..5073e85 100644
      }
  
 -    &:last-of-type,
-+    &:last-of-type:is(button),
++    &:last-of-type:is(button, a),
      &:last-of-type button {
 -        border-bottom-left-radius: 4px;
 -        border-bottom-right-radius: 4px;
@@ -2469,10 +2593,47 @@ index 1224ed8..5073e85 100644
  
      &:not(:last-of-type),
 diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
-index 6decba5..a3120d6 100644
+index 6decba5..54ed5b9 100644
 --- a/client/src/components/FeedbackModal.vue
 +++ b/client/src/components/FeedbackModal.vue
-@@ -188,8 +188,10 @@ function onClose() {
+@@ -42,6 +42,7 @@ async function onSubmit() {
+         }
+ 
+         submitted.value = true;
++
+         store.feedbackFormHappiness = null;
+         store.feedbackFormText = "";
+     } catch (e) {
+@@ -75,8 +76,9 @@ function onClose() {
+                 <IconXLg class="bi" />
+             </button>
+             <div class="modal-body thanks-modal">
+-                <template v-if="submitted">
+-                    <h2>Thank you!</h2>
++                <Transition name="feedback-fade" mode="out-in" @after-enter="(el) => (el as HTMLElement).querySelector<HTMLElement>('.thanks-heading')?.focus()">
++                <div v-if="submitted">
++                    <h2 class="thanks-heading" tabindex="-1">Thank you!</h2>
+                     <p>
+                         I read everyone's feedback. It really helps me to know
+                         what I should focus on.
+@@ -92,7 +94,7 @@ function onClose() {
+                     >
+                         Close
+                     </button>
+-                </template>
++                </div>
+                 <form v-else @submit.prevent="onSubmit">
+                     <p>are you enjoying the site?</p>
+                     <div class="emojis">
+@@ -178,6 +180,7 @@ function onClose() {
+                         Submit
+                     </button>
+                 </form>
++                </Transition>
+             </div>
+         </div>
+     </div>
+@@ -188,8 +191,10 @@ function onClose() {
  @import "@/assets/buttons";
  @import "@/assets/colors";
  @import "@/assets/form";
@@ -2483,7 +2644,7 @@ index 6decba5..a3120d6 100644
      position: fixed;
      top: 0;
      left: 0;
-@@ -199,17 +201,21 @@ function onClose() {
+@@ -199,17 +204,21 @@ function onClose() {
      justify-content: center;
      align-items: center;
      z-index: 999;
@@ -2508,7 +2669,7 @@ index 6decba5..a3120d6 100644
  }
  
  @media (max-width: $mobile-width) {
-@@ -219,13 +225,18 @@ function onClose() {
+@@ -219,13 +228,18 @@ function onClose() {
  }
  
  .modal-body {
@@ -2528,7 +2689,7 @@ index 6decba5..a3120d6 100644
      padding: 6px;
      margin: 6px;
      float: right;
-@@ -233,7 +244,7 @@ function onClose() {
+@@ -233,7 +247,7 @@ function onClose() {
  }
  
  .text-input {
@@ -2537,7 +2698,7 @@ index 6decba5..a3120d6 100644
      padding: 0.5em;
      height: auto;
  }
-@@ -256,11 +267,11 @@ function onClose() {
+@@ -256,11 +270,11 @@ function onClose() {
      label {
          font-size: 2.2em;
          cursor: pointer;
@@ -2551,7 +2712,7 @@ index 6decba5..a3120d6 100644
          }
  
          input {
-@@ -272,7 +283,7 @@ function onClose() {
+@@ -272,7 +286,7 @@ function onClose() {
          }
  
          .selected {
@@ -2560,6 +2721,16 @@ index 6decba5..a3120d6 100644
          }
      }
  }
+@@ -281,4 +295,9 @@ function onClose() {
+     font-size: 0.8em;
+     color: #aaa;
+ }
++.feedback-fade-enter-active, .feedback-fade-leave-active { transition: opacity 200ms ease; }
++.feedback-fade-enter-from, .feedback-fade-leave-to { opacity: 0; }
++@media (prefers-reduced-motion: reduce) {
++    .feedback-fade-enter-active, .feedback-fade-leave-active { transition: none; }
++}
+ </style>
 diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
 index a3cb605..143dd53 100644
 --- a/client/src/components/Toast.vue
@@ -2885,6 +3056,72 @@ index 1be5cb5..0b7006e 100644
      }
  }
  </style>
+diff --git a/client/src/components/search/Suggestions.vue b/client/src/components/search/Suggestions.vue
+index 49d3502..6967395 100644
+--- a/client/src/components/search/Suggestions.vue
++++ b/client/src/components/search/Suggestions.vue
+@@ -71,9 +71,9 @@ watchPostEffect(() => {
+ }
+ 
+ .list-item {
+-    background-color: $color-darkgray;
+-    border: 1px solid $color-lightgray;
+-    color: #000;
++    background-color: var(--md-sys-color-surface-container);
++    border: 1px solid var(--md-sys-color-outline-variant);
++    color: var(--md-sys-color-on-surface);
+     padding: 0.5em;
+     font-size: 1.1rem;
+     list-style: none;
+@@ -85,7 +85,7 @@ watchPostEffect(() => {
+ 
+     &:hover,
+     &:focus {
+-        background-color: #303030;
++        background-color: var(--md-sys-color-surface-container-highest);
+     }
+ }
+ 
+@@ -99,31 +99,29 @@ watchPostEffect(() => {
+ }
+ 
+ .count {
+-    color: #aaa;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ 
+ .tag {
+-    color: #9cc2e3;
++    color: var(--md-sys-color-primary);
+ }
+ 
+ .artist {
+-    color: #d51919;
++    color: var(--mochi-sys-color-artist);
+ }
+ 
+ .copyright {
+-    color: #c928c9;
++    color: var(--mochi-sys-color-copyright);
+ }
+ 
+ .character {
+-    color: #0a0;
++    color: var(--mochi-sys-color-character);
+ }
+ 
+ .metadata {
+-    color: #f80;
++    color: var(--mochi-sys-color-metadata);
+ }
+ 
+-.deprecated,
+-.unknown {
+-    color: #6275ae;
+-}
++.deprecated { color: var(--mochi-sys-color-deprecated); }
++.unknown { color: var(--mochi-sys-color-unknown); }
+ </style>
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
 index 0000000..1947458
@@ -3007,10 +3244,18 @@ index 0000000..1947458
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 948e836..1f60a37 100644
+index ce3d6d0..34e03be 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -58,11 +58,13 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -82,6 +82,7 @@ onUnmounted(() => {
+         @keydown="onKeydown"
+         :class="{ closed: store.settings.sidebarClosed }"
+     >
++        <button v-if="modal" class="sidebar-scrim" type="button" aria-label="Close sidebar" tabindex="-1" @click="store.settings.sidebarClosed = true; store.saveSettings()" />
+         <div class="buttons">
+             <button
+                 class="btn-sidebar btn-toggle"
+@@ -128,21 +129,22 @@ onUnmounted(() => {
  @import "@/assets/buttons";
  @import "@/assets/breakpoints";
  @import "@/assets/colors";
@@ -3023,17 +3268,42 @@ index 948e836..1f60a37 100644
 -    background-color: $color-sidebar;
 +    background-color: var(--md-sys-color-surface);
      height: 100%;
++    flex: none;
  
      @media (max-width: $mobile-width) {
-@@ -83,7 +85,6 @@ import SidebarMain from "./main/SidebarMain.vue";
+         .sidebar-open & {
+-            position: absolute;
+-            top: 0;
+-            left: 0;
+-            right: 0;
+-            bottom: 0;
+-            z-index: 1;
++            position: fixed;
++            inset: 0 24px 0 0;
++            z-index: 5;
++            box-shadow: var(--md-sys-elevation-shadow-3);
+         }
  
+         .sidebar-closed & {
+@@ -151,9 +153,16 @@ onUnmounted(() => {
+     }
+ }
+ 
++.sidebar-scrim {
++    position: fixed;
++    inset: 0;
++    z-index: -1;
++    border: 0;
++    background: color-mix(in srgb, var(--md-sys-color-scrim) 32%, transparent);
++}
++
  .content {
      width: 450px;
 -    margin-top: 0.8rem;
      position: relative;
      display: flex;
      flex-direction: column;
-@@ -100,46 +101,53 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -170,46 +179,58 @@ onUnmounted(() => {
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -3093,10 +3363,12 @@ index 948e836..1f60a37 100644
      }
  }
  
--.btn-toggle {
+ .btn-toggle {
 -    padding: 6px;
--}
--
++    --container-color: var(--md-sys-color-secondary-container);
++    --icon-color: var(--md-sys-color-on-secondary-container);
+ }
+ 
  .btn-nav {
 -    padding: 14px 9px;
 -    width: $sidebar-btn-width - 10px;
@@ -3106,7 +3378,7 @@ index 948e836..1f60a37 100644
  }
  
  @media (min-width: $mobile-width) {
-@@ -148,7 +156,7 @@ $sidebar-btn-width: 60px;
+@@ -218,7 +239,7 @@ $sidebar-btn-width: 60px;
              flex-direction: column;
              height: 100%;
              width: $sidebar-btn-width;
@@ -3177,7 +3449,7 @@ index 6577447..58475f3 100644
  }
  
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index fa71fb1..8be9810 100644
+index fa71fb1..e249f99 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
 +++ b/client/src/components/sidebar/footer/SettingsTab.vue
 @@ -6,6 +6,7 @@ import store, {
@@ -3188,7 +3460,18 @@ index fa71fb1..8be9810 100644
  
  const columnSizingOptions: Record<ColumnSizing, string> = {
      dynamic: "dynamic",
-@@ -254,6 +255,10 @@ function importData() {
+@@ -50,6 +51,10 @@ function onChangeColWidth(e: Event) {
+ 
+ const MAX_POST_HEIGHT = 1500;
+ 
++function rangeFill(value: number, min: number, max: number) {
++    return { "--slider-fill": `${(value - min) / (max - min) * 100}%` };
++}
++
+ function onChangePostHeight(e: Event) {
+     const $el = e.target as HTMLInputElement;
+ 
+@@ -254,6 +259,10 @@ function importData() {
  
  <template>
      <div class="settings-container">
@@ -3199,7 +3482,31 @@ index fa71fb1..8be9810 100644
          <h2>app</h2>
  
          <div class="input-group">
-@@ -555,6 +560,17 @@ function importData() {
+@@ -345,6 +354,7 @@ function importData() {
+                     max="20"
+                     step="1"
+                     :value="store.settings.columnCount"
++                    :style="rangeFill(store.settings.columnCount, 1, 20)"
+                     @input="onChangeColCount"
+                 />
+                 <span class="value">{{ store.settings.columnCount }}</span>
+@@ -363,6 +373,7 @@ function importData() {
+                     max="1000"
+                     step="10"
+                     :value="store.settings.columnWidth"
++                    :style="rangeFill(store.settings.columnWidth, 100, 1000)"
+                     @input="onChangeColWidth"
+                 />
+                 <span class="value">{{ store.settings.columnWidth }}px</span>
+@@ -378,6 +389,7 @@ function importData() {
+                     :max="MAX_POST_HEIGHT"
+                     step="50"
+                     :value="store.settings.maxPostHeight ?? MAX_POST_HEIGHT"
++                    :style="rangeFill(store.settings.maxPostHeight ?? MAX_POST_HEIGHT, 100, MAX_POST_HEIGHT)"
+                     @input="onChangePostHeight"
+                 />
+                 <span class="value">{{
+@@ -555,6 +567,17 @@ function importData() {
  <style lang="scss" scoped>
  @import "@/assets/buttons";
  @import "@/assets/form";
@@ -3217,7 +3524,7 @@ index fa71fb1..8be9810 100644
  
  .input-container {
      display: flex;
-@@ -576,7 +592,7 @@ p,
+@@ -576,7 +599,7 @@ p,
  }
  
  .input-group-disabled label {
@@ -3322,7 +3629,7 @@ index 07f00c2..446f281 100644
  </style>
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.test.ts b/client/src/components/sidebar/footer/ThemeSettings.test.ts
 new file mode 100644
-index 0000000..622f6c6
+index 0000000..f5fcae8
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ThemeSettings.test.ts
 @@ -0,0 +1,373 @@
@@ -3577,8 +3884,8 @@ index 0000000..622f6c6
 +        const w = await mountSettings();
 +
 +        expect(w.find("md-gb-button-group").exists()).toBe(true);
-+        expect(w.findAll("md-gb-button")).toHaveLength(3);
-+        expect(w.findAll("md-dialog")).toHaveLength(1);
++        expect(w.findAll("md-gb-button-group md-gb-button")).toHaveLength(3);
++        expect(w.findAll("md-dialog")).toHaveLength(2);
 +        expect(customElements.get("md-dialog")).toBeDefined();
 +    });
 +
@@ -3701,10 +4008,10 @@ index 0000000..622f6c6
 +});
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
 new file mode 100644
-index 0000000..fa38439
+index 0000000..940cd43
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -0,0 +1,398 @@
+@@ -0,0 +1,453 @@
 +<script setup lang="ts">
 +import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 +import {
@@ -3716,6 +4023,9 @@ index 0000000..fa38439
 +} from "@/theme/presets";
 +import {
 +    loadSelection,
++    selectCustomHue,
++    FREEFORM_HUE_STORAGE_KEY,
++    CUSTOM_VARS_STORAGE_KEY,
 +    selectSeed,
 +    selectStyle,
 +    selectTheme,
@@ -3783,9 +4093,9 @@ index 0000000..fa38439
 +    }
 +    previews.value = next;
 +
-+    const seedPreset = ALL_PRESETS.find(
-+        (preset) => preset.slug === selection.value.seed,
-+    ) ?? null;
++    const seedPreset = selection.value.seed === "custom"
++        ? { kind: "styled" as const, name: "Custom", slug: "custom", seed: schemes.hueSeedHex(hue.value) }
++        : ALL_PRESETS.find((preset) => preset.slug === selection.value.seed) ?? null;
 +    if (seedPreset !== null) {
 +        const gradients: Record<string, string> = {};
 +        for (const s of THEME_STYLES) {
@@ -3872,12 +4182,51 @@ index 0000000..fa38439
 +
 +// Style picker dialog.
 +
++const freeformDialog = useTemplateRef<MdDialogElement>("freeformDialog");
++const hue = ref(Number(localStorage.getItem(FREEFORM_HUE_STORAGE_KEY) ?? 200));
++let previewRevision = 0;
++function restorePreview() {
++    previewRevision++;
++    const root = document.documentElement;
++    for (const name of Array.from(root.style)) {
++        if (name.startsWith("--md-sys-color-") || name.startsWith("--mochi-sys-color-")) root.style.removeProperty(name);
++    }
++    if (selection.value.seed === "custom") {
++        try {
++            const vars = JSON.parse(localStorage.getItem(CUSTOM_VARS_STORAGE_KEY) ?? "{}");
++            for (const [name, value] of Object.entries(vars)) if (typeof value === "string" && (name.startsWith("--md-sys-color-") || name.startsWith("--mochi-sys-color-"))) root.style.setProperty(name, value);
++        } catch { /* Ignore invalid cached colors. */ }
++    }
++}
++async function previewHue() {
++    const current = ++previewRevision;
++    const schemes = await loadSchemes();
++    if (current !== previewRevision) return;
++    const vars = schemes.customVarsForHue(hue.value, selection.value.style, effectiveDark.value);
++    for (const [name, value] of Object.entries(vars)) document.documentElement.style.setProperty(name, value);
++}
++function openFreeform() {
++    void freeformDialog.value?.show();
++    void previewHue();
++}
++function cancelFreeform() {
++    restorePreview();
++    void freeformDialog.value?.close();
++}
++async function confirmHue() {
++    previewRevision++;
++    await selectCustomHue(hue.value);
++    selection.value = loadSelection();
++    void refreshPreviews();
++    void freeformDialog.value?.close();
++}
++
 +const styleDialog = useTemplateRef<MdDialogElement>("styleDialog");
 +
 +const styleDialogTitle = computed(
 +    () =>
 +        ALL_PRESETS.find((preset) => preset.slug === selection.value.seed)
-+            ?.name ?? null,
++            ?.name ?? (selection.value.seed === "custom" ? "Custom color" : null),
 +);
 +
 +function openStyleDialog() {
@@ -3885,7 +4234,7 @@ index 0000000..fa38439
 +}
 +
 +function onStyleClick(style: ThemeStyle) {
-+    selectStyle(style);
++    void selectStyle(style);
 +    selection.value = loadSelection();
 +    void refreshPreviews();
 +    void styleDialog.value?.close();
@@ -3895,7 +4244,7 @@ index 0000000..fa38439
 +// selected; this reads the outcome and applies it.
 +
 +function onSelectThemeMode(mode: ThemeMode) {
-+    selectTheme(mode);
++    void selectTheme(mode);
 +    selection.value = loadSelection();
 +    void refreshPreviews();
 +}
@@ -3935,6 +4284,7 @@ index 0000000..fa38439
 +    <div class="theme-settings">
 +        <div class="theme-header">
 +            <span class="theme-header-title">Select a color</span>
++            <md-gb-button class="theme-freeform-btn" color="filled" size="md" @click="openFreeform">Custom color</md-gb-button>
 +        </div>
 +
 +        <div
@@ -3943,6 +4293,9 @@ index 0000000..fa38439
 +            role="radiogroup"
 +            aria-label="Select a color"
 +        >
++            <button v-if="selection.seed === 'custom'" type="button" class="theme-seed-option selected" role="radio" aria-checked="true" aria-label="Custom color" @click="openStyleDialog">
++                <span class="theme-seed-ring"></span><span class="theme-seed-preview" :style="{ background: 'var(--md-sys-color-primary)' }"></span>
++            </button>
 +            <button
 +                v-for="preset in ALL_PRESETS"
 +                :key="preset.slug"
@@ -4063,6 +4416,15 @@ index 0000000..fa38439
 +                </button>
 +            </div>
 +        </md-dialog>
++        <md-dialog ref="freeformDialog" @cancel="restorePreview">
++            <span slot="headline">Custom color</span>
++            <div slot="content"><label for="custom-hue">Hue</label><input id="custom-hue" v-model.number="hue" type="range" min="0" max="360" @input="previewHue" /></div>
++            <div slot="actions">
++                <md-gb-button color="outlined" @click="cancelFreeform">Cancel</md-gb-button>
++                <md-gb-button color="filled" @click="confirmHue">Apply</md-gb-button>
++            </div>
++        </md-dialog>
++
 +
 +    </div>
 +</template>
@@ -4212,7 +4574,7 @@ index de33681..296b70a 100644
      /* deep pp */
      :deep(p) {
 diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
-index 36b6ed9..6864686 100644
+index 6d0461b..082252e 100644
 --- a/client/src/components/sidebar/main/RecentTab.vue
 +++ b/client/src/components/sidebar/main/RecentTab.vue
 @@ -80,21 +80,28 @@ async function onDelete(index: number) {
@@ -4264,7 +4626,7 @@ index 36b6ed9..6864686 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
-index 615643a..1a83ed8 100644
+index d0271e6..e50eba2 100644
 --- a/client/src/components/sidebar/main/SavedTab.vue
 +++ b/client/src/components/sidebar/main/SavedTab.vue
 @@ -86,8 +86,15 @@ function tip() {
@@ -4398,7 +4760,7 @@ index 46285e8..c9dffe0 100644
  </style>
 diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
 new file mode 100644
-index 0000000..2ada435
+index 0000000..f135e9b
 --- /dev/null
 +++ b/client/src/components/tag-chip/Chip.test.ts
 @@ -0,0 +1,196 @@
@@ -4512,8 +4874,8 @@ index 0000000..2ada435
 +        // An icon-less chip's span holds only v-if comments; left in
 +        // the layout it takes the flex gap and decentres the label.
 +        const icons = chipVue.slice(chipVue.indexOf(".icons {"));
-+        expect(icons).toContain("&:empty");
-+        expect(icons).toContain("display: none");
++        expect(icons).toContain("width: 0");
++        expect(icons).toContain("&:not(:empty)");
 +    });
 +
 +    it("ripples the chip div itself, not the wrapping link", () => {
@@ -4599,10 +4961,25 @@ index 0000000..2ada435
 +    });
 +});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 73f455b..d8ad788 100644
+index 73f455b..3d184c5 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
-@@ -29,6 +29,7 @@ const isFavorited = computed(
+@@ -1,5 +1,13 @@
+ <script setup lang="ts">
+-import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    ref,
++    toValue,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import { useRouter } from "vue-router";
+ import store from "@/store";
+ import type { ChipActions } from "@/types";
+@@ -29,10 +37,24 @@ const isFavorited = computed(
  
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
@@ -4610,7 +4987,24 @@ index 73f455b..d8ad788 100644
      strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
      jiggle: jiggle && !hasJiggled,
  }));
-@@ -88,8 +89,8 @@ onMounted(() => {
+ 
++// Capture the wrapping list before Vue applies a selection change.
++watch(() => tag.style, (style, previous) => {
++    if (style !== "checkmark" && previous !== "checkmark") return;
++    const scope = chipRef.value?.parentElement?.parentElement as (HTMLElement & { startViewTransition?: (update: () => Promise<void>) => { finished: Promise<void> } }) | undefined;
++    if (!scope?.startViewTransition || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
++    const sequence = String(Number(scope.dataset.tagChipTransition || 0) + 1);
++    scope.dataset.tagChipTransition = sequence;
++    const transition = scope.startViewTransition(() => nextTick());
++    void transition.finished.finally(() => {
++        if (scope.dataset.tagChipTransition === sequence) delete scope.dataset.tagChipTransition;
++    }).catch(() => {});
++}, { flush: "pre" });
++
+ const router = useRouter();
+ const openInNewTabLink = computed(() => {
+     const negated = tag.style === "strikethrough";
+@@ -88,8 +110,8 @@ onMounted(() => {
  </script>
  
  <template>
@@ -4621,7 +5015,7 @@ index 73f455b..d8ad788 100644
              <span class="icons"
                  ><IconCheckLg
                      class="bi"
-@@ -108,21 +109,66 @@ onMounted(() => {
+@@ -108,35 +130,90 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -4640,6 +5034,16 @@ index 73f455b..d8ad788 100644
 -    color: #fff;
 -    text-shadow: 0 0 2px black;
 -    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
++
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
++
++        .warning {
++            margin-inline-start: var(--md-sys-space-100);
++        }
++    }
 +
 +    &.selected {
 +        @include md-chip-selected;
@@ -4682,22 +5086,30 @@ index 73f455b..d8ad788 100644
      .warning {
 -        color: #f44;
 +        color: var(--md-sys-color-error);
-+    }
-+}
-+
-+.icons {
-+    color: var(--leading-icon-color);
-+    font-size: var(--leading-icon-size);
-+
-+    // With no icon the span holds only v-if comments, but as a
-+    // flex item it still takes the chip's gap and pushes the
-+    // label off-centre.
-+    &:empty {
-+        display: none;
      }
  }
  
-@@ -136,7 +182,6 @@ onMounted(() => {
+-.icons:not(:empty) {
++.icons {
++    color: var(--leading-icon-color);
++    font-size: var(--leading-icon-size);
+     display: inline-flex;
+     justify-content: center;
+     align-items: center;
+     gap: 4px;
+     position: relative;
+     vertical-align: middle;
++    flex: none;
++    overflow: hidden;
++
++    // With no icon the span holds only v-if comments: collapse
++    // it, or as a flex item it still takes the chip's gap and
++    // pushes the label off-centre.
++    width: 0;
++
++    &:not(:empty) {
++        width: auto;
++    }
  }
  
  .strikethrough {
@@ -4705,11 +5117,10 @@ index 73f455b..d8ad788 100644
      text-decoration: line-through;
  }
  
-@@ -165,30 +210,4 @@ onMounted(() => {
- .fav-heart {
+@@ -166,29 +243,9 @@ onMounted(() => {
      font-size: 0.8em;
  }
--
+ 
 -.tag-deprecated,
 -.tag-tag {
 -    background-color: #303030;
@@ -4734,8 +5145,72 @@ index 73f455b..d8ad788 100644
 -
 -.tag-unknown {
 -    background-color: #44527d;
--}
++:global([data-tag-chip-transition] .chip) { view-transition-name: match-element; view-transition-class: tag-chip; }
++:global([data-tag-chip-transition]::view-transition-group(.tag-chip)) { animation-duration: 350ms; }
++@media (prefers-reduced-motion: reduce) {
++    :global([data-tag-chip-transition]::view-transition-group(*)) { animation: none; }
+ }
  </style>
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
+index b2909cc..d991ae5 100644
+--- a/client/src/components/tag-chip/ChipMenuOptions.vue
++++ b/client/src/components/tag-chip/ChipMenuOptions.vue
+@@ -102,6 +102,7 @@ function onWhitelist() {
+ </script>
+ 
+ <template>
++    <div class="menu-group" v-if="(actions.edit && (isExcluded || isIncluded)) || (actions.includeExcludeRemove && !isBlacklisted)">
+     <button
+         role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+@@ -134,17 +135,8 @@ function onWhitelist() {
+     >
+         <IconDashLg class="bi" /> exclude
+     </button>
+-    <button
+-        role="menuitem" tabindex="-1"
+-        class="dropdown-option btn-primary"
+-        v-if="
+-            (actions.includeExcludeRemove && !isBlacklisted && isExcluded) ||
+-            isIncluded
+-        "
+-        @click="onRemove"
+-    >
+-        <IconXLg class="bi" /> remove
+-    </button>
++    </div>
++    <div class="menu-group" v-if="!isBlacklisted && ((actions.openInNewTab && !isExcluded) || actions.favorite)">
+     <a
+         :href="openInNewTabUrl"
+         target="_blank"
+@@ -170,6 +162,19 @@ function onWhitelist() {
+         <IconHeartFill class="bi" /> unfavorite
+     </button>
+ 
++    </div>
++    <div class="menu-group" v-if="(actions.includeExcludeRemove && !isBlacklisted && isExcluded) || isIncluded || (actions.blacklist && !isPolicyManaged(tag.name))">
++    <button
++        role="menuitem" tabindex="-1"
++        class="dropdown-option btn-primary"
++        v-if="
++            (actions.includeExcludeRemove && !isBlacklisted && isExcluded) ||
++            isIncluded
++        "
++        @click="onRemove"
++    >
++        <IconXLg class="bi" /> remove
++    </button>
+     <!--
+         NOTE: Important to use v-show here to avoid the menu being hidden.
+         If the button element is removed from the page the click event won't
+@@ -204,6 +209,7 @@ function onWhitelist() {
+     >
+         <IconXLg class="bi" /> remove from exclusions
+     </button>
++    </div>
+ </template>
+ 
+ <style lang="scss" scoped>
 diff --git a/client/src/material-web/dialog/dialog.ts b/client/src/material-web/dialog/dialog.ts
 new file mode 100644
 index 0000000..cd30c00
@@ -10323,10 +10798,11 @@ index 0000000..e6b4473
 +});
 diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
 new file mode 100644
-index 0000000..846a7e2
+index 0000000..cff86c9
 --- /dev/null
 +++ b/client/src/theme/schemes.ts
-@@ -0,0 +1,243 @@
+@@ -0,0 +1,252 @@
++import { semanticColorVars } from "./semantic-colors";
 +import {
 +    argbFromHex,
 +    type DynamicColor,
@@ -10570,6 +11046,165 @@ index 0000000..846a7e2
 +        colors.background,
 +    ].join(", ");
 +}
++
++export function hueSeedHex(hue: number): string { return hexFromArgb(Hct.from(hue, 100, 70).toInt()); }
++
++export function customVarsForHue(hue: number, style: ThemeStyle, isDark: boolean): Record<string, string> {
++    const seed = Hct.from(hue, 100, 70).toInt();
++    const scheme = buildScheme({ kind: "styled", name: "Custom", slug: "custom", seed: hexFromArgb(seed) }, style, isDark);
++    return { ...schemeVars(scheme), ...semanticColorVars(scheme.sourceColorArgb, isDark) };
++}
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+index 4dea754..9b6a75b 100644
+--- a/client/src/theme/store.test.ts
++++ b/client/src/theme/store.test.ts
+@@ -2,6 +2,7 @@ import { beforeEach, describe, expect, it } from "vitest";
+ import { FRUIT_SALAD_PRESETS, MONOCHROMATIC_PRESET } from "./presets";
+ import {
+     initTheme,
++    selectCustomHue,
+     loadSelection,
+     SEED_STORAGE_KEY,
+     STYLE_STORAGE_KEY,
+@@ -35,11 +36,25 @@ describe("theme store", () => {
+         expect(root.getAttribute("data-theme")).toBe("system");
+     });
+ 
+-    it("falls back to Paper for a removed custom theme", () => {
+-        localStorage.setItem(SEED_STORAGE_KEY, "custom");
+-        localStorage.setItem("mochi.customVars", JSON.stringify({ "--md-sys-color-primary": "red" }));
+-        initTheme();
+-        expect(document.documentElement.getAttribute("data-md-seed")).toBe("paper");
++    it("restores a custom hue and recomputes it for style and mode changes", async () => {
++        await selectCustomHue(200);
++        expect(loadSelection().seed).toBe("custom");
++        const root = document.documentElement;
++        const initial = root.style.getPropertyValue("--md-sys-color-primary");
++        await selectTheme("dark");
++        expect(root.style.getPropertyValue("--md-sys-color-primary")).not.toBe(initial);
++        const dark = root.style.getPropertyValue("--md-sys-color-primary");
++        await selectStyle("bold");
++        expect(root.style.getPropertyValue("--md-sys-color-primary")).not.toBe(dark);
++        selectSeed("paper");
++        expect(root.style.getPropertyValue("--md-sys-color-primary")).toBe("");
++    });
++
++    it("does not apply a pending custom palette after selecting a preset", async () => {
++        const pending = selectCustomHue(200);
++        selectSeed("paper");
++        await pending;
++        expect(loadSelection().seed).toBe("paper");
+         expect(document.documentElement.style.getPropertyValue("--md-sys-color-primary")).toBe("");
+     });
+ 
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index a75c18f..f74b9ba 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -14,6 +14,11 @@ import {
+ // The pre-paint script in index.html reads the same storage keys and
+ // applies the same state before first paint; keep the two in sync.
+ 
++export const CUSTOM_SEED = "custom";
++export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++let revision = 0;
++
+ export const SEED_STORAGE_KEY = "mochi.seed";
+ export const STYLE_STORAGE_KEY = "mochi.style";
+ export const THEME_STORAGE_KEY = "mochi.theme";
+@@ -30,7 +35,7 @@ export interface ThemeSelection {
+ 
+ export function loadSelection(): ThemeSelection {
+     return {
+-        seed: ALL_PRESETS.find(preset => preset.slug === localStorage.getItem(SEED_STORAGE_KEY))?.slug ?? DEFAULT_SEED,
++        seed: localStorage.getItem(SEED_STORAGE_KEY) === CUSTOM_SEED ? CUSTOM_SEED : ALL_PRESETS.find(preset => preset.slug === localStorage.getItem(SEED_STORAGE_KEY))?.slug ?? DEFAULT_SEED,
+         style:
+             (localStorage.getItem(STYLE_STORAGE_KEY) as ThemeStyle | null) ??
+             DEFAULT_STYLE,
+@@ -65,32 +70,77 @@ export function selectSeed(
+     seed: string,
+     root: HTMLElement = document.documentElement,
+ ): void {
++    revision++;
++    clearCustomVars(root);
+     const selection = loadSelection();
+     selection.seed = seed;
+     saveSelection(selection);
+     applySelection(selection, root);
+ }
+ 
+-export function selectStyle(
++export async function selectStyle(
+     style: ThemeStyle,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.style = style;
+     saveSelection(selection);
+     applySelection(selection, root);
++    await recompute(root);
+ }
+ 
+-export function selectTheme(
++export async function selectTheme(
+     theme: ThemeMode,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.theme = theme;
+     saveSelection(selection);
+     applySelection(selection, root);
++    await recompute(root);
++}
++
++function clearCustomVars(root: HTMLElement) {
++    for (const name of Array.from(root.style)) {
++        if (name.startsWith("--md-sys-color-") || name.startsWith("--mochi-sys-color-")) root.style.removeProperty(name);
++    }
++}
++
++async function recompute(root: HTMLElement) {
++    const current = ++revision;
++    const selection = loadSelection();
++    const hue = Number(localStorage.getItem(FREEFORM_HUE_STORAGE_KEY));
++    if (selection.seed !== CUSTOM_SEED || !Number.isFinite(hue)) return;
++    const dark = selection.theme === "dark" || (selection.theme === "system" && (window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false));
++    const { customVarsForHue } = await import("./schemes");
++    if (current !== revision) return;
++    const vars = customVarsForHue(hue, selection.style, dark);
++    localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
++    for (const [name, value] of Object.entries(vars)) root.style.setProperty(name, value);
++}
++
++export async function selectCustomHue(hue: number, root: HTMLElement = document.documentElement): Promise<void> {
++    localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
++    const selection = loadSelection();
++    selection.seed = CUSTOM_SEED;
++    saveSelection(selection);
++    applySelection(selection, root);
++    await recompute(root);
+ }
+ 
+ export function initTheme(root: HTMLElement = document.documentElement): void {
+-    applySelection(loadSelection(), root);
++    const selection = loadSelection();
++    applySelection(selection, root);
++    if (selection.seed === CUSTOM_SEED) {
++        try {
++            const vars = JSON.parse(localStorage.getItem(CUSTOM_VARS_STORAGE_KEY) ?? "{}");
++            for (const [name, value] of Object.entries(vars)) {
++                if ((name.startsWith("--md-sys-color-") || name.startsWith("--mochi-sys-color-")) && typeof value === "string") root.style.setProperty(name, value);
++            }
++        } catch { /* Ignore invalid cached colors. */ }
++        void recompute(root);
++    }
++    window.matchMedia?.("(prefers-color-scheme: dark)").addEventListener?.("change", () => {
++        if (loadSelection().theme === "system") void recompute(root);
++    });
+ }
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index 34f63ce..ad18055 100644
 --- a/client/vite.config.ts

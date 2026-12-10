@@ -483,9 +483,10 @@ index e863c18..580fa9c 100644
  import { computed, ref } from "vue";
  import { useRouter } from "vue-router";
  import store from "@/store";
-@@ -171,24 +172,29 @@ function onWhitelist() {
+@@ -171,27 +172,32 @@ function onWhitelist() {
          -->
      <button
+         role="menuitem" tabindex="-1"
          class="dropdown-option btn-primary blacklist"
 -        v-show="actions.blacklist && !isBlacklisted && !showBlacklistConfirm"
 +        v-show="
@@ -500,6 +501,7 @@ index e863c18..580fa9c 100644
 +        <IconBan class="bi" /> exclude
      </button>
      <button
+         role="menuitem" tabindex="-1"
          class="dropdown-option btn-primary blacklist"
          v-if="!isBlacklisted && showBlacklistConfirm"
          @click="onConfirmBlacklist"
@@ -508,6 +510,7 @@ index e863c18..580fa9c 100644
 +        <IconBan class="bi" /> confirm exclude
      </button>
      <button
+         role="menuitem" tabindex="-1"
          class="dropdown-option btn-primary rounded"
 -        v-if="actions.blacklist && isBlacklisted"
 +        v-if="actions.blacklist && !isPolicyManaged(tag.name) && isBlacklisted"

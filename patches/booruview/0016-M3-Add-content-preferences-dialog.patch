@@ -3,9 +3,11 @@ From: Mochi <mochi@localhost>
 Date: Wed, 9 Dec 2026 20:55:34 -0500
 Subject: [PATCH] [M3] Add content preferences dialog
 
+Assisted-By: OpenAI
+
 ---
- .../sidebar/footer/ContentPreferences.test.ts |  77 ++++++
- .../sidebar/footer/ContentPreferences.vue     | 231 ++++++++++++++++
+ .../sidebar/footer/ContentPreferences.test.ts |  82 ++++++
+ .../sidebar/footer/ContentPreferences.vue     | 194 ++++++++++++++
  .../components/sidebar/footer/SettingsTab.vue |   3 +
  client/src/material-web/LICENSE               | 202 ++++++++++++++
  .../internal/directives/safe-href.ts          |   2 +-
@@ -19,7 +21,7 @@ Subject: [PATCH] [M3] Add content preferences dialog
  .../labs/gb/components/list/list.ts           | 152 +++++++++++
  .../gb/components/list/md-gb-list-item.ts     |  17 ++
  .../labs/gb/components/list/md-gb-list.ts     |  17 ++
- 15 files changed, 1795 insertions(+), 1 deletion(-)
+ 15 files changed, 1763 insertions(+), 1 deletion(-)
  create mode 100644 client/src/components/sidebar/footer/ContentPreferences.test.ts
  create mode 100644 client/src/components/sidebar/footer/ContentPreferences.vue
  create mode 100644 client/src/material-web/LICENSE
@@ -36,10 +38,10 @@ Subject: [PATCH] [M3] Add content preferences dialog
 
 diff --git a/client/src/components/sidebar/footer/ContentPreferences.test.ts b/client/src/components/sidebar/footer/ContentPreferences.test.ts
 new file mode 100644
-index 0000000..bacd5a9
+index 0000000..63eecd8
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ContentPreferences.test.ts
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,82 @@
 +import { mount } from "@vue/test-utils";
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +import ContentPreferences from "./ContentPreferences.vue";
@@ -47,10 +49,6 @@ index 0000000..bacd5a9
 +
 +vi.mock("@/material-web/dialog/dialog", () => ({}));
 +vi.mock("@/material-web/labs/gb/components/button/md-gb-button", () => ({}));
-+vi.mock(
-+    "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button",
-+    () => ({}),
-+);
 +vi.mock("@/material-web/labs/gb/components/list/md-gb-list", () => ({}));
 +vi.mock("@/material-web/labs/gb/components/list/md-gb-list-item", () => ({}));
 +
@@ -71,6 +69,15 @@ index 0000000..bacd5a9
 +});
 +
 +describe("content preferences", () => {
++    it("lets dialogs handle cancellation and uses a Material open button", () => {
++        const wrapper = mount(ContentPreferences);
++        expect(wrapper.get('[data-test="open"]').element.tagName).toBe("MD-GB-BUTTON");
++        for (const dialog of wrapper.findAll("md-dialog")) {
++            const cancel = new Event("cancel", { cancelable: true });
++            dialog.element.dispatchEvent(cancel);
++            expect(cancel.defaultPrevented).toBe(false);
++        }
++    });
 +    it("confirms disabling and saves only when requested", async () => {
 +        const wrapper = mount(ContentPreferences);
 +        await wrapper.get('[data-test="open"]').trigger("click");
@@ -105,7 +112,7 @@ index 0000000..bacd5a9
 +        await wrapper.get('[data-test="open"]').trigger("click");
 +        await wrapper.get('[data-test="disabled"]').trigger("click");
 +        await wrapper.get('[data-test="confirm-disable"]').trigger("click");
-+        await wrapper.get("md-dialog").trigger("keydown", { key: "Escape" });
++        await (wrapper.get("md-dialog").element as TestDialog).close();
 +        await wrapper.get('[data-test="open"]').trigger("click");
 +        expect(
 +            wrapper.get('[data-test="disabled"]').attributes("aria-pressed"),
@@ -119,17 +126,16 @@ index 0000000..bacd5a9
 +});
 diff --git a/client/src/components/sidebar/footer/ContentPreferences.vue b/client/src/components/sidebar/footer/ContentPreferences.vue
 new file mode 100644
-index 0000000..39b4372
+index 0000000..3f4014d
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ContentPreferences.vue
-@@ -0,0 +1,231 @@
+@@ -0,0 +1,194 @@
 +<script setup lang="ts">
-+import { nextTick, ref } from "vue";
++import { ref } from "vue";
 +import store from "@/store";
 +import { defaultNSFWBlacklist } from "@/blacklist";
 +import "@/material-web/dialog/dialog";
 +import "@/material-web/labs/gb/components/button/md-gb-button";
-+import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
 +import "@/material-web/labs/gb/components/list/md-gb-list";
 +import "@/material-web/labs/gb/components/list/md-gb-list-item";
 +interface DialogElement extends HTMLElement {
@@ -139,8 +145,6 @@ index 0000000..39b4372
 +const parent = ref<DialogElement>();
 +const confirmation = ref<DialogElement>();
 +const information = ref<DialogElement>();
-+const keep = ref<HTMLElement>();
-+const infoButton = ref<HTMLElement>();
 +const spoiler = ref<HTMLDetailsElement>();
 +const rating = ref<Rating>("general");
 +const controversial = ref(true);
@@ -158,7 +162,7 @@ index 0000000..39b4372
 +}
 +function disable() {
 +    if (!controversial.value) return;
-+    void confirmation.value?.show().then(() => keep.value?.focus());
++    void confirmation.value?.show();
 +}
 +function confirmDisable() {
 +    controversial.value = false;
@@ -175,40 +179,13 @@ index 0000000..39b4372
 +        error.value = true;
 +    }
 +}
-+function escapeDialog(event: KeyboardEvent, dialog: DialogElement | undefined) {
-+    event.preventDefault();
-+    event.stopPropagation();
-+    void dialog?.close();
-+}
-+function openInfo() {
-+    if (spoiler.value) spoiler.value.open = false;
-+    void information.value?.show();
-+}
-+async function closeInfo(event?: KeyboardEvent) {
-+    event?.preventDefault();
-+    event?.stopPropagation();
-+    await information.value?.close();
-+    await nextTick();
-+    infoButton.value?.focus();
-+}
 +</script>
 +<template>
-+    <button type="button" data-test="open" @click="open">
++    <md-gb-button type="button" data-test="open" @click="open">
 +        Content preferences
-+    </button>
-+    <md-dialog
-+        ref="parent"
-+        quick
-+        @cancel.prevent
-+        @keydown.esc="escapeDialog($event, parent)"
-+    >
++    </md-gb-button>
++    <md-dialog ref="parent" quick>
 +        <span slot="headline">Content preferences</span>
-+        <md-gb-icon-button
-+            slot="headline"
-+            aria-label="Close"
-+            @click="parent?.close()"
-+            >×</md-gb-icon-button
-+        >
 +        <div slot="content">
 +            <p>
 +                If you are under the age of majority in your jurisdiction, do
@@ -277,11 +254,10 @@ index 0000000..39b4372
 +            </p>
 +        </div>
 +        <md-gb-button
-+            ref="infoButton"
 +            slot="actions"
 +            color="text"
 +            type="button"
-+            @click="openInfo"
++            @click="(spoiler && (spoiler.open = false), information?.show())"
 +            >More information</md-gb-button
 +        >
 +        <md-gb-button
@@ -293,12 +269,7 @@ index 0000000..39b4372
 +            >Save</md-gb-button
 +        >
 +    </md-dialog>
-+    <md-dialog
-+        ref="confirmation"
-+        quick
-+        @cancel.prevent
-+        @keydown.esc="escapeDialog($event, confirmation)"
-+    >
++    <md-dialog ref="confirmation" quick>
 +        <span slot="headline">Disable controversial content exclusions?</span>
 +        <p slot="content">
 +            You are fully responsible for compliance with any laws, regulations,
@@ -317,7 +288,6 @@ index 0000000..39b4372
 +            >Disable controversial content exclusions</md-gb-button
 +        >
 +        <md-gb-button
-+            ref="keep"
 +            slot="actions"
 +            color="filled"
 +            type="button"
@@ -326,7 +296,7 @@ index 0000000..39b4372
 +            >Keep enabled</md-gb-button
 +        >
 +    </md-dialog>
-+    <md-dialog ref="information" quick @cancel.prevent @keydown.esc="closeInfo">
++    <md-dialog ref="information" quick>
 +        <span slot="headline">About content preferences</span>
 +        <div slot="content">
 +            <p>
@@ -349,7 +319,7 @@ index 0000000..39b4372
 +            slot="actions"
 +            color="filled"
 +            type="button"
-+            @click="closeInfo()"
++            @click="information?.close()"
 +            >OK</md-gb-button
 +        >
 +    </md-dialog>

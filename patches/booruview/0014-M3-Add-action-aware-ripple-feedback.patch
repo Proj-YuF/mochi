@@ -1,15 +1,17 @@
-From 64fa231555c353618c5f91fbf4ed22a12f93146f Mon Sep 17 00:00:00 2001
+From e5f186d9f3328fa543ec0cf7e837f1f6db0475a4 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 20:44:50 -0500
 Subject: [PATCH] [M3] Add action-aware ripple feedback
 
 ---
- client/src/components/PostContent.vue |   1 +
- client/src/main.ts                    |   3 +
- client/src/ripple/ripple.scss         | 108 ++++++++
- client/src/ripple/ripple.test.ts      | 367 ++++++++++++++++++++++++++
- client/src/ripple/ripple.ts           | 239 +++++++++++++++++
- 5 files changed, 718 insertions(+)
+ client/src/components/PostContent.vue         |   1 +
+ .../src/components/sidebar/main/RecentTab.vue |   2 +-
+ .../src/components/sidebar/main/SavedTab.vue  |   2 +-
+ client/src/main.ts                            |   3 +
+ client/src/ripple/ripple.scss                 | 112 ++++++
+ client/src/ripple/ripple.test.ts              | 367 ++++++++++++++++++
+ client/src/ripple/ripple.ts                   | 239 ++++++++++++
+ 7 files changed, 724 insertions(+), 2 deletions(-)
  create mode 100644 client/src/ripple/ripple.scss
  create mode 100644 client/src/ripple/ripple.test.ts
  create mode 100644 client/src/ripple/ripple.ts
@@ -26,6 +28,32 @@ index 0c3ddfe..aef60a7 100644
          :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
          @click="store.fullscreenPostIndex = index"
          ref="container"
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index 36b6ed9..6d0461b 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -48,7 +48,7 @@ async function onDelete(index: number) {
+             </div>
+             <div class="entry-footer">
+                 <button
+-                    class="btn-delete"
++                    class="btn-delete ripple-host"
+                     title="remove from history"
+                     @click="onDelete(i)"
+                 >
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index 615643a..d0271e6 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -59,7 +59,7 @@ function tip() {
+             </div>
+             <div class="entry-footer">
+                 <button
+-                    class="btn-delete"
++                    class="btn-delete ripple-host"
+                     title="remove from saved searches"
+                     @click="onDelete(i)"
+                 >
 diff --git a/client/src/main.ts b/client/src/main.ts
 index ac944a1..fc2f717 100644
 --- a/client/src/main.ts
@@ -51,10 +79,10 @@ index ac944a1..fc2f717 100644
  
 diff --git a/client/src/ripple/ripple.scss b/client/src/ripple/ripple.scss
 new file mode 100644
-index 0000000..3d8f816
+index 0000000..11ee01c
 --- /dev/null
 +++ b/client/src/ripple/ripple.scss
-@@ -0,0 +1,108 @@
+@@ -0,0 +1,112 @@
 +/*!
 + * Copyright 2026 Google LLC
 + * SPDX-License-Identifier: Apache-2.0
@@ -162,6 +190,10 @@ index 0000000..3d8f816
 +      --ripple-scale: 100%;
 +    }
 +  }
++}
++
++.btn-delete.ripple-host.ripple {
++  background-image: var(--ripple);
 +}
 diff --git a/client/src/ripple/ripple.test.ts b/client/src/ripple/ripple.test.ts
 new file mode 100644

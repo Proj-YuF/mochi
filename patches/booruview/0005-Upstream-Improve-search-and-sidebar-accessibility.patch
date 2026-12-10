@@ -1,20 +1,24 @@
-From 8848d31e449f9c7bfbfa6af0ec65bb4e42ce6b2e Mon Sep 17 00:00:00 2001
+From 72034adc9f8752e81521a0ad7316f76bf9de7cfd Mon Sep 17 00:00:00 2001
 From: Mochi <mochi@localhost>
 Date: Wed, 9 Dec 2026 20:43:01 -0500
 Subject: [PATCH] [Upstream] Improve search and sidebar accessibility
 
 ---
- client/src/components/Collapsable.vue         |  4 +-
- .../src/components/search/QuickTagsButton.vue |  2 +
- .../components/search/SearchFooterButtons.vue | 15 ++++---
- .../src/components/search/SearchForm.test.ts  |  8 ++++
- client/src/components/search/SearchForm.vue   | 24 ++++++++---
- client/src/components/sidebar/Sidebar.vue     | 42 ++++++++-----------
- .../components/sidebar/footer/SettingsTab.vue | 26 ++++++------
- .../sidebar/footer/SidebarFooter.vue          |  1 +
- .../src/components/sidebar/main/RecentTab.vue | 15 ++++---
- .../src/components/sidebar/main/SavedTab.vue  | 15 ++++---
- 10 files changed, 91 insertions(+), 61 deletions(-)
+ client/src/components/Collapsable.vue         |   4 +-
+ client/src/components/DropdownMenu.test.ts    |  19 +++
+ client/src/components/DropdownMenu.vue        |  88 +++++++++++++-
+ .../src/components/search/QuickTagsButton.vue |   2 +
+ .../components/search/SearchFooterButtons.vue |  15 ++-
+ .../src/components/search/SearchForm.test.ts  |   8 ++
+ client/src/components/search/SearchForm.vue   |  24 +++-
+ client/src/components/sidebar/Sidebar.vue     | 112 ++++++++++++++----
+ .../components/sidebar/footer/SettingsTab.vue |  26 ++--
+ .../sidebar/footer/SidebarFooter.vue          |   1 +
+ .../src/components/sidebar/main/RecentTab.vue |  15 ++-
+ .../src/components/sidebar/main/SavedTab.vue  |  15 ++-
+ client/src/components/tag-chip/ChipMenu.vue   |   1 +
+ .../components/tag-chip/ChipMenuOptions.vue   |  14 ++-
+ 14 files changed, 277 insertions(+), 67 deletions(-)
 
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
 index d4dbf21..81b448e 100644
@@ -36,6 +40,156 @@ index d4dbf21..81b448e 100644
          <IconCaretDownFill v-if="show" class="bi" />
          <IconCaretRightFill v-else class="bi" />
  
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index 9d932ba..450fbb2 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -85,6 +85,25 @@ function mountDropdown({
+     });
+ }
+ 
++it("moves through menu items and restores focus on Escape", async () => {
++    const trigger = document.createElement("button");
++    document.body.append(trigger);
++    trigger.focus();
++    wrapper = mount(DropdownMenu, {
++        props: { el: () => trigger, show: true, menuLabel: "Tag actions" },
++        slots: { default: '<button role="menuitem" tabindex="-1">One</button><a href="#" role="menuitem" tabindex="-1">Two</a>' },
++    });
++    await nextTick();
++    await nextTick();
++    const items = document.querySelectorAll<HTMLElement>('[role="menuitem"]');
++    expect(document.activeElement).toBe(items[0]);
++    items[0].dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }));
++    expect(document.activeElement).toBe(items[1]);
++    items[1].dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
++    expect(wrapper.emitted("update:show")).toEqual([[false]]);
++    expect(document.activeElement).toBe(trigger);
++});
++
+ async function opened() {
+     document.body.appendChild(anchorEl!);
+     wrapper = mountDropdown();
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 1224ed8..9efc54a 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -1,10 +1,10 @@
+ <script setup lang="ts">
+-import { computed, toValue, useTemplateRef } from "vue";
++import { computed, nextTick, toValue, useTemplateRef, watch } from "vue";
+ import { useDismiss, useViewportSize } from "@/composable";
+ import type { RefOrGetter } from "@/types";
+ 
+ const container = useTemplateRef("container");
+-const props = defineProps<{ el: RefOrGetter<HTMLElement | null> }>();
++const props = defineProps<{ el: RefOrGetter<HTMLElement | null>; menuLabel?: string }>();
+ const show = defineModel("show", { required: true });
+ 
+ const viewport = useViewportSize();
+@@ -15,6 +15,80 @@ useDismiss(
+     },
+ );
+ 
++function menuItems() {
++    return [
++        ...(container.value?.querySelectorAll<HTMLElement>(
++            '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])',
++        ) ?? []),
++    ].filter(item => getComputedStyle(item).display !== "none");
++}
++
++watch(
++    show,
++    async (open) => {
++        if (!open) return;
++        await nextTick();
++        const first = props.menuLabel
++            ? menuItems()[0]
++            : container.value?.querySelector<HTMLElement>(
++                  "button, a[href], input",
++              );
++        first?.focus();
++    },
++    { immediate: true },
++);
++
++function onKeydown(event: KeyboardEvent) {
++    if (event.key === "Escape" || (event.key === "Tab" && props.menuLabel)) {
++        const trigger = toValue(props.el);
++        show.value = false;
++        trigger?.focus();
++        if (event.key === "Escape") {
++            event.preventDefault();
++            event.stopPropagation();
++        }
++        return;
++    }
++    if (!props.menuLabel) return;
++
++    const items = menuItems();
++    if (items.length === 0) return;
++    const current = items.indexOf(document.activeElement as HTMLElement);
++    let next: number;
++    switch (event.key) {
++        case "ArrowDown":
++            next = (current + 1) % items.length;
++            break;
++        case "ArrowUp":
++            next = (current <= 0 ? items.length : current) - 1;
++            break;
++        case "Home":
++            next = 0;
++            break;
++        case "End":
++            next = items.length - 1;
++            break;
++        default:
++            return;
++    }
++    event.preventDefault();
++    items[next]?.focus();
++}
++
++function onChoose(event: MouseEvent) {
++    if (
++        !props.menuLabel ||
++        !(event.target instanceof Element) ||
++        !event.target.closest('[role="menuitem"]')
++    )
++        return;
++    const trigger = toValue(props.el);
++    queueMicrotask(() => {
++        if (!show.value) trigger?.focus();
++    });
++}
++
++
+ const menuPosition = computed(() => {
+     const el = toValue(props.el);
+ 
+@@ -54,7 +128,9 @@ const menuPosition = computed(() => {
+ 
+ <template>
+     <Teleport to="body">
+-        <div v-if="show" ref="container" class="dropdown" :style="menuPosition">
++        <div v-if="show" ref="container" class="dropdown" :style="menuPosition"
++            :role="menuLabel ? 'menu' : undefined" :aria-label="menuLabel"
++            @keydown="onKeydown" @click.capture="onChoose">
+             <slot>
+                 <!-- The .dropdown-option class is available for slotted content -->
+             </slot>
+@@ -102,4 +178,10 @@ const menuPosition = computed(() => {
+         border-bottom: 0;
+     }
+ }
++.dropdown :deep(a.dropdown-option) {
++    display: block;
++    width: 100%;
++    padding: 12px;
++    text-align: left;
++}
+ </style>
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
 index c655b3f..99737c2 100644
 --- a/client/src/components/search/QuickTagsButton.vue
@@ -153,10 +307,96 @@ index ca8d737..2601540 100644
                  @focus="
                      selectedIndex = -1;
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..948e836 100644
+index 3a9be0f..ce3d6d0 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -21,36 +21,33 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -1,15 +1,85 @@
+ <script setup lang="ts">
++import { computed, nextTick, onUnmounted, ref, watch } from "vue";
+ import store from "@/store";
+ import IconHeart from "~icons/bi/heart";
+ import IconList from "~icons/bi/list";
+ import IconSearch from "~icons/bi/search";
+ import SidebarFooter from "./footer/SidebarFooter.vue";
+ import SidebarMain from "./main/SidebarMain.vue";
++const sidebar = ref<HTMLElement | null>(null);
++const mobile = ref(window.innerWidth <= 600);
++const modal = computed(() => mobile.value && !store.settings.sidebarClosed);
++const inertStates = new Map<HTMLElement, boolean>();
++let returnFocus: HTMLElement | null = null;
++
++function focusable() {
++    return Array.from(sidebar.value?.querySelectorAll<HTMLElement>(
++        'a[href], button:not([disabled]), input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"]), md-gb-button:not([disabled]), md-gb-icon-button:not([disabled])',
++    ) ?? []).filter(el => !el.closest('[inert], [aria-hidden="true"]') && el.getClientRects().length > 0 && getComputedStyle(el).visibility !== "hidden");
++}
++
++function restoreBackground() {
++    for (const [element, inert] of inertStates) element.inert = inert;
++    inertStates.clear();
++}
++
++watch(modal, async (open) => {
++    if (open) {
++        returnFocus = document.activeElement instanceof HTMLElement ? document.activeElement : null;
++        for (const sibling of sidebar.value?.parentElement?.children ?? []) {
++            if (sibling instanceof HTMLElement && sibling !== sidebar.value) {
++                inertStates.set(sibling, sibling.inert);
++                sibling.inert = true;
++            }
++        }
++        await nextTick();
++        if (!modal.value) return;
++        const search = sidebar.value?.querySelector<HTMLElement>(".content input:not([disabled])");
++        (search && focusable().includes(search) ? search : focusable()[0] ?? sidebar.value)?.focus();
++    } else {
++        restoreBackground();
++        await nextTick();
++        returnFocus?.focus();
++        returnFocus = null;
++    }
++}, { immediate: true, flush: "post" });
++
++function onKeydown(event: KeyboardEvent) {
++    if (!modal.value || (event.target instanceof Element && event.target.closest('dialog, md-dialog, [role="menu"]'))) return;
++    if (event.key === "Escape") {
++        store.settings.sidebarClosed = true;
++        store.saveSettings();
++    } else if (event.key === "Tab") {
++        const items = focusable();
++        const first = items[0] ?? sidebar.value;
++        const last = items[items.length - 1] ?? sidebar.value;
++        if (event.shiftKey && (document.activeElement === first || document.activeElement === sidebar.value)) {
++            event.preventDefault();
++            last?.focus();
++        } else if (!event.shiftKey && (document.activeElement === last || document.activeElement === sidebar.value)) {
++            event.preventDefault();
++            first?.focus();
++        }
++    }
++}
++
++function onResize() { mobile.value = window.innerWidth <= 600; }
++window.addEventListener("resize", onResize);
++onUnmounted(() => {
++    window.removeEventListener("resize", onResize);
++    restoreBackground();
++});
+ </script>
+ 
+ <template>
+     <header
++        ref="sidebar"
+         class="sidebar-container"
++        :role="modal ? 'dialog' : undefined"
++        :aria-modal="modal ? 'true' : undefined"
++        aria-label="Sidebar"
++        :tabindex="modal ? -1 : undefined"
++        @keydown="onKeydown"
+         :class="{ closed: store.settings.sidebarClosed }"
+     >
+         <div class="buttons">
+@@ -21,36 +91,33 @@ import SidebarMain from "./main/SidebarMain.vue";
                      store.saveSettings();
                  "
                  title="toggle sidebar"
@@ -208,7 +448,7 @@ index 3a9be0f..948e836 100644
              <SidebarMain />
              <SidebarFooter />
          </div>
-@@ -114,12 +111,8 @@ $sidebar-btn-width: 60px;
+@@ -114,12 +181,8 @@ $sidebar-btn-width: 60px;
      }
  
      .router-link-active {
@@ -223,7 +463,7 @@ index 3a9be0f..948e836 100644
      }
  }
  
-@@ -127,6 +120,7 @@ $sidebar-btn-width: 60px;
+@@ -127,6 +190,7 @@ $sidebar-btn-width: 60px;
      background: none;
      border: none;
      cursor: pointer;
@@ -434,6 +674,102 @@ index b57e241..615643a 100644
          <div
              class="saved-search-entry"
              v-for="(entry, i) of savedSearches"
+diff --git a/client/src/components/tag-chip/ChipMenu.vue b/client/src/components/tag-chip/ChipMenu.vue
+index 5e0d401..680f63e 100644
+--- a/client/src/components/tag-chip/ChipMenu.vue
++++ b/client/src/components/tag-chip/ChipMenu.vue
+@@ -16,6 +16,7 @@ const show = computed({
+ 
+ <template>
+     <DropdownMenu
++        menu-label="Tag actions"
+         :el="() => toValue(store.chipMenu?.anchor) ?? null"
+         v-model:show="show"
+     >
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
+index e863c18..bf71da1 100644
+--- a/client/src/components/tag-chip/ChipMenuOptions.vue
++++ b/client/src/components/tag-chip/ChipMenuOptions.vue
+@@ -102,6 +102,7 @@ function onWhitelist() {
+ 
+ <template>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="actions.edit && (isExcluded || isIncluded)"
+         @click="onEdit"
+@@ -109,6 +110,7 @@ function onWhitelist() {
+         <IconPencil class="bi" /> edit
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="
+             actions.includeExcludeRemove &&
+@@ -120,6 +122,7 @@ function onWhitelist() {
+         <IconPlusLg class="bi" /> include
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="
+             actions.includeExcludeRemove &&
+@@ -131,6 +134,7 @@ function onWhitelist() {
+         <IconDashLg class="bi" /> exclude
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="
+             (actions.includeExcludeRemove && !isBlacklisted && isExcluded) ||
+@@ -144,12 +148,12 @@ function onWhitelist() {
+         :href="openInNewTabUrl"
+         target="_blank"
+         v-if="actions.openInNewTab && !isBlacklisted && !isExcluded"
++        class="dropdown-option btn-primary" role="menuitem" tabindex="-1" @click="onClick"
+     >
+-        <button class="dropdown-option btn-primary">
+-            <IconBoxArrowUpRight class="bi" /> open in new tab
+-        </button>
++        <IconBoxArrowUpRight class="bi" /> open in new tab
+     </a>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="actions.favorite && !isBlacklisted && !isFavorited"
+         @click="onFavorite"
+@@ -157,6 +161,7 @@ function onWhitelist() {
+         <IconHeart class="bi" /> favorite
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary"
+         v-if="actions.favorite && !isBlacklisted && isFavorited"
+         @click="onUnfavorite"
+@@ -170,6 +175,7 @@ function onWhitelist() {
+         appear to have come from within the container
+         -->
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary blacklist"
+         v-show="actions.blacklist && !isBlacklisted && !showBlacklistConfirm"
+         @click="onBlacklist"
+@@ -177,6 +183,7 @@ function onWhitelist() {
+         <IconBan class="bi" /> blacklist
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary blacklist"
+         v-if="!isBlacklisted && showBlacklistConfirm"
+         @click="onConfirmBlacklist"
+@@ -184,6 +191,7 @@ function onWhitelist() {
+         <IconBan class="bi" /> confirm blacklist
+     </button>
+     <button
++        role="menuitem" tabindex="-1"
+         class="dropdown-option btn-primary rounded"
+         v-if="actions.blacklist && isBlacklisted"
+         @click="onWhitelist"
 -- 
 2.47.3
 
