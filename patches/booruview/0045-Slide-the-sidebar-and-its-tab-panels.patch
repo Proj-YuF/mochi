@@ -1,0 +1,138 @@
+From 89538a0e4f48ba6bf035ee7b086eb84e34d6e96b Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:09:54 -0500
+Subject: [PATCH] Slide the sidebar and its tab panels
+
+Use the Material 3 Expressive default spatial timing for scoped sidebar and tab panel transitions.
+---
+ client/src/assets/_md-sys-tokens.scss         |  5 ++
+ client/src/components/sidebar/Sidebar.vue     | 53 +++++++++++++++++++
+ .../sidebar/footer/SidebarFooter.vue          | 38 +++++++++++++
+ 3 files changed, 96 insertions(+)
+
+diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
+index a7ae78b..c26650c 100644
+--- a/client/src/assets/_md-sys-tokens.scss
++++ b/client/src/assets/_md-sys-tokens.scss
+@@ -81,6 +81,11 @@
+     --md-sys-space-800: calc(var(--md-sys-space-unit) * 8);
+     --md-sys-space-900: calc(var(--md-sys-space-unit) * 9);
+ 
++    // Material 3 Expressive default spatial spring, web conversion.
++    // https://m3.material.io/styles/motion/overview/specs
++    --md-sys-motion-spring-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
++    --md-sys-motion-spring-default-spatial-duration: 500ms;
++
+     // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
+     --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
+     --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 6f54caf..c3b3cd6 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -197,3 +197,56 @@ $sidebar-btn-width: 60px;
+     margin: auto;
+ }
+ </style>
++
++<style lang="scss">
++@import "@/assets/breakpoints";
++
++// Material 3 Expressive default spatial web curve: 500ms, (0.38, 1.21, 0.22, 1).
++@media (max-width: $mobile-width) and (prefers-reduced-motion: no-preference) {
++    .sidebar-container .content {
++        view-transition-name: sidebar-mobile-content;
++    }
++
++    // Keep the app bar in its final position while only the panel travels.
++    .sidebar-container::view-transition-old(root) {
++        animation: none;
++        display: none;
++    }
++    .sidebar-container::view-transition-new(root) {
++        animation: none;
++    }
++    .sidebar-container::view-transition-group(sidebar-mobile-content) {
++        animation-duration: var(
++            --md-sys-motion-spring-default-spatial-duration
++        );
++        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++    }
++    .sidebar-container::view-transition-old(sidebar-mobile-content) {
++        animation: sidebar-slide-out
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++    .sidebar-container::view-transition-new(sidebar-mobile-content) {
++        animation: sidebar-slide-in
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++}
++
++@keyframes sidebar-slide-in {
++    from {
++        transform: translateX(-100%);
++    }
++    to {
++        transform: translateX(0);
++    }
++}
++@keyframes sidebar-slide-out {
++    from {
++        transform: translateX(0);
++    }
++    to {
++        transform: translateX(-100%);
++    }
++}
++</style>
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index 32abf95..40d6e86 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -228,3 +228,41 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+     }
+ }
+ </style>
++
++<style>
++/* Material 3 Expressive default spatial web curve. */
++@media (prefers-reduced-motion: no-preference) {
++    .tab-container::view-transition-group(sidebar-footer-panel) {
++        animation-duration: var(
++            --md-sys-motion-spring-default-spatial-duration
++        );
++        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++    }
++    .tab-container::view-transition-old(sidebar-footer-panel) {
++        animation: footer-slide-out
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++    .tab-container::view-transition-new(sidebar-footer-panel) {
++        animation: footer-slide-in
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++}
++@keyframes footer-slide-in {
++    from {
++        transform: translateY(100%);
++    }
++    to {
++        transform: translateY(0);
++    }
++}
++@keyframes footer-slide-out {
++    from {
++        transform: translateY(0);
++    }
++    to {
++        transform: translateY(100%);
++    }
++}
++</style>
+-- 
+2.47.3
+

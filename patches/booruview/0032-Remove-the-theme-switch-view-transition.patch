@@ -1,0 +1,252 @@
+From 62bf94939163de6441873b2280b94b0a36226ade Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:29:18 +0000
+Subject: [PATCH] Remove the theme-switch view transition
+
+Theme switches cross-faded through a view transition.
+Drop the animation: seed, style, and mode selections
+apply the new scheme at once again. The store calls
+applySelection directly, the _md-view-transition.scss
+timing partial and its import go away, and the store
+tests assert direct application instead of transition
+behaviour.
+
+Change-Id: Ic7babc2884e69d2bd99acc80b4b710a6aaf38add
+---
+ client/src/assets/_document.scss           |  1 -
+ client/src/assets/_md-view-transition.scss | 18 -------
+ client/src/theme/store.test.ts             | 61 ++--------------------
+ client/src/theme/store.ts                  | 36 +++----------
+ 4 files changed, 11 insertions(+), 105 deletions(-)
+ delete mode 100644 client/src/assets/_md-view-transition.scss
+
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 83925d2..54533f3 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -4,7 +4,6 @@
+ @import "./breakpoints.scss";
+ @import "./colors";
+ @import "./md-sys-tokens";
+-@import "./md-view-transition";
+ 
+ * {
+     box-sizing: border-box;
+diff --git a/client/src/assets/_md-view-transition.scss b/client/src/assets/_md-view-transition.scss
+deleted file mode 100644
+index fe90a7d..0000000
+--- a/client/src/assets/_md-view-transition.scss
++++ /dev/null
+@@ -1,18 +0,0 @@
+-// Timing for the theme-switch view transition: the theme store
+-// (theme/store.ts) wraps seed/style/mode changes in
+-// document.startViewTransition, cross-fading the whole app over
+-// 1s linear. A new switch skips the running one, so the fade
+-// stays interruptible.
+-
+-::view-transition-old(root),
+-::view-transition-new(root) {
+-    animation-duration: 1s;
+-    animation-timing-function: linear;
+-}
+-
+-@media (prefers-reduced-motion: reduce) {
+-    ::view-transition-old(root),
+-    ::view-transition-new(root) {
+-        animation: none;
+-    }
+-}
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+index 24eaeec..816235c 100644
+--- a/client/src/theme/store.test.ts
++++ b/client/src/theme/store.test.ts
+@@ -1,4 +1,4 @@
+-import { beforeEach, describe, expect, it, vi } from "vitest";
++import { beforeEach, describe, expect, it } from "vitest";
+ import { FRUIT_SALAD_PRESETS, MONOCHROMATIC_PRESET } from "./presets";
+ import {
+     CUSTOM_SEED,
+@@ -17,22 +17,6 @@ import {
+     THEME_STORAGE_KEY,
+ } from "./store";
+ 
+-// Installs a fake document.startViewTransition that runs its update
+-// callback immediately, and returns the spy for assertions.
+-function stubStartViewTransition() {
+-    const startViewTransition = vi.fn((update: () => void) => {
+-        update();
+-        return {
+-            updateCallbackDone: Promise.resolve(),
+-            ready: Promise.resolve(),
+-            finished: Promise.resolve(),
+-        };
+-    });
+-    document.startViewTransition =
+-        startViewTransition as unknown as typeof document.startViewTransition;
+-    return startViewTransition;
+-}
+-
+ function inlineMdColorVarNames(root: HTMLElement): string[] {
+     const names: string[] = [];
+     for (let i = 0; i < root.style.length; i++) {
+@@ -52,7 +36,6 @@ const SINGLE_STYLE_SLUGS = [
+ describe("theme store", () => {
+     beforeEach(() => {
+         localStorage.clear();
+-        delete (document as Partial<Document>).startViewTransition;
+         const root = document.documentElement;
+         root.removeAttribute("data-md-seed");
+         root.removeAttribute("data-md-style");
+@@ -187,45 +170,33 @@ describe("theme store", () => {
+         expect(localStorage.getItem(FREEFORM_HUE_STORAGE_KEY)).toBe("200");
+     });
+ 
+-    it("transitions when the seed changes", () => {
+-        const startViewTransition = stubStartViewTransition();
+-
++    it("applies a seed change at once", () => {
+         selectSeed("blue");
+ 
+-        expect(startViewTransition).toHaveBeenCalledTimes(1);
+         expect(document.documentElement.getAttribute("data-md-seed")).toBe(
+             "blue",
+         );
+     });
+ 
+-    it("transitions when the style changes", () => {
+-        const startViewTransition = stubStartViewTransition();
+-
++    it("applies a style change at once", () => {
+         selectStyle("bold");
+ 
+-        expect(startViewTransition).toHaveBeenCalledTimes(1);
+         expect(document.documentElement.getAttribute("data-md-style")).toBe(
+             "bold",
+         );
+     });
+ 
+-    it("transitions when the mode changes", () => {
+-        const startViewTransition = stubStartViewTransition();
+-
++    it("applies a mode change at once", () => {
+         selectTheme("dark");
+ 
+-        expect(startViewTransition).toHaveBeenCalledTimes(1);
+         expect(document.documentElement.getAttribute("data-theme")).toBe(
+             "dark",
+         );
+     });
+ 
+-    it("does not transition when a freeform hue is applied", () => {
+-        const startViewTransition = stubStartViewTransition();
+-
++    it("applies a freeform hue at once", () => {
+         selectCustom({ "--md-sys-color-primary": "#112233" });
+ 
+-        expect(startViewTransition).not.toHaveBeenCalled();
+         expect(document.documentElement.getAttribute("data-md-seed")).toBe(
+             CUSTOM_SEED,
+         );
+@@ -236,28 +207,6 @@ describe("theme store", () => {
+         ).toBe("#112233");
+     });
+ 
+-    it("does not transition the initial apply", () => {
+-        const startViewTransition = stubStartViewTransition();
+-
+-        initTheme();
+-
+-        expect(startViewTransition).not.toHaveBeenCalled();
+-        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
+-            "paper",
+-        );
+-    });
+-
+-    it("applies changes at once when view transitions are unsupported", () => {
+-        selectSeed("blue");
+-        selectStyle("bold");
+-        selectTheme("dark");
+-
+-        const root = document.documentElement;
+-        expect(root.getAttribute("data-md-seed")).toBe("blue");
+-        expect(root.getAttribute("data-md-style")).toBe("bold");
+-        expect(root.getAttribute("data-theme")).toBe("dark");
+-    });
+-
+     it("ignores a stored freeform hue that is not a number", () => {
+         localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, "banana");
+ 
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index e6731aa..1bd687a 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -54,22 +54,6 @@ export function saveSelection(selection: ThemeSelection): void {
+     localStorage.setItem(THEME_STORAGE_KEY, selection.theme);
+ }
+ 
+-// Runs a theme change inside a view transition so the whole app
+-// cross-fades to the new scheme; _md-view-transition.scss sets the
+-// timing. Starting a transition skips any already running, so rapid
+-// switches stay interruptible. Without support the change applies
+-// at once.
+-function applyWithViewTransition(update: () => void): void {
+-    if (typeof document.startViewTransition !== "function") {
+-        update();
+-        return;
+-    }
+-    const transition = document.startViewTransition(update);
+-    // A skipped transition rejects both promises; neither is an error.
+-    transition.ready.catch(() => {});
+-    transition.finished.catch(() => {});
+-}
+-
+ // Reflects a selection on <html>. Single-style seeds never carry a
+ // data-md-style attribute: it is removed, not emptied.
+ export function applySelection(
+@@ -154,13 +138,11 @@ export function selectSeed(
+ ): void {
+     const selection = loadSelection();
+     selection.seed = seed;
++    if (seed !== CUSTOM_SEED) {
++        clearCustomVars(root);
++    }
+     saveSelection(selection);
+-    applyWithViewTransition(() => {
+-        if (seed !== CUSTOM_SEED) {
+-            clearCustomVars(root);
+-        }
+-        applySelection(selection, root);
+-    });
++    applySelection(selection, root);
+ }
+ 
+ export function selectStyle(
+@@ -170,9 +152,7 @@ export function selectStyle(
+     const selection = loadSelection();
+     selection.style = style;
+     saveSelection(selection);
+-    applyWithViewTransition(() => {
+-        applySelection(selection, root);
+-    });
++    applySelection(selection, root);
+ }
+ 
+ export function selectTheme(
+@@ -182,13 +162,9 @@ export function selectTheme(
+     const selection = loadSelection();
+     selection.theme = theme;
+     saveSelection(selection);
+-    applyWithViewTransition(() => {
+-        applySelection(selection, root);
+-    });
++    applySelection(selection, root);
+ }
+ 
+-// Freeform hues apply without a view transition: the picker
+-// re-themes live while dragging, and a transition would lag it.
+ export function selectCustom(
+     vars: Record<string, string>,
+     root: HTMLElement = document.documentElement,
+-- 
+2.47.3
+

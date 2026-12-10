@@ -1,8 +1,9 @@
-From 655dcd46fd0fe1485017a1235d5c770a582cb086 Mon Sep 17 00:00:00 2001
-From: Mochi Patch Builder <patch-builder@localhost>
-Date: Wed, 9 Dec 2026 20:39:36 -0500
-Subject: [PATCH] [Mochi] Fall back when API v2 returns 503
+From cb841f1783e3afa224f4130fdf007a086befc15c Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:14:25 -0500
+Subject: [PATCH] Fall back when the experimental posts API is unavailable
 
+Use the existing Gelbooru handler if Kimochii is unconfigured. Retry the standard posts endpoint when an older deployment returns 503, preserving search filters.
 ---
  api/routes/posts_v2.go          |  2 +-
  api/routes/posts_v2_test.go     | 21 +++++++++++++++------
@@ -93,10 +94,10 @@ index a8d5652..7cc06f0 100644
          store.settings.experimentalPostApi = true;
          fetchMock.mockResolvedValue(
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 70bc938..42a965f 100644
+index 3e04e13..32d96b1 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
-@@ -859,7 +859,11 @@ const store = reactive<Store>({
+@@ -865,7 +865,11 @@ const store = reactive<Store>({
          if (!searchingGelbooruFavorites && this.settings.experimentalPostApi) {
              endpoint = "/api/v2/posts";
          }

@@ -1,0 +1,73 @@
+From 0f1c98792e438cdd0639e6b95db7452594024fe2 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 19:29:34 +0000
+Subject: [PATCH] Fill the settings panel's width with its cards
+
+The segmented groups carry 1rem side margins, so each card
+sits 2rem narrower than the panel while the headings and
+the blacklist card span its full width. Make the settings
+container a flex column whose children stretch, drop the
+groups' side margins, and align the paragraphs with the
+cards' edges; the tab content's padding is then the only
+horizontal inset. Flex items' margins do not collapse, so
+the headings and paragraphs drop their top margins and the
+preceding block's bottom margin provides the separation,
+as collapsing did before.
+
+Change-Id: I1a05eccba9bde7a4fbedd4b77dfff6bfe02d5fc3
+---
+ .../components/sidebar/footer/SettingsTab.vue | 24 ++++++++++++++-----
+ 1 file changed, 18 insertions(+), 6 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index 8d9dd1c..6fb3eb7 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -610,6 +610,22 @@ input[type="range"] {
+     @include md-slider-native;
+ }
+ 
++// The panel is a flex column whose children stretch to its full
++// width, so the cards fill the space the panel offers and the tab
++// content's padding is the only horizontal inset. Flex items'
++// margins do not collapse, so the headings drop their top margin:
++// the preceding block's bottom margin provides the separation, as
++// collapsing did before.
++.settings-container {
++    display: flex;
++    flex-direction: column;
++    align-items: stretch;
++}
++
++h2 {
++    margin-top: 0;
++}
++
+ // Material 3 segmented list, from @/assets/md-list: each section's
+ // rows are separate items with a 2px gap between them, the first and
+ // last items taking the group's corner-lg radius on their outer
+@@ -619,11 +635,7 @@ input[type="range"] {
+     @include md-list-root;
+     @include md-list-segmented;
+     @include md-list-group-base;
+-    // Symmetric side margins: the group is centred in the panel,
+-    // aligned with the paragraphs below the headings. (The upstream
+-    // rows' left-only margin predates the card treatment; on a card
+-    // it reads as a rightward shift.)
+-    margin: 0 1rem 1rem;
++    margin: 0 0 1rem;
+ 
+     > .input-group,
+     > .settings-item {
+@@ -663,7 +675,7 @@ input[type="range"] {
+ }
+ 
+ p {
+-    margin: 1rem;
++    margin: 0 0 1rem;
+ }
+ 
+ .input-group-disabled label {
+-- 
+2.47.3
+

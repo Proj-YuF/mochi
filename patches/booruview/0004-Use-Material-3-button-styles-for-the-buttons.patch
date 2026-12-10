@@ -1,0 +1,564 @@
+From 134dccbedccc23fc0f129dd0346d9ea4cced39f8 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 16:12:47 +0000
+Subject: [PATCH] Use Material 3 button styles for the buttons
+
+Port labs/gb's button tokens and base styles onto the
+client's button classes: filled, tonal, outlined, and
+text variants by class, with the pressed shape morph and
+disabled wash as labs/gb defines them. Theme the top bar
+buttons with the on-surface color, give the collapsable
+toggles the outlined treatment, and make the default
+blacklist's dismiss button a text button.
+
+Change-Id: I2acc5b0e2d5368aa1677ab1a4beb1eb207aaea0a
+---
+ client/src/assets/_buttons.scss               |   3 +
+ client/src/assets/_document.scss              |   1 +
+ client/src/assets/_md-button.scss             | 299 ++++++++++++++++++
+ client/src/components/Collapsable.vue         |  10 +
+ client/src/components/ContentWarning.vue      |  44 +--
+ client/src/components/DropdownMenu.vue        |   2 +
+ .../components/favorites/FavoritesHeader.vue  |   6 +-
+ .../src/components/search/QuickTagsButton.vue |   3 +
+ .../components/search/SearchFooterButtons.vue |   6 +-
+ client/src/components/sidebar/Sidebar.vue     |  13 +-
+ .../components/sidebar/footer/Blacklist.vue   |  10 +
+ 11 files changed, 370 insertions(+), 27 deletions(-)
+ create mode 100644 client/src/assets/_md-button.scss
+
+diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
+index 5986587..d1b3185 100644
+--- a/client/src/assets/_buttons.scss
++++ b/client/src/assets/_buttons.scss
+@@ -89,3 +89,6 @@
+     width: 100%;
+     margin: 1em 0;
+ }
++
++// Material 3 button styles; they override the classes above.
++@import "./md-button";
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 2e08bc2..18e83b1 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -107,6 +107,7 @@ select {
+ .btn-link {
+     background: none;
+     border: none;
++    color: var(--md-sys-color-primary);
+     text-decoration: underline;
+     cursor: pointer;
+     padding: 0;
+diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
+new file mode 100644
+index 0000000..4fad14b
+--- /dev/null
++++ b/client/src/assets/_md-button.scss
+@@ -0,0 +1,299 @@
++// Material 3 buttons, ported from labs/gb in material-web
++// (components/button/button.scss and _button-tokens.scss):
++//   .btn-primary -> filled, .btn-primary-darker -> tonal,
++//   .btn-gray -> outlined, .btn-danger -> filled with error colours,
++//   .btn-quick-tags -> tonal (overrides the filled colours).
++// The shared classes use the xs size; the content warning consent
++// buttons (ContentWarning.vue) use md. System token references have
++// no fallbacks: the variables always exist (_md-sys-tokens.scss and
++// the theme generator).
++
++@import "./colors";
++
++// Token mixins, from _button-tokens.scss.
++
++@mixin md-btn-root {
++    --container-color: transparent;
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --container-height: auto;
++    --container-shape: calc(var(--container-height) / 2);
++    --icon-color: currentColor;
++    --icon-label-space: 8px;
++    --icon-size: 20px;
++    --label-text: var(--md-sys-typescale-label-lg);
++    --label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --label-text-color: currentColor;
++    --label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --leading-space: 0;
++    --md-icon-fill: 1;
++    --outline-color: transparent;
++    --outline-width: 0;
++    --state-layer-color: transparent;
++    --trailing-space: 0;
++}
++
++@mixin md-btn-unselected {
++    --md-icon-fill: 0;
++}
++
++@mixin md-btn-selected {
++    --container-shape: var(--md-sys-shape-corner-md);
++    --md-icon-fill: 1;
++}
++
++@mixin md-btn-xs {
++    --container-height: 32px;
++    --leading-space: 12px;
++    --outline-width: 1px;
++    --trailing-space: 12px;
++}
++
++@mixin md-btn-sm {
++    --container-height: 40px;
++    --leading-space: 16px;
++    --outline-width: 1px;
++    --trailing-space: 16px;
++}
++
++@mixin md-btn-md {
++    --container-height: 56px;
++    --icon-size: 24px;
++    --label-text: var(--md-sys-typescale-title-md);
++    --label-text-axes: var(--md-sys-typescale-title-md-axes);
++    --label-text-tracking: var(--md-sys-typescale-title-md-tracking);
++    --leading-space: 24px;
++    --outline-width: 1px;
++    --trailing-space: 24px;
++}
++
++@mixin md-btn-md-selected {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-lg {
++    --container-height: 96px;
++    --icon-label-space: 12px;
++    --icon-size: 32px;
++    --label-text: var(--md-sys-typescale-headline-sm);
++    --label-text-axes: var(--md-sys-typescale-headline-sm-axes);
++    --label-text-tracking: var(--md-sys-typescale-headline-sm-tracking);
++    --leading-space: 48px;
++    --outline-width: 2px;
++    --trailing-space: 48px;
++}
++
++@mixin md-btn-lg-selected {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-xl {
++    --container-height: 136px;
++    --icon-label-space: 16px;
++    --icon-size: 40px;
++    --label-text: var(--md-sys-typescale-headline-lg);
++    --label-text-axes: var(--md-sys-typescale-headline-lg-axes);
++    --label-text-tracking: var(--md-sys-typescale-headline-lg-tracking);
++    --leading-space: 64px;
++    --outline-width: 3px;
++    --trailing-space: 64px;
++}
++
++@mixin md-btn-xl-selected {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square {
++    --container-shape: var(--md-sys-shape-corner-md);
++}
++
++@mixin md-btn-square-md {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-square-lg {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square-xl {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square-selected {
++    --container-shape: calc(var(--container-height) / 2);
++}
++
++@mixin md-btn-pressed {
++    --container-shape: var(--md-sys-shape-corner-sm);
++}
++
++@mixin md-btn-pressed-md {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-pressed-lg {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-pressed-xl {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-disabled {
++    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 10%);
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --label-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++}
++
++// Base element styles, from button.scss. padding-block is 0 because
++// _document.scss gives every <button> vertical padding, which would
++// break the container heights.
++
++@mixin md-btn-base {
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    min-height: var(--container-height);
++    gap: var(--icon-label-space);
++    padding-block: 0;
++    padding-inline: var(--leading-space) var(--trailing-space);
++    border: var(--outline-width) solid var(--outline-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    background-color: var(--container-color);
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    font-variation-settings: var(--label-text-axes);
++    -webkit-font-smoothing: antialiased;
++    transition:
++        border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9),
++        var(--ripple-transition, 0s);
++    --md-icon-color: var(--icon-color);
++    --md-icon-size: var(--icon-size);
++
++    &:not(:disabled, .disabled, [aria-disabled='true']) {
++        cursor: pointer;
++    }
++
++    &:has(.fx-playing) {
++        --outline-color: transparent;
++        --container-elevation: none;
++    }
++}
++
++// labs/gb buttons have no hover colours (hover feedback is the
++// ripple), so hover is pinned to the resting colours to override the
++// lightened hover backgrounds in _buttons.scss.
++
++.btn-primary,
++.btn-primary-darker,
++.btn-gray,
++.btn-danger {
++    @include md-btn-root;
++    @include md-btn-base;
++
++    &:where(.btn-unselected, [aria-pressed='false']) {
++        @include md-btn-unselected;
++    }
++
++    &:is(.btn-selected, [aria-pressed='true']) {
++        @include md-btn-selected;
++    }
++
++    &:not(:disabled):hover {
++        background-color: var(--container-color);
++        border-color: var(--outline-color);
++    }
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled='true'])
++        ) {
++        @include md-btn-pressed;
++    }
++
++    &:is(:disabled, .disabled, [aria-disabled='true']) {
++        @include md-btn-disabled;
++        filter: none;
++
++        &:where(.btn-gray:not(.btn-selected, [aria-pressed='true'])) {
++            // outlined-disabled
++            --container-color: transparent;
++        }
++    }
++}
++
++.btn-primary {
++    // filled
++    --container-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-primary);
++    --label-text-color: var(--md-sys-color-on-primary);
++    @include md-btn-xs;
++
++    &:where(.btn-unselected, [aria-pressed='false']) {
++        // filled-unselected
++        --container-color: var(--md-sys-color-surface-container);
++        --icon-color: var(--md-sys-color-on-surface-variant);
++        --label-text-color: var(--md-sys-color-on-surface-variant);
++    }
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // filled-selected
++        --container-color: var(--md-sys-color-primary);
++        --icon-color: var(--md-sys-color-on-primary);
++        --label-text-color: var(--md-sys-color-on-primary);
++    }
++}
++
++.btn-primary-darker {
++    // tonal
++    --container-color: var(--md-sys-color-secondary-container);
++    --icon-color: var(--md-sys-color-on-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++    @include md-btn-xs;
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // tonal-selected
++        --container-color: var(--md-sys-color-secondary);
++        --icon-color: var(--md-sys-color-on-secondary);
++        --label-text-color: var(--md-sys-color-on-secondary);
++    }
++}
++
++.btn-quick-tags {
++    // tonal; it also carries .btn-primary, so these colours override
++    // the filled ones. QuickTagsButton.vue keeps the geometry.
++    --container-color: var(--md-sys-color-secondary-container);
++    --icon-color: var(--md-sys-color-on-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++}
++
++.btn-gray {
++    // outlined
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --outline-color: var(--md-sys-color-outline-variant);
++    @include md-btn-xs;
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // outlined-selected
++        --container-color: var(--md-sys-color-inverse-surface);
++        --icon-color: var(--md-sys-color-inverse-on-surface);
++        --label-text-color: var(--md-sys-color-inverse-on-surface);
++        --outline-color: transparent;
++    }
++}
++
++.btn-danger {
++    // filled with the error pair (labs/gb has no error variant)
++    --container-color: var(--md-sys-color-error);
++    --icon-color: var(--md-sys-color-on-error);
++    --label-text-color: var(--md-sys-color-on-error);
++    @include md-btn-xs;
++}
++
++// .btn-block sets display: block in _buttons.scss; ported buttons are
++// flex containers, so keep the full-width sizing with flex layout.
++.btn-block {
++    display: flex;
++}
+diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
+index d4dbf21..6ee3f38 100644
+--- a/client/src/components/Collapsable.vue
++++ b/client/src/components/Collapsable.vue
+@@ -34,6 +34,16 @@ const show = ref(defaultOpen);
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
++@import "@/assets/colors";
++
++// Material 3 outlined button, from labs/gb's button tokens (the
++// same treatment .btn-gray gets in @/assets/md-button).
++.btn-primary {
++    --container-color: transparent;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --outline-color: var(--md-sys-color-outline-variant);
++}
+ 
+ .btn-unstyled {
+     display: block;
+diff --git a/client/src/components/ContentWarning.vue b/client/src/components/ContentWarning.vue
+index d0b8d22..5aa10d6 100644
+--- a/client/src/components/ContentWarning.vue
++++ b/client/src/components/ContentWarning.vue
+@@ -137,14 +137,36 @@ function consentNSFWWithBlacklist() {
+     animation: 400ms ease fade-out-anim;
+ }
+ 
++// Material 3 filled buttons (md size), from @/assets/md-button. The
++// color classes come after .btn-consent so their colors win over the
++// transparent container color in the root token mixin.
++.btn-consent {
++    @include md-btn-root;
++    @include md-btn-md;
++    @include md-btn-base;
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-btn-pressed-md;
++    }
++
++    &:is(:disabled, .disabled, [aria-disabled="true"]) {
++        @include md-btn-disabled;
++        cursor: not-allowed;
++    }
++}
++
+ .btn-green {
+-    background-color: #70e570;
+-    color: black;
++    --container-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-primary);
++    --label-text-color: var(--md-sys-color-on-primary);
+ }
+ 
+ .btn-red {
+-    background-color: #830b0b;
+-    color: white;
++    --container-color: var(--md-sys-color-error);
++    --icon-color: var(--md-sys-color-on-error);
++    --label-text-color: var(--md-sys-color-on-error);
+ }
+ 
+ .cw-container {
+@@ -175,20 +197,6 @@ function consentNSFWWithBlacklist() {
+     color: #0c0;
+ }
+ 
+-.btn-consent {
+-    border-radius: 10px;
+-    border: none;
+-    padding: 1rem;
+-    cursor: pointer;
+-
+-    transition: opacity ease 900ms;
+-
+-    &:disabled {
+-        opacity: 0.5;
+-        cursor: not-allowed;
+-    }
+-}
+-
+ @keyframes appear-anim {
+     from {
+         /* HACK: fixes a ~500ms delay on page load in chrome browsers due to "paint holding". */
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 1224ed8..8b83572 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -83,6 +83,8 @@ const menuPosition = computed(() => {
+         width: 100%;
+         padding: 12px;
+         text-align: left;
++        /* ported buttons are flex containers; keep menu items left aligned */
++        justify-content: flex-start;
+     }
+ 
+     &:first-of-type,
+diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
+index c4b6e0b..160c6af 100644
+--- a/client/src/components/favorites/FavoritesHeader.vue
++++ b/client/src/components/favorites/FavoritesHeader.vue
+@@ -61,12 +61,12 @@ onUnmounted(() =>
+ }
+ 
+ .header-toggle-btn {
+-    border: 1px solid #666;
++    border: 1px solid var(--md-sys-color-outline);
+     border-top: none;
+     padding: 0.6rem 1.6rem;
+     border-radius: 0 0 6px 6px;
+-    background-color: #1e1e1e;
+-    color: #aaa;
++    background-color: var(--md-sys-color-surface-container-low);
++    color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+     display: block;
+     margin: auto;
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index c655b3f..6ebbb35 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -192,6 +192,9 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ }
+ 
+ .btn-quick-tags {
++    /* attached to the search input on its left side */
++    border-top-left-radius: 0;
++    border-bottom-left-radius: 0;
+     border-top-right-radius: 4px;
+     border-bottom-right-radius: 4px;
+ 
+diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
+index 7956c23..5be30a4 100644
+--- a/client/src/components/search/SearchFooterButtons.vue
++++ b/client/src/components/search/SearchFooterButtons.vue
+@@ -55,9 +55,9 @@ function unsaveSearch() {
+     margin-top: 0.8em;
+ 
+     button {
+-        background-color: #333;
+-        border: 1px solid #555;
+-        color: #ddd;
++        background-color: var(--md-sys-color-surface-container);
++        border: 1px solid var(--md-sys-color-outline-variant);
++        color: var(--md-sys-color-on-surface-variant);
+         border-radius: 4px;
+         padding: 0.3em 0.4em;
+         width: 36px;
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 0d5d10a..895aec0 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -115,9 +115,13 @@ $sidebar-btn-width: 60px;
+ 
+     .router-link-active {
+         .btn-sidebar {
+-            color: $color-primary-light;
++            color: var(--md-sys-color-on-surface);
+             filter: drop-shadow(
+-                0 0 5px transparentize($color-primary-light, 0.6)
++                0 0 5px
++                    hsl(
++                        from var(--md-sys-color-primary)
++                            h s l / 40%
++                    )
+             );
+         }
+     }
+@@ -130,7 +134,10 @@ $sidebar-btn-width: 60px;
+     font-size: 0;
+     width: 60px;
+     height: 60px;
+-    color: $color-primary-lighter;
++    // Standard icon button colors, from labs/gb's icon button: no
++    // container color, and the icon takes the theme's on-surface color
++    // (hover/press feedback is the ripple, as in labs/gb).
++    color: var(--md-sys-color-on-surface);
+ 
+     .bi {
+         width: 100%;
+diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
+index be54d3b..60d55ee 100644
+--- a/client/src/components/sidebar/footer/Blacklist.vue
++++ b/client/src/components/sidebar/footer/Blacklist.vue
+@@ -118,6 +118,16 @@ function addAllFromDefaultBlacklist() {
+     padding: 0.8rem;
+     background-color: $color-primary-darker;
+ 
++    // "don't show again" is a text button, not the tonal button
++    // .btn-primary-darker otherwise maps to: transparent container
++    // and a primary label, with the text variant's values from
++    // @/assets/md-button.
++    .btn-primary-darker {
++        --container-color: transparent;
++        --icon-color: var(--md-sys-color-primary);
++        --label-text-color: var(--md-sys-color-primary);
++    }
++
+     p {
+         color: $color-primary-light;
+ 
+-- 
+2.47.3
+

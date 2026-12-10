@@ -1,18 +1,48 @@
-From e016fa749e93d1bd23718d0cecce338b2ab310de Mon Sep 17 00:00:00 2001
-From: Mochi Patch Builder <patch-builder@localhost>
-Date: Wed, 9 Dec 2026 20:38:30 -0500
-Subject: [PATCH] [Mochi] Build the client with Vite 8
+From 87d19b184331f235a0bc0389c354b23de64451cf Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:33:06 +0000
+Subject: [PATCH] Build the client with Vite 8
 
+The client built with Vite 6, whose Rollup-based bundler was
+the slow half of every production build. Vite 8 bundles with
+Rolldown and cuts that step substantially.
+
+Bump vite to 8.4.2, @vitejs/plugin-vue to 6.1.1,
+@vitejs/plugin-vue-jsx to 5.1.7, and vite-plugin-vue-devtools
+to 8.2.1, the versions whose peer ranges accept Vite 8, and
+regenerate the lockfile. Vitest 4.1 already accepts Vite 8 and
+stays pinned. The workspace file excludes vite@8.4.2 from
+pnpm's minimum-release-age gate, as pnpm requires for a
+package this new.
+
+Vite 8's config loader plans to require file extensions on
+relative imports, so add them in vite.config.ts and the theme
+tools, and allow TypeScript extension imports in
+tsconfig.node.json. The theme CSS plugin needs no changes: its
+resolveId and load hooks are plain Rolldown-compatible hooks.
+
+Paired builds on this machine: the full build (vue-tsc plus
+vite build) drops from 23.0s to 18.8s, and the vite step alone
+from 16.8s to 10.6s; in build-only pairs it drops from about
+8-9s to about 4-6s. The test suite passes unchanged, and the
+built CSS carries the same 100 generated scheme rules.
+
+Change-Id: I4601d0a2fc69b87aed6da247a4287806bb1c1e95
 ---
- client/package.json   |    8 +-
- client/pnpm-lock.yaml | 1478 +++++++++++++++++++++++------------------
- 2 files changed, 841 insertions(+), 645 deletions(-)
+ client/package.json              |    8 +-
+ client/pnpm-lock.yaml            | 1478 +++++++++++++++++-------------
+ client/pnpm-workspace.yaml       |    2 +
+ client/tools/generate-css.ts     |    4 +-
+ client/tools/theme-css-plugin.ts |    2 +-
+ client/tsconfig.node.json        |    1 +
+ client/vite.config.ts            |    2 +-
+ 7 files changed, 848 insertions(+), 649 deletions(-)
 
 diff --git a/client/package.json b/client/package.json
-index 3a4f262..7505d60 100644
+index d7813e7..05388f9 100644
 --- a/client/package.json
 +++ b/client/package.json
-@@ -25,8 +25,8 @@
+@@ -27,8 +27,8 @@
          "@iconify-json/bi": "^1.2.7",
          "@tsconfig/node22": "22.0.1",
          "@types/node": "22.14.1",
@@ -23,7 +53,7 @@ index 3a4f262..7505d60 100644
          "@vue/test-utils": "^2.4.11",
          "@vue/tsconfig": "0.7.0",
          "jsdom": "^30.0.1",
-@@ -35,8 +35,8 @@
+@@ -37,8 +37,8 @@
          "sass-embedded": "1.87.0",
          "typescript": "5.8.3",
          "unplugin-icons": "^24.0.0",
@@ -35,10 +65,10 @@ index 3a4f262..7505d60 100644
          "vue-component-type-helpers": "^3.3.10",
          "vue-tsc": "2.2.8"
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
-index d41f4dc..773c17e 100644
+index 86a29c4..ca154f3 100644
 --- a/client/pnpm-lock.yaml
 +++ b/client/pnpm-lock.yaml
-@@ -22,7 +22,7 @@ importers:
+@@ -31,7 +31,7 @@ importers:
          version: 3.5.42(typescript@5.8.3)
        vue-router:
          specifier: git+https://codeberg.org/jessienyan/vue-router.git#4f886002816e9fcbfa25b858d4fe22d90ab38a97&path:/packages/router
@@ -47,7 +77,7 @@ index d41f4dc..773c17e 100644
      devDependencies:
        '@biomejs/biome':
          specifier: 2.5.8
-@@ -37,11 +37,11 @@ importers:
+@@ -46,11 +46,11 @@ importers:
          specifier: 22.14.1
          version: 22.14.1
        '@vitejs/plugin-vue':
@@ -63,7 +93,7 @@ index d41f4dc..773c17e 100644
        '@vue/test-utils':
          specifier: ^2.4.11
          version: 2.4.11(@vue/compiler-dom@3.5.40)(@vue/server-renderer@3.5.42)(vue@3.5.42(typescript@5.8.3))
-@@ -65,16 +65,16 @@ importers:
+@@ -74,16 +74,16 @@ importers:
          version: 5.8.3
        unplugin-icons:
          specifier: ^24.0.0
@@ -86,7 +116,7 @@ index d41f4dc..773c17e 100644
        vue-component-type-helpers:
          specifier: ^3.3.10
          version: 3.3.10
-@@ -90,9 +90,6 @@ packages:
+@@ -99,9 +99,6 @@ packages:
    '@antfu/install-pkg@2.1.0':
      resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
  
@@ -96,7 +126,7 @@ index d41f4dc..773c17e 100644
    '@asamuzakjp/css-color@6.0.5':
      resolution: {integrity: sha512-mbhpPMmnw/kwW19aRNmSUl1QzLbdGo1SCuE49BT98MNwqF6zaHb3o2owssFc/PEO/4t2UjqtCNwocuDtJornzA==}
      engines: {node: ^22.13.0 || >=24.0.0}
-@@ -101,90 +98,172 @@ packages:
+@@ -110,90 +107,172 @@ packages:
      resolution: {integrity: sha512-UJLfKXBhrc8i1vH2eJXuYQMwlsLKWFw3O+CPqXSuVEiikeAim3UgrfWX0k4tA/X8cRFM8iZ7OaqBokFGbYusdg==}
      engines: {node: ^22.13.0 || >=24.0.0}
  
@@ -148,8 +178,8 @@ index d41f4dc..773c17e 100644
      resolution: {integrity: sha512-wem6WaBj4NaVYVdNhLPPVacES6ZJ+KBBfSkTMD3YZxbP3rm3Di85tJU5ljaUNhaOynt+Aj0xruhYuzQBt8n71g==}
      engines: {node: '>=6.9.0'}
  
-+  '@babel/helper-create-class-features-plugin@7.29.18':
-+    resolution: {integrity: sha512-nQIZFPNQuvKRRBrRmzBuPDmU5kERphojLIqkPbiuA2f5gHSagxPyT5zBIj4JBSEbdGi8cxdqKqN6QEFhib14Rg==}
++  '@babel/helper-create-class-features-plugin@7.29.17':
++    resolution: {integrity: sha512-wN402n5bTKhdw+DY0VgE+RU7evPzrLgiFpW10yo0Zo24cuPLGmgPVSWojfcAlXs8FkztWde8q+8poku1zACEnw==}
 +    engines: {node: '>=6.9.0'}
 +    peerDependencies:
 +      '@babel/core': ^7.0.0
@@ -168,8 +198,8 @@ index d41f4dc..773c17e 100644
      resolution: {integrity: sha512-3nQVUAtvkKH9zahfWgw96Jc/uFOmjACE1kQz82E2lqWmHBgjzbNlsC22nuQTfahmWeQtTq5nQ/4Nnd2A1wj4zA==}
      engines: {node: '>=6.9.0'}
  
-+  '@babel/helper-member-expression-to-functions@7.29.18':
-+    resolution: {integrity: sha512-o6pvKH62awhMKXgjTDXfKdUBM6ZIaKoeqKHuZiADWQnOl3H+L8vLp5CdL5BgMSD5scUe220RgdFZ3jfKsWhEgQ==}
++  '@babel/helper-member-expression-to-functions@7.29.17':
++    resolution: {integrity: sha512-/mTo42pDFDxzfYCCL24qxlMPKHcz47iUXr9GfhbV/CHnFkOaAFObtsJQ2y3G3e2qP3eRrvlQ29QqBfVllOhonQ==}
 +    engines: {node: '>=6.9.0'}
 +
    '@babel/helper-member-expression-to-functions@7.29.7':
@@ -266,12 +296,12 @@ index d41f4dc..773c17e 100644
  
 -  '@babel/parser@7.29.7':
 -    resolution: {integrity: sha512-hnORnjP/1P/zFEndoeX+n+t1RwWRJiJpM/jO7FW32Kn9r5+sJB2JWOdYo4L6k78j15eCwY3Gm/7364B1EMwtNg==}
-+  '@babel/parser@7.29.18':
-+    resolution: {integrity: sha512-4FReFlhYgNWMP0TtJaRKdaaARKakI6Gy6j47eOX5fEqVDO3UyftaxM9vHWvGLgWcX88sYJ8w+3ofHuBTrrpXDA==}
++  '@babel/parser@7.29.17':
++    resolution: {integrity: sha512-I+0olVqWMm9bimQJc/5B3jn1nivNDXtnMtDVs07XdHzZLcWa2N/mlCTPmAsQg95QcKoXSuFD2Yz4fwdtoyk7DQ==}
      engines: {node: '>=6.0.0'}
      hasBin: true
  
-@@ -222,28 +301,48 @@ packages:
+@@ -231,28 +310,48 @@ packages:
      peerDependencies:
        '@babel/core': ^7.0.0-0
  
@@ -287,8 +317,8 @@ index d41f4dc..773c17e 100644
      peerDependencies:
        '@babel/core': ^7.0.0-0
  
-+  '@babel/plugin-transform-typescript@7.29.18':
-+    resolution: {integrity: sha512-ejuI0gghxHPEKhCBSA+qy0p+z+s7aOMqFNbMWwvgbh+JZEWmmQLGgxLk9JDtntew/+OMDnTc/egONk/uPKL1WA==}
++  '@babel/plugin-transform-typescript@7.29.17':
++    resolution: {integrity: sha512-n6zjiDiKZwII0iqSv5o9qW92Yy4R+5+vryrkp3Rcx5AQbQWOi8XF4VDYzfBCDWf/lD7b1h7pGxDXR2ORiobBVg==}
 +    engines: {node: '>=6.9.0'}
 +    peerDependencies:
 +      '@babel/core': ^7.0.0-0
@@ -307,8 +337,8 @@ index d41f4dc..773c17e 100644
      resolution: {integrity: sha512-puq+Gf35oI24FeN11LkoUQFqv9uwNeWpxXZi/Ji3rRIoKAzKnxRaZ+Gkj0vKS9ZCiTESfng1N9LyOyXvo+m+Gg==}
      engines: {node: '>=6.9.0'}
  
-+  '@babel/traverse@7.29.18':
-+    resolution: {integrity: sha512-4d9bEGBJqWmJAih7+fkSQQIzcnmzhXhk4Y7s3iBNj+EMBN/IkmX//3wa0HG0hH4vzf0oJfbqg0FWCmVn7rTFAQ==}
++  '@babel/traverse@7.29.17':
++    resolution: {integrity: sha512-q+CnfQcmNfDdOUARkt9FWtdR0HPOCcyQBj1Z7l2SOpFIfUB/XI3dXS0B5UOlZWwQCun80xVhgcv4ip6w128u9g==}
 +    engines: {node: '>=6.9.0'}
 +
    '@babel/traverse@7.29.7':
@@ -317,12 +347,12 @@ index d41f4dc..773c17e 100644
  
 -  '@babel/types@7.29.7':
 -    resolution: {integrity: sha512-4zBIxpPzowiZpusoFkyGVwakdRJUyuH5PxQ/PrqghfdFWWasvnCdPfQXHrenDai+gyLARulZjZowCOj6fjT4pA==}
-+  '@babel/types@7.29.18':
-+    resolution: {integrity: sha512-mE7CnaDw8d6YZeACu9N6OVAI/XJ0G4QmWGBfQ0jC+1UOvZheAwPeygLhDZ1sCce9lR4q/NuCfa4r6Jqs86Mgcg==}
++  '@babel/types@7.29.17':
++    resolution: {integrity: sha512-kzo3lZUbI0gARA4QvhmOTH/aws2SrZ880ECQRIjPPSrdfBM0bZCkj1U7UN2fB0GNeXayqCiLVXa2+1jAhn377Q==}
      engines: {node: '>=6.9.0'}
  
    '@babel/types@7.29.8':
-@@ -353,162 +452,6 @@ packages:
+@@ -362,162 +461,6 @@ packages:
    '@csstools/normalize.css@12.1.1':
      resolution: {integrity: sha512-YAYeJ+Xqh7fUou1d1j9XHl44BmsuThiTr4iNrgCQ3J27IbhXsxXDGZ1cXv8Qvs99d4rBbLiSKy3+WZiet32PcQ==}
  
@@ -485,7 +515,7 @@ index d41f4dc..773c17e 100644
    '@exodus/bytes@1.15.1':
      resolution: {integrity: sha512-S6mL0yNB/Abt9Ei4tq8gDhcczc4S3+vQ4ra7vxnAf+YHC02srtqxKKZghx2Dq6p0e66THKwR6r8N6P95wEty7Q==}
      engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
-@@ -550,6 +493,9 @@ packages:
+@@ -565,6 +508,9 @@ packages:
    '@one-ini/wasm@0.1.1':
      resolution: {integrity: sha512-XuySG1E38YScSJoMlqovLru4KTUNSjgVTIjyh7qMX6aNN5HY5Ct5LhRJdxO79JtTzKfzV/bnWpz+zquYrISsvw==}
  
@@ -495,7 +525,7 @@ index d41f4dc..773c17e 100644
    '@pkgjs/parseargs@0.11.0':
      resolution: {integrity: sha512-+1VkjdD0QBLPodGrJUeqarH8VAIvQODIbwh9XpP5Syisf7YoQgsJKPNFoqqLQlu+VQ/tVSshMR6loPMn8U+dPg==}
      engines: {node: '>=14'}
-@@ -557,14 +503,109 @@ packages:
+@@ -572,14 +518,109 @@ packages:
    '@polka/url@1.0.0-next.29':
      resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
  
@@ -613,7 +643,7 @@ index d41f4dc..773c17e 100644
  
    '@rollup/rollup-android-arm-eabi@4.62.3':
      resolution: {integrity: sha512-c0wdcekXtQvvn5Tsrk/+op/gUArrbWaFduBnTLP2l1cKLSQs4diMWjJw3m6A0DdzT8dAAX95KpkJ3qynCePbmw==}
-@@ -704,13 +745,6 @@ packages:
+@@ -719,13 +760,6 @@ packages:
      cpu: [x64]
      os: [win32]
  
@@ -627,7 +657,7 @@ index d41f4dc..773c17e 100644
    '@standard-schema/spec@1.1.0':
      resolution: {integrity: sha512-l2aFy5jALhniG5HgqrD6jXLi/rUWrKvqN/qJx6yoJsgKhblVd+iqqU4RCXavm/jPityDo5TCvKMnpjKnOriy0w==}
  
-@@ -729,19 +763,19 @@ packages:
+@@ -744,19 +778,19 @@ packages:
    '@types/node@22.14.1':
      resolution: {integrity: sha512-u0HuPQwe/dHrItgHHpmw3N2fYCR6x4ivMNbPHRkBVP4CvN+kiRrKHWk3i8tXiO/joPwXLMYvF9TTF0eqgHIuOw==}
  
@@ -656,7 +686,7 @@ index d41f4dc..773c17e 100644
  
    '@vitest/expect@4.1.10':
      resolution: {integrity: sha512-YsCn+qAk1GWjQOWFEsEcL2gNQ0zmVmQu3T03qP6UyjhtmdtwtbuI+DASn/7iQB3HGTXkdBwGddzxPlmiql5vlA==}
-@@ -793,6 +827,9 @@ packages:
+@@ -808,6 +842,9 @@ packages:
    '@vue/babel-helper-vue-transform-on@1.5.0':
      resolution: {integrity: sha512-0dAYkerNhhHutHZ34JtTl2czVQHUNWv6xEbkdF5W+Yrv5pCWsqjeORdOgbtW2I9gWlt+wBmVn+ttqN9ZxR5tzA==}
  
@@ -666,7 +696,7 @@ index d41f4dc..773c17e 100644
    '@vue/babel-plugin-jsx@1.5.0':
      resolution: {integrity: sha512-mneBhw1oOqCd2247O0Yw/mRwC9jIGACAJUlawkmMBiNmL4dGA2eMzuNZVNqOUfYTa6vqmND4CtOPzmEEEqLKFw==}
      peerDependencies:
-@@ -801,11 +838,24 @@ packages:
+@@ -816,11 +853,24 @@ packages:
        '@babel/core':
          optional: true
  
@@ -691,7 +721,7 @@ index d41f4dc..773c17e 100644
    '@vue/compiler-core@3.5.40':
      resolution: {integrity: sha512-39E8IgOhTbVDnoJFMKc2DvYnypcZwUqgUhQkccva/0m6FUwtIKSGV7n1hpVmYcFaoRAwf9pBcwnKlCEsN63ZEQ==}
  
-@@ -830,20 +880,14 @@ packages:
+@@ -845,20 +895,14 @@ packages:
    '@vue/devtools-api@8.2.1':
      resolution: {integrity: sha512-6u4vXBlIBAC1wMplIZgpyPn7uh/s4Bf6F5bMzvLv+EdJ0aHs/+4B7Ygv864EStQSjRbsRzTko/kUG1A1IejQ3A==}
  
@@ -714,7 +744,7 @@ index d41f4dc..773c17e 100644
    '@vue/devtools-shared@8.2.1':
      resolution: {integrity: sha512-Fkac7lUdGReh6pVOi3AYPRGe82LQqRmAfThW7RRligOAP0ZA/Z1z9XLHDM9dv34pV2HRc79DK8uKPeG2fLnA/g==}
  
-@@ -925,6 +969,10 @@ packages:
+@@ -940,6 +984,10 @@ packages:
      resolution: {integrity: sha512-4Dj6M28JB+oAH8kFkTLUo+a2jwOFkuqb3yucU0CANcRRUbxS0cP0nZYCGjcc3BNXwRIsUVmDGgzawme7zvJHvg==}
      engines: {node: '>=12'}
  
@@ -725,7 +755,7 @@ index d41f4dc..773c17e 100644
    assertion-error@2.0.1:
      resolution: {integrity: sha512-Izi8RQcffqCeNVgFigKli1ssklIbpHnCYc6AknXGYoB6grJqyeby7jv12JUQgmTAnIDnbck1uxksT4dzN3PWBA==}
      engines: {node: '>=12'}
-@@ -954,6 +1002,9 @@ packages:
+@@ -969,6 +1017,9 @@ packages:
    birpc@2.9.0:
      resolution: {integrity: sha512-KrayHS5pBi69Xi9JmvoqrIgYGDkD6mcSe/i6YKi3w5kekCLzrX4+nawcXqrj2tIp50Kw/mT/s3p+GVK0A0sKxw==}
  
@@ -735,7 +765,7 @@ index d41f4dc..773c17e 100644
    brace-expansion@2.1.4:
      resolution: {integrity: sha512-hGfVzPxthbf3+2yjg/RBs60cB0FhqBS/zvdV/4wn4/BmN0bNMMHPc4V/BbFieqf1TKAGGAHnY4eSjajCl0f2Xg==}
  
-@@ -1009,10 +1060,6 @@ packages:
+@@ -1024,10 +1075,6 @@ packages:
    convert-source-map@2.0.0:
      resolution: {integrity: sha512-Kvp459HrV2FEJ1CAsi1Ku+MY3kasH19TFykTz2xWmMeq6bk2NU3XXvfJ+Q61m0xktWwt+1HSYf3JZsTms3aRJg==}
  
@@ -746,7 +776,7 @@ index d41f4dc..773c17e 100644
    cross-spawn@7.0.6:
      resolution: {integrity: sha512-uV2QOWP2nWzsy2aMp8aRibhi9dlzF5Hgh5SHaB9OiTGEyDTiJJyx0uy51QXdyWbtAHNua4XJzUKca3OzKUd3vA==}
      engines: {node: '>= 8'}
-@@ -1047,14 +1094,18 @@ packages:
+@@ -1062,14 +1109,18 @@ packages:
      resolution: {integrity: sha512-x1VCxdX4t+8wVfd1so/9w+vQ4vx7lKd2Qp5tDRutErwmR85OgmfX7RlLRMWafRMY7hbEiXIbudNrjOAPa/hL8Q==}
      engines: {node: '>=18'}
  
@@ -767,7 +797,7 @@ index d41f4dc..773c17e 100644
    eastasianwidth@0.2.0:
      resolution: {integrity: sha512-I88TYZWc9XiYHRQ4/3c5rjjfgkjhLyW2luGIheGERbNQ6OY7yTybanSpDXZa8y7VUP9YmDcYa+eyq4ca7iLqWA==}
  
-@@ -1080,17 +1131,12 @@ packages:
+@@ -1095,17 +1146,12 @@ packages:
      resolution: {integrity: sha512-zwfzJecQ/Uej6tusMqwAqU/6KL2XaB2VZ2Jg54Je6ahNBGNH6Ek6g3jjNCF0fG9EWQKGZNddNjU5F1ZQn/sBnA==}
      engines: {node: '>=20.19.0'}
  
@@ -787,7 +817,7 @@ index d41f4dc..773c17e 100644
    escalade@3.2.0:
      resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
      engines: {node: '>=6'}
-@@ -1101,10 +1147,6 @@ packages:
+@@ -1116,10 +1162,6 @@ packages:
    estree-walker@3.0.3:
      resolution: {integrity: sha512-7RUKfXgSMMkzt6ZuXmqapOurLGPPfgj6l9uRZ7lRGolvk0y2yocc35LdcxKC5PQZdn2DMqioAQ2NoWcrTKmm6g==}
  
@@ -798,7 +828,7 @@ index d41f4dc..773c17e 100644
    expect-type@1.4.0:
      resolution: {integrity: sha512-KfYbmpRm0VbLjEvVa9yGwCi9GI34xvi7A/HXYWQO65CSD2u3MczUJSuwXKFIxlGsgBQizV9q5J9NHj4VG0n+pA==}
      engines: {node: '>=12.0.0'}
-@@ -1121,18 +1163,10 @@ packages:
+@@ -1136,18 +1178,10 @@ packages:
        picomatch:
          optional: true
  
@@ -817,7 +847,7 @@ index d41f4dc..773c17e 100644
    fsevents@2.3.3:
      resolution: {integrity: sha512-5xoDfX+fL7faATnagmWPpbFtwh/R77WmMMqqHGS65C3vvB0YHrgF+B1YmZ3441tMj5n63k0212XNoJwzlhffQw==}
      engines: {node: ^8.16.0 || ^10.6.0 || >=11.0.0}
-@@ -1142,18 +1176,11 @@ packages:
+@@ -1157,18 +1191,11 @@ packages:
      resolution: {integrity: sha512-3hN7NaskYvMDLQY55gnW3NQ+mesEAepTqlg+VEbj7zzqEMBVNhzcGYYeqFo/TlYz6eQiFcp1HcsCZO+nGgS8zg==}
      engines: {node: '>=6.9.0'}
  
@@ -836,7 +866,7 @@ index d41f4dc..773c17e 100644
    has-flag@4.0.0:
      resolution: {integrity: sha512-EykJT/Q1KjTWctppgIAgfSO0tKVuZUjhgMr17kqTumMl6Afv3EISleU7qZUzoXDFTAHTDC4NOoG/ZxU3EvlMPQ==}
      engines: {node: '>=8'}
-@@ -1169,10 +1196,6 @@ packages:
+@@ -1184,10 +1211,6 @@ packages:
      resolution: {integrity: sha512-CV9TW3Y3f8/wT0BRFc1/KAVQ3TUHiXmaAb6VW9vtiMFf7SLoMd1PdAc4W3KFOFETBJUb90KatHqlsZMWV+R9Gg==}
      engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
  
@@ -847,7 +877,7 @@ index d41f4dc..773c17e 100644
    immutable@5.1.9:
      resolution: {integrity: sha512-m8nVez3rwrgmWxtLMt1ZYXB2Lv7OKYn/disyxAlSDYAlKSlFoPPfIAmAM/M5xqL4m4C/wAPw7S2/CNaUii1Hxg==}
  
-@@ -1191,30 +1214,18 @@ packages:
+@@ -1206,30 +1229,18 @@ packages:
      resolution: {integrity: sha512-zymm5+u+sCsSWyD9qNaejV3DFvhCKclKdizYaJUuHA83RLjb7nSuGnddCHGv0hk+KY7BMAlsWeK4Ueg6EV6XQg==}
      engines: {node: '>=8'}
  
@@ -882,7 +912,7 @@ index d41f4dc..773c17e 100644
    is-wsl@3.1.1:
      resolution: {integrity: sha512-e6rvdUCiQCAuumZslxRJWR/Doq4VpPR82kqclvcS0efgt430SlGIk05vdCN58+VrzgtIcfNODjozVielycD4Sw==}
      engines: {node: '>=16'}
-@@ -1263,12 +1274,83 @@ packages:
+@@ -1278,12 +1289,83 @@ packages:
      engines: {node: '>=6'}
      hasBin: true
  
@@ -969,7 +999,7 @@ index d41f4dc..773c17e 100644
    local-pkg@1.2.1:
      resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
      engines: {node: '>=14'}
-@@ -1305,9 +1387,6 @@ packages:
+@@ -1320,9 +1402,6 @@ packages:
      resolution: {integrity: sha512-tEBHqDnIoM/1rXME1zgka9g6Q2lcoCkxHLuc7ODJ5BxbP5d4c2Z5cGgtXAku59200Cx7diuHTOYfSBD8n6mm8A==}
      engines: {node: '>=16 || 14 >=14.17'}
  
@@ -979,7 +1009,7 @@ index d41f4dc..773c17e 100644
    mlly@1.8.2:
      resolution: {integrity: sha512-d+ObxMQFmbt10sretNDytwt85VrbkhhUA/JBGm1MPaWJ65Cl4wOgLaB1NYvJSZ0Ef03MMEU/0xpPMXUIQ29UfA==}
  
-@@ -1326,11 +1405,17 @@ packages:
+@@ -1341,11 +1420,17 @@ packages:
      engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
      hasBin: true
  
@@ -1000,7 +1030,7 @@ index d41f4dc..773c17e 100644
    ngraph.events@1.4.0:
      resolution: {integrity: sha512-NeDGI4DSyjBNBRtA86222JoYietsmCXbs8CEB0dZ51Xeh4lhVl1y3wpWLumczvnha8sFQIW4E0vvVWwgmX2mGw==}
  
-@@ -1355,10 +1440,6 @@ packages:
+@@ -1370,10 +1455,6 @@ packages:
      engines: {node: ^18.17.0 || >=20.5.0, npm: '>= 9'}
      hasBin: true
  
@@ -1011,7 +1041,7 @@ index d41f4dc..773c17e 100644
    obug@2.1.4:
      resolution: {integrity: sha512-4a+OsYv9UktOJKE+l1A4OufDgdRF9PifWj+tJnHURo/P+WOxpG4GzUFL9qCalmWauao6ogiG+QvnCovwPoyAWA==}
      engines: {node: '>=12.20.0'}
-@@ -1367,9 +1448,12 @@ packages:
+@@ -1382,9 +1463,12 @@ packages:
      resolution: {integrity: sha512-XrsrhT5sybtKI6wakr2SPOlGZWWYbUXZ7a0jT8/QOeAPau+1X/bSegNe5YR75oJmEZQbKningirmGOEJCIk61Q==}
      engines: {node: '>=12.20.0'}
  
@@ -1027,7 +1057,7 @@ index d41f4dc..773c17e 100644
  
    package-json-from-dist@1.0.1:
      resolution: {integrity: sha512-UEZIS3/by4OC8vL3P2dTXRETpebLI2NiI5vIrjaD/5UtrkFX/tNbwjTSRAGC/+7CAo2pIcBaRgWmcBBHcsaCIw==}
-@@ -1380,10 +1464,6 @@ packages:
+@@ -1395,10 +1479,6 @@ packages:
    panzoom@9.4.3:
      resolution: {integrity: sha512-xaxCpElcRbQsUtIdwlrZA90P90+BHip4Vda2BC8MEb4tkI05PmR6cKECdqUCZ85ZvBHjpI9htJrZBxV5Gp/q/w==}
  
@@ -1038,7 +1068,7 @@ index d41f4dc..773c17e 100644
    parse5@8.0.1:
      resolution: {integrity: sha512-z1e/HMG90obSGeidlli3hj7cbocou0/wa5HacvI3ASx34PecNjNQeaHNo5WIZpWofN9kgkqV1q5YvXe3F0FoPw==}
  
-@@ -1394,10 +1474,6 @@ packages:
+@@ -1409,10 +1489,6 @@ packages:
      resolution: {integrity: sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q==}
      engines: {node: '>=8'}
  
@@ -1049,7 +1079,7 @@ index d41f4dc..773c17e 100644
    path-scurry@1.11.1:
      resolution: {integrity: sha512-Xa4Nw17FS9ApQFJ9umLiJS4orGjm7ZzwUrwamcGQuHSzDyth9boKDaycYdDcZDuqYATXw4HFXgaqWTctW/v1HA==}
      engines: {node: '>=16 || 14 >=14.18'}
-@@ -1405,9 +1481,6 @@ packages:
+@@ -1420,9 +1496,6 @@ packages:
    pathe@2.0.3:
      resolution: {integrity: sha512-WUjGcAqP1gQacoQe+OBJsFA7Ld4DyXuUIjZ5cc75cLHvJ7dtNsTugphxIADwspS+AraAUePCKrSVtPLFj/F88w==}
  
@@ -1059,7 +1089,7 @@ index d41f4dc..773c17e 100644
    perfect-debounce@2.1.0:
      resolution: {integrity: sha512-LjgdTytVFXeUgtHZr9WYViYSM/g8MkcTPYDlPa3cDqMirHjKiSZPYd6DoL7pK8AJQr+uWkQvCjHNdiMqsrJs+g==}
  
-@@ -1418,6 +1491,10 @@ packages:
+@@ -1433,6 +1506,10 @@ packages:
      resolution: {integrity: sha512-RvwwcruNjI1ncT5xRakeyS9Lf8lcItv34KD+aif+VH9kduAyfYBipGh12274xtenIPZ119/R9BdTBa8gAwSh0A==}
      engines: {node: '>=12'}
  
@@ -1070,7 +1100,7 @@ index d41f4dc..773c17e 100644
    pidtree@0.6.1:
      resolution: {integrity: sha512-e0F9AOF1JMrCfBsyJOwU9lNvQ0WtXTq0j/4jk0BQ5JSI9VAybPXmDpPRw/2FQ3e5d3ZFN1mLh7jW99m/jjaptw==}
      engines: {node: '>=0.10'}
-@@ -1433,15 +1510,19 @@ packages:
+@@ -1448,15 +1525,19 @@ packages:
      resolution: {integrity: sha512-DTPx3RWSSnWyzLxQnlH0rJP+EW5ekl16ZU4/psbIhA0e53kJfdgaN5vKM+xP7yJtXVu+nfdVFmlgFDEKAe4Pyw==}
      engines: {node: ^10 || ^12 || >=14}
  
@@ -1094,7 +1124,7 @@ index d41f4dc..773c17e 100644
    proto-list@1.2.4:
      resolution: {integrity: sha512-vtK/94akxsTMhe0/cbfpR+syPuszcuwhqVjJq26CuNDgFGj682oRBXOP5MJpv2r7JtE8MsiepGIqvvOTBwn2vA==}
  
-@@ -1464,8 +1545,10 @@ packages:
+@@ -1479,8 +1560,10 @@ packages:
      resolution: {integrity: sha512-Xf0nWe6RseziFMu+Ap9biiUbmplq6S9/p+7w7YXP/JBHhrUDDUhwa+vANyubuqfZWTveU//DYVGsDG7RKL/vEw==}
      engines: {node: '>=0.10.0'}
  
@@ -1107,7 +1137,7 @@ index d41f4dc..773c17e 100644
  
    rollup@4.62.3:
      resolution: {integrity: sha512-Gu0c0iH9FzgX1L1t7ByIbbS3Vmdz+6KHm/EsqmmC71gUQ82yvZRkTK6XzrFObSka91WUVdynqp6nsfilzr5k6Q==}
-@@ -1647,9 +1730,9 @@ packages:
+@@ -1662,9 +1745,9 @@ packages:
      resolution: {integrity: sha512-UXWMKhLOwVKb728IUtQPXxfYU+usdybtUrK/8uGE8CQMvrhOpwvzDBwj0QhSL7MQc7vIsISBG8VQ8+IDQxpfQA==}
      engines: {node: '>=0.10.0'}
  
@@ -1120,7 +1150,7 @@ index d41f4dc..773c17e 100644
  
    stackback@0.0.2:
      resolution: {integrity: sha512-1XMJE5fQo1jGH6Y/7ebnwPOBEkIEnT4QF32d5R1+VXdXveM0IBMJt8zfaxX1P3QhVwrYe+576+jkANtSS2mBbw==}
-@@ -1673,14 +1756,6 @@ packages:
+@@ -1688,14 +1771,6 @@ packages:
      resolution: {integrity: sha512-yDPMNjp4WyfYBkHnjIRLfca1i6KMyGCtsVgoKe/z1+6vukgaENdgGBZt+ZmKPc4gavvEZ5OgHfHdrazhgNyG7w==}
      engines: {node: '>=12'}
  
@@ -1135,7 +1165,7 @@ index d41f4dc..773c17e 100644
    supports-color@8.1.1:
      resolution: {integrity: sha512-MpUEN2OodtUzxvKQl72cUF7RQ5EiHsGvSsVG0ia9c5RbWGL2CI4C7EpPS8UTBIplnlzZiNuV56w+FuNxy3ty2Q==}
      engines: {node: '>=10'}
-@@ -1752,14 +1827,6 @@ packages:
+@@ -1767,14 +1842,6 @@ packages:
      resolution: {integrity: sha512-aWZpUj7XoGonMClx4gdDRfgBjqeA+F473aDmROQQbM9n6PRfK/u1q/a0X4wMTgcHfT8H6fpbt98PFuDUwFg2YA==}
      engines: {node: '>=22.19.0'}
  
@@ -1150,7 +1180,7 @@ index d41f4dc..773c17e 100644
    unplugin-icons@24.0.0:
      resolution: {integrity: sha512-wV6c7I0PtiIP8KIU7Z1Ukyc2uzgY9ind3RXNu7j63L9qTWDn7CzLnW9FD57DKbfGpWKQv3qyV2PCtBG8Y5Llcg==}
      peerDependencies:
-@@ -1829,57 +1896,65 @@ packages:
+@@ -1844,57 +1911,65 @@ packages:
    varint@6.0.0:
      resolution: {integrity: sha512-cXEIW6cfr15lFv563k4GuVuW/fiwjknytD37jIOLSdSWuOI6WnO/oKwmP2FQTU2l01LP8/M5TSAJpzUaGe3uWg==}
  
@@ -1236,7 +1266,7 @@ index d41f4dc..773c17e 100644
        sass:
          optional: true
        sass-embedded:
-@@ -2024,9 +2099,9 @@ packages:
+@@ -2039,9 +2114,9 @@ packages:
      resolution: {integrity: sha512-si7QWI6zUMq56bESFvagtmzMdGOtoxfR+Sez11Mobfc7tm+VkUckk9bW2UeffTGVUbOksxmSw0AA2gs8g71NCQ==}
      engines: {node: '>=12'}
  
@@ -1249,7 +1279,7 @@ index d41f4dc..773c17e 100644
  
    xml-name-validator@5.0.0:
      resolution: {integrity: sha512-EvGK8EJ3DhaHfbRlETOWAS5pO9MZITeauHKJyb8wyajUfQUenkIg2MvLDTZ4T/TgIcm3HU0TFBgWWboAZ30UHg==}
-@@ -2038,10 +2113,6 @@ packages:
+@@ -2053,10 +2128,6 @@ packages:
    yallist@3.1.1:
      resolution: {integrity: sha512-a4UGQaWPH59mOXUYnAG2ewncQS4i4F43Tv3JoAM+s2VDAmS9NsK8GpDMLrCHPksFT7h3K6TOoUNn2pb7RoXx4g==}
  
@@ -1260,7 +1290,7 @@ index d41f4dc..773c17e 100644
  snapshots:
  
    '@antfu/install-pkg@1.1.0':
-@@ -2054,8 +2125,6 @@ snapshots:
+@@ -2069,8 +2140,6 @@ snapshots:
        package-manager-detector: 1.9.0
        tinyexec: 1.3.1
  
@@ -1269,7 +1299,7 @@ index d41f4dc..773c17e 100644
    '@asamuzakjp/css-color@6.0.5':
      dependencies:
        '@csstools/css-calc': 3.3.0(@csstools/css-parser-algorithms@4.0.0(@csstools/css-tokenizer@4.0.0))(@csstools/css-tokenizer@4.0.0)
-@@ -2071,14 +2140,42 @@ snapshots:
+@@ -2086,14 +2155,42 @@ snapshots:
        is-potential-custom-element-name: 1.0.1
        lru-cache: 11.5.2
  
@@ -1296,10 +1326,10 @@ index d41f4dc..773c17e 100644
 +      '@babel/helper-compilation-targets': 7.29.17
 +      '@babel/helper-module-transforms': 7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
 +      '@babel/helpers': 7.29.17
-+      '@babel/parser': 7.29.18
++      '@babel/parser': 7.29.17
 +      '@babel/template': 7.29.17
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-+      '@babel/types': 7.29.18
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
++      '@babel/types': 7.29.17
 +      '@jridgewell/remapping': 2.3.5
 +      convert-source-map: 2.0.0
 +      debug: 4.4.3(supports-color@8.1.1)
@@ -1312,7 +1342,7 @@ index d41f4dc..773c17e 100644
    '@babel/core@7.29.7(supports-color@8.1.1)':
      dependencies:
        '@babel/code-frame': 7.29.7
-@@ -2086,10 +2183,10 @@ snapshots:
+@@ -2101,10 +2198,10 @@ snapshots:
        '@babel/helper-compilation-targets': 7.29.7
        '@babel/helper-module-transforms': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
        '@babel/helpers': 7.29.7
@@ -1325,14 +1355,14 @@ index d41f4dc..773c17e 100644
        '@jridgewell/remapping': 2.3.5
        convert-source-map: 2.0.0
        debug: 4.4.3(supports-color@8.1.1)
-@@ -2099,17 +2196,37 @@ snapshots:
+@@ -2114,17 +2211,37 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
 +  '@babel/generator@7.29.17':
 +    dependencies:
-+      '@babel/parser': 7.29.18
-+      '@babel/types': 7.29.18
++      '@babel/parser': 7.29.17
++      '@babel/types': 7.29.17
 +      '@jridgewell/gen-mapping': 0.3.13
 +      '@jridgewell/trace-mapping': 0.3.31
 +      jsesc: 3.1.0
@@ -1349,7 +1379,7 @@ index d41f4dc..773c17e 100644
  
 +  '@babel/helper-annotate-as-pure@7.29.17':
 +    dependencies:
-+      '@babel/types': 7.29.18
++      '@babel/types': 7.29.17
 +
    '@babel/helper-annotate-as-pure@7.29.7':
      dependencies:
@@ -1366,19 +1396,19 @@ index d41f4dc..773c17e 100644
  
    '@babel/helper-compilation-targets@7.29.7':
      dependencies:
-@@ -2119,6 +2236,19 @@ snapshots:
+@@ -2134,6 +2251,19 @@ snapshots:
        lru-cache: 5.1.1
        semver: 6.3.1
  
-+  '@babel/helper-create-class-features-plugin@7.29.18(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)':
++  '@babel/helper-create-class-features-plugin@7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)':
 +    dependencies:
 +      '@babel/core': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-annotate-as-pure': 7.29.17
-+      '@babel/helper-member-expression-to-functions': 7.29.18(supports-color@8.1.1)
++      '@babel/helper-member-expression-to-functions': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-optimise-call-expression': 7.29.17
 +      '@babel/helper-replace-supers': 7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
 +      '@babel/helper-skip-transparent-expression-wrappers': 7.29.17(supports-color@8.1.1)
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
 +      semver: 6.3.1
 +    transitivePeerDependencies:
 +      - supports-color
@@ -1386,7 +1416,7 @@ index d41f4dc..773c17e 100644
    '@babel/helper-create-class-features-plugin@7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)':
      dependencies:
        '@babel/core': 7.29.7(supports-color@8.1.1)
-@@ -2132,8 +2262,18 @@ snapshots:
+@@ -2147,8 +2277,18 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
@@ -1394,25 +1424,25 @@ index d41f4dc..773c17e 100644
 +
    '@babel/helper-globals@7.29.7': {}
  
-+  '@babel/helper-member-expression-to-functions@7.29.18(supports-color@8.1.1)':
++  '@babel/helper-member-expression-to-functions@7.29.17(supports-color@8.1.1)':
 +    dependencies:
 +      '@babel/helper-skip-transparent-expression-wrappers': 7.29.17(supports-color@8.1.1)
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-+      '@babel/types': 7.29.18
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
++      '@babel/types': 7.29.17
 +    transitivePeerDependencies:
 +      - supports-color
 +
    '@babel/helper-member-expression-to-functions@7.29.7(supports-color@8.1.1)':
      dependencies:
        '@babel/traverse': 7.29.7(supports-color@8.1.1)
-@@ -2141,10 +2281,26 @@ snapshots:
+@@ -2156,10 +2296,26 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
 +  '@babel/helper-module-imports@7.29.17(supports-color@8.1.1)':
 +    dependencies:
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-+      '@babel/types': 7.29.18
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
++      '@babel/types': 7.29.17
 +    transitivePeerDependencies:
 +      - supports-color
 +
@@ -1429,17 +1459,17 @@ index d41f4dc..773c17e 100644
 +      '@babel/core': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-module-imports': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-validator-identifier': 7.29.17
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
      transitivePeerDependencies:
        - supports-color
  
-@@ -2157,12 +2313,27 @@ snapshots:
+@@ -2172,12 +2328,27 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
 +  '@babel/helper-optimise-call-expression@7.29.17':
 +    dependencies:
-+      '@babel/types': 7.29.18
++      '@babel/types': 7.29.17
 +
    '@babel/helper-optimise-call-expression@7.29.7':
      dependencies:
@@ -1452,23 +1482,23 @@ index d41f4dc..773c17e 100644
 +  '@babel/helper-replace-supers@7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)':
 +    dependencies:
 +      '@babel/core': 7.29.17(supports-color@8.1.1)
-+      '@babel/helper-member-expression-to-functions': 7.29.18(supports-color@8.1.1)
++      '@babel/helper-member-expression-to-functions': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-optimise-call-expression': 7.29.17
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
 +    transitivePeerDependencies:
 +      - supports-color
 +
    '@babel/helper-replace-supers@7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)':
      dependencies:
        '@babel/core': 7.29.7(supports-color@8.1.1)
-@@ -2172,27 +2343,45 @@ snapshots:
+@@ -2187,27 +2358,45 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
 +  '@babel/helper-skip-transparent-expression-wrappers@7.29.17(supports-color@8.1.1)':
 +    dependencies:
-+      '@babel/traverse': 7.29.18(supports-color@8.1.1)
-+      '@babel/types': 7.29.18
++      '@babel/traverse': 7.29.17(supports-color@8.1.1)
++      '@babel/types': 7.29.17
 +    transitivePeerDependencies:
 +      - supports-color
 +
@@ -1495,7 +1525,7 @@ index d41f4dc..773c17e 100644
 +  '@babel/helpers@7.29.17':
 +    dependencies:
 +      '@babel/template': 7.29.17
-+      '@babel/types': 7.29.18
++      '@babel/types': 7.29.17
 +
    '@babel/helpers@7.29.7':
      dependencies:
@@ -1504,14 +1534,14 @@ index d41f4dc..773c17e 100644
 +      '@babel/types': 7.29.8
  
 -  '@babel/parser@7.29.7':
-+  '@babel/parser@7.29.18':
++  '@babel/parser@7.29.17':
      dependencies:
 -      '@babel/types': 7.29.7
-+      '@babel/types': 7.29.18
++      '@babel/types': 7.29.17
  
    '@babel/parser@7.29.8':
      dependencies:
-@@ -2222,16 +2411,42 @@ snapshots:
+@@ -2237,16 +2426,42 @@ snapshots:
        '@babel/core': 7.29.7(supports-color@8.1.1)
        '@babel/helper-plugin-utils': 7.29.7
  
@@ -1540,11 +1570,11 @@ index d41f4dc..773c17e 100644
        '@babel/core': 7.29.7(supports-color@8.1.1)
        '@babel/helper-plugin-utils': 7.29.7
  
-+  '@babel/plugin-transform-typescript@7.29.18(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)':
++  '@babel/plugin-transform-typescript@7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)':
 +    dependencies:
 +      '@babel/core': 7.29.17(supports-color@8.1.1)
 +      '@babel/helper-annotate-as-pure': 7.29.17
-+      '@babel/helper-create-class-features-plugin': 7.29.18(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
++      '@babel/helper-create-class-features-plugin': 7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
 +      '@babel/helper-plugin-utils': 7.29.17
 +      '@babel/helper-skip-transparent-expression-wrappers': 7.29.17(supports-color@8.1.1)
 +      '@babel/plugin-syntax-typescript': 7.29.17(@babel/core@7.29.17(supports-color@8.1.1))
@@ -1554,15 +1584,15 @@ index d41f4dc..773c17e 100644
    '@babel/plugin-transform-typescript@7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)':
      dependencies:
        '@babel/core': 7.29.7(supports-color@8.1.1)
-@@ -2243,28 +2458,46 @@ snapshots:
+@@ -2258,28 +2473,46 @@ snapshots:
      transitivePeerDependencies:
        - supports-color
  
 +  '@babel/template@7.29.17':
 +    dependencies:
 +      '@babel/code-frame': 7.29.17
-+      '@babel/parser': 7.29.18
-+      '@babel/types': 7.29.18
++      '@babel/parser': 7.29.17
++      '@babel/types': 7.29.17
 +
    '@babel/template@7.29.7':
      dependencies:
@@ -1572,14 +1602,14 @@ index d41f4dc..773c17e 100644
 +      '@babel/parser': 7.29.8
 +      '@babel/types': 7.29.8
 +
-+  '@babel/traverse@7.29.18(supports-color@8.1.1)':
++  '@babel/traverse@7.29.17(supports-color@8.1.1)':
 +    dependencies:
 +      '@babel/code-frame': 7.29.17
 +      '@babel/generator': 7.29.17
 +      '@babel/helper-globals': 7.29.17
-+      '@babel/parser': 7.29.18
++      '@babel/parser': 7.29.17
 +      '@babel/template': 7.29.17
-+      '@babel/types': 7.29.18
++      '@babel/types': 7.29.17
 +      debug: 4.4.3(supports-color@8.1.1)
 +    transitivePeerDependencies:
 +      - supports-color
@@ -1599,7 +1629,7 @@ index d41f4dc..773c17e 100644
        - supports-color
  
 -  '@babel/types@7.29.7':
-+  '@babel/types@7.29.18':
++  '@babel/types@7.29.17':
      dependencies:
 -      '@babel/helper-string-parser': 7.29.7
 -      '@babel/helper-validator-identifier': 7.29.7
@@ -1608,7 +1638,7 @@ index d41f4dc..773c17e 100644
  
    '@babel/types@7.29.8':
      dependencies:
-@@ -2338,84 +2571,6 @@ snapshots:
+@@ -2353,84 +2586,6 @@ snapshots:
  
    '@csstools/normalize.css@12.1.1': {}
  
@@ -1692,8 +1722,8 @@ index d41f4dc..773c17e 100644
 -
    '@exodus/bytes@1.15.1': {}
  
-   '@iconify-json/bi@1.2.7':
-@@ -2460,18 +2615,64 @@ snapshots:
+   '@fontsource-variable/roboto-flex@5.3.2': {}
+@@ -2479,18 +2634,64 @@ snapshots:
  
    '@one-ini/wasm@0.1.1': {}
  
@@ -1764,7 +1794,7 @@ index d41f4dc..773c17e 100644
  
    '@rollup/rollup-android-arm-eabi@4.62.3':
      optional: true
-@@ -2548,10 +2749,6 @@ snapshots:
+@@ -2567,10 +2768,6 @@ snapshots:
    '@rollup/rollup-win32-x64-msvc@4.62.3':
      optional: true
  
@@ -1775,7 +1805,7 @@ index d41f4dc..773c17e 100644
    '@standard-schema/spec@1.1.0': {}
  
    '@tsconfig/node22@22.0.1': {}
-@@ -2569,19 +2766,22 @@ snapshots:
+@@ -2588,19 +2785,22 @@ snapshots:
      dependencies:
        undici-types: 6.21.0
  
@@ -1788,7 +1818,7 @@ index d41f4dc..773c17e 100644
 -      vite: 6.3.2(@types/node@22.14.1)(sass-embedded@1.87.0)
 +      '@babel/core': 7.29.17(supports-color@8.1.1)
 +      '@babel/plugin-syntax-typescript': 7.29.7(@babel/core@7.29.17(supports-color@8.1.1))
-+      '@babel/plugin-transform-typescript': 7.29.18(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
++      '@babel/plugin-transform-typescript': 7.29.17(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
 +      '@rolldown/pluginutils': 1.1.1
 +      '@vue/babel-plugin-jsx': 2.0.1(@babel/core@7.29.17(supports-color@8.1.1))(supports-color@8.1.1)
 +      vite: 8.4.2(@types/node@22.14.1)(sass-embedded@1.87.0)
@@ -1805,7 +1835,7 @@ index d41f4dc..773c17e 100644
        vue: 3.5.42(typescript@5.8.3)
  
    '@vitest/expect@4.1.10':
-@@ -2593,13 +2793,13 @@ snapshots:
+@@ -2612,13 +2812,13 @@ snapshots:
        chai: 6.2.2
        tinyrainbow: 3.1.1
  
@@ -1821,7 +1851,7 @@ index d41f4dc..773c17e 100644
  
    '@vitest/pretty-format@4.1.10':
      dependencies:
-@@ -2649,6 +2849,8 @@ snapshots:
+@@ -2668,6 +2868,8 @@ snapshots:
  
    '@vue/babel-helper-vue-transform-on@1.5.0': {}
  
@@ -1830,7 +1860,7 @@ index d41f4dc..773c17e 100644
    '@vue/babel-plugin-jsx@1.5.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)':
      dependencies:
        '@babel/helper-module-imports': 7.29.7(supports-color@8.1.1)
-@@ -2656,22 +2858,49 @@ snapshots:
+@@ -2675,22 +2877,49 @@ snapshots:
        '@babel/plugin-syntax-jsx': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))
        '@babel/template': 7.29.7
        '@babel/traverse': 7.29.7(supports-color@8.1.1)
@@ -1883,7 +1913,7 @@ index d41f4dc..773c17e 100644
        '@vue/compiler-sfc': 3.5.42
      transitivePeerDependencies:
        - supports-color
-@@ -2728,27 +2957,11 @@ snapshots:
+@@ -2747,27 +2976,11 @@ snapshots:
      dependencies:
        '@vue/devtools-kit': 8.2.1
  
@@ -1914,7 +1944,7 @@ index d41f4dc..773c17e 100644
  
    '@vue/devtools-kit@8.2.1':
      dependencies:
-@@ -2757,10 +2970,6 @@ snapshots:
+@@ -2776,10 +2989,6 @@ snapshots:
        hookable: 5.5.3
        perfect-debounce: 2.1.0
  
@@ -1925,7 +1955,7 @@ index d41f4dc..773c17e 100644
    '@vue/devtools-shared@8.2.1': {}
  
    '@vue/language-core@2.2.8(typescript@5.8.3)':
-@@ -2836,6 +3045,8 @@ snapshots:
+@@ -2855,6 +3064,8 @@ snapshots:
  
    ansi-styles@6.2.3: {}
  
@@ -1934,7 +1964,7 @@ index d41f4dc..773c17e 100644
    assertion-error@2.0.1: {}
  
    ast-kit@2.2.0:
-@@ -2861,6 +3072,8 @@ snapshots:
+@@ -2880,6 +3091,8 @@ snapshots:
  
    birpc@2.9.0: {}
  
@@ -1943,7 +1973,7 @@ index d41f4dc..773c17e 100644
    brace-expansion@2.1.4:
      dependencies:
        balanced-match: 1.0.2
-@@ -2910,10 +3123,6 @@ snapshots:
+@@ -2929,10 +3142,6 @@ snapshots:
  
    convert-source-map@2.0.0: {}
  
@@ -1954,7 +1984,7 @@ index d41f4dc..773c17e 100644
    cross-spawn@7.0.6:
      dependencies:
        path-key: 3.1.1
-@@ -2946,13 +3155,15 @@ snapshots:
+@@ -2965,13 +3174,15 @@ snapshots:
  
    default-browser-id@5.0.1: {}
  
@@ -1971,7 +2001,7 @@ index d41f4dc..773c17e 100644
    eastasianwidth@0.2.0: {}
  
    editorconfig@1.0.7:
-@@ -2972,39 +3183,10 @@ snapshots:
+@@ -2991,39 +3202,10 @@ snapshots:
  
    entities@8.0.0: {}
  
@@ -2012,7 +2042,7 @@ index d41f4dc..773c17e 100644
    escalade@3.2.0: {}
  
    estree-walker@2.0.2: {}
-@@ -3013,21 +3195,6 @@ snapshots:
+@@ -3032,21 +3214,6 @@ snapshots:
      dependencies:
        '@types/estree': 1.0.9
  
@@ -2034,7 +2064,7 @@ index d41f4dc..773c17e 100644
    expect-type@1.4.0: {}
  
    exsolve@1.1.1: {}
-@@ -3036,31 +3203,16 @@ snapshots:
+@@ -3055,31 +3222,16 @@ snapshots:
      optionalDependencies:
        picomatch: 4.0.5
  
@@ -2066,7 +2096,7 @@ index d41f4dc..773c17e 100644
    glob@10.5.0:
      dependencies:
        foreground-child: 3.3.1
-@@ -3070,8 +3222,6 @@ snapshots:
+@@ -3089,8 +3241,6 @@ snapshots:
        package-json-from-dist: 1.0.1
        path-scurry: 1.11.1
  
@@ -2075,7 +2105,7 @@ index d41f4dc..773c17e 100644
    has-flag@4.0.0: {}
  
    he@1.2.0: {}
-@@ -3084,8 +3234,6 @@ snapshots:
+@@ -3103,8 +3253,6 @@ snapshots:
      transitivePeerDependencies:
        - '@noble/hashes'
  
@@ -2084,7 +2114,7 @@ index d41f4dc..773c17e 100644
    immutable@5.1.9: {}
  
    import-meta-resolve@4.2.0: {}
-@@ -3096,20 +3244,14 @@ snapshots:
+@@ -3115,20 +3263,14 @@ snapshots:
  
    is-fullwidth-code-point@3.0.0: {}
  
@@ -2107,7 +2137,7 @@ index d41f4dc..773c17e 100644
    is-wsl@3.1.1:
      dependencies:
        is-inside-container: 1.0.0
-@@ -3168,13 +3310,56 @@ snapshots:
+@@ -3187,13 +3329,56 @@ snapshots:
  
    json5@2.2.3: {}
  
@@ -2169,7 +2199,7 @@ index d41f4dc..773c17e 100644
  
    local-pkg@1.2.1:
      dependencies:
-@@ -3208,8 +3393,6 @@ snapshots:
+@@ -3227,8 +3412,6 @@ snapshots:
  
    minipass@7.1.3: {}
  
@@ -2178,7 +2208,7 @@ index d41f4dc..773c17e 100644
    mlly@1.8.2:
      dependencies:
        acorn: 8.18.0
-@@ -3225,7 +3408,10 @@ snapshots:
+@@ -3244,7 +3427,10 @@ snapshots:
  
    nanoid@3.3.16: {}
  
@@ -2190,7 +2220,7 @@ index d41f4dc..773c17e 100644
  
    ngraph.events@1.4.0: {}
  
-@@ -3250,21 +3436,20 @@ snapshots:
+@@ -3269,21 +3455,20 @@ snapshots:
        shell-quote: 1.10.0
        which: 5.0.0
  
@@ -2219,7 +2249,7 @@ index d41f4dc..773c17e 100644
  
    package-json-from-dist@1.0.1: {}
  
-@@ -3276,8 +3461,6 @@ snapshots:
+@@ -3295,8 +3480,6 @@ snapshots:
        ngraph.events: 1.4.0
        wheel: 1.0.0
  
@@ -2228,7 +2258,7 @@ index d41f4dc..773c17e 100644
    parse5@8.0.1:
      dependencies:
        entities: 8.0.0
-@@ -3286,8 +3469,6 @@ snapshots:
+@@ -3305,8 +3488,6 @@ snapshots:
  
    path-key@3.1.1: {}
  
@@ -2237,7 +2267,7 @@ index d41f4dc..773c17e 100644
    path-scurry@1.11.1:
      dependencies:
        lru-cache: 10.4.3
-@@ -3295,14 +3476,14 @@ snapshots:
+@@ -3314,14 +3495,14 @@ snapshots:
  
    pathe@2.0.3: {}
  
@@ -2254,7 +2284,7 @@ index d41f4dc..773c17e 100644
    pidtree@0.6.1: {}
  
    pkg-types@1.3.1:
-@@ -3323,11 +3504,15 @@ snapshots:
+@@ -3342,11 +3523,15 @@ snapshots:
        picocolors: 1.1.1
        source-map-js: 1.2.1
  
@@ -2274,7 +2304,7 @@ index d41f4dc..773c17e 100644
  
    proto-list@1.2.4: {}
  
-@@ -3344,7 +3529,27 @@ snapshots:
+@@ -3363,7 +3548,27 @@ snapshots:
  
    require-from-string@2.0.2: {}
  
@@ -2303,7 +2333,7 @@ index d41f4dc..773c17e 100644
  
    rollup@4.62.3:
      dependencies:
-@@ -3376,6 +3581,7 @@ snapshots:
+@@ -3395,6 +3600,7 @@ snapshots:
        '@rollup/rollup-win32-x64-gnu': 4.62.3
        '@rollup/rollup-win32-x64-msvc': 4.62.3
        fsevents: 2.3.3
@@ -2311,7 +2341,7 @@ index d41f4dc..773c17e 100644
  
    run-applescript@7.1.0: {}
  
-@@ -3505,7 +3711,7 @@ snapshots:
+@@ -3524,7 +3730,7 @@ snapshots:
  
    source-map-js@1.2.1: {}
  
@@ -2320,7 +2350,7 @@ index d41f4dc..773c17e 100644
  
    stackback@0.0.2: {}
  
-@@ -3531,12 +3737,6 @@ snapshots:
+@@ -3550,12 +3756,6 @@ snapshots:
      dependencies:
        ansi-regex: 6.2.2
  
@@ -2333,7 +2363,7 @@ index d41f4dc..773c17e 100644
    supports-color@8.1.1:
      dependencies:
        has-flag: 4.0.0
-@@ -3588,17 +3788,13 @@ snapshots:
+@@ -3607,17 +3807,13 @@ snapshots:
  
    undici@8.9.0: {}
  
@@ -2353,7 +2383,7 @@ index d41f4dc..773c17e 100644
      optionalDependencies:
        '@vue/compiler-sfc': 3.5.42
      transitivePeerDependencies:
-@@ -3617,15 +3813,15 @@ snapshots:
+@@ -3636,15 +3832,15 @@ snapshots:
        pathe: 2.0.3
        picomatch: 4.0.5
  
@@ -2372,7 +2402,7 @@ index d41f4dc..773c17e 100644
  
    update-browserslist-db@1.2.3(browserslist@4.28.7):
      dependencies:
-@@ -3637,43 +3833,44 @@ snapshots:
+@@ -3656,43 +3852,44 @@ snapshots:
  
    varint@6.0.0: {}
  
@@ -2442,7 +2472,7 @@ index d41f4dc..773c17e 100644
      dependencies:
        '@babel/core': 7.29.7(supports-color@8.1.1)
        '@babel/plugin-proposal-decorators': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
-@@ -3681,30 +3878,30 @@ snapshots:
+@@ -3700,30 +3897,30 @@ snapshots:
        '@babel/plugin-syntax-import-meta': 7.10.4(@babel/core@7.29.7(supports-color@8.1.1))
        '@babel/plugin-transform-typescript': 7.29.7(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
        '@vue/babel-plugin-jsx': 1.5.0(@babel/core@7.29.7(supports-color@8.1.1))(supports-color@8.1.1)
@@ -2483,7 +2513,7 @@ index d41f4dc..773c17e 100644
        '@vitest/pretty-format': 4.1.10
        '@vitest/runner': 4.1.10
        '@vitest/snapshot': 4.1.10
-@@ -3721,7 +3918,7 @@ snapshots:
+@@ -3740,7 +3937,7 @@ snapshots:
        tinyexec: 1.2.4
        tinyglobby: 0.2.17
        tinyrainbow: 3.1.1
@@ -2492,7 +2522,7 @@ index d41f4dc..773c17e 100644
        why-is-node-running: 2.3.0
      optionalDependencies:
        '@types/node': 22.14.1
-@@ -3733,7 +3930,7 @@ snapshots:
+@@ -3752,7 +3949,7 @@ snapshots:
  
    vue-component-type-helpers@3.3.10: {}
  
@@ -2501,7 +2531,7 @@ index d41f4dc..773c17e 100644
      dependencies:
        '@vue-macros/common': 3.1.4(vue@3.5.42(typescript@5.8.3))
        '@vue/devtools-api': 8.2.1
-@@ -3749,12 +3946,12 @@ snapshots:
+@@ -3768,12 +3965,12 @@ snapshots:
        picomatch: 4.0.5
        scule: 1.3.0
        tinyglobby: 0.2.17
@@ -2516,7 +2546,7 @@ index d41f4dc..773c17e 100644
      transitivePeerDependencies:
        - '@farmfe/core'
        - '@rspack/core'
-@@ -3834,14 +4031,13 @@ snapshots:
+@@ -3853,14 +4050,13 @@ snapshots:
        string-width: 5.1.2
        strip-ansi: 7.2.0
  
@@ -2533,6 +2563,67 @@ index d41f4dc..773c17e 100644
    yallist@3.1.1: {}
 -
 -  yoctocolors@2.2.0: {}
+diff --git a/client/pnpm-workspace.yaml b/client/pnpm-workspace.yaml
+index 031d02c..8af380e 100644
+--- a/client/pnpm-workspace.yaml
++++ b/client/pnpm-workspace.yaml
+@@ -3,3 +3,5 @@ allowBuilds:
+   esbuild: true
+ patchedDependencies:
+   '@material/material-color-utilities@0.4.0': patches/@material__material-color-utilities@0.4.0.patch
++minimumReleaseAgeExclude:
++  - vite@8.4.2
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+index 240b634..395589d 100644
+--- a/client/tools/generate-css.ts
++++ b/client/tools/generate-css.ts
+@@ -18,8 +18,8 @@ import {
+     STYLED_PRESETS,
+     THEME_STYLES,
+     type ThemeStyle,
+-} from "../src/theme/presets";
+-import { semanticColorVars } from "../src/theme/semantic-colors";
++} from "../src/theme/presets.ts";
++import { semanticColorVars } from "../src/theme/semantic-colors.ts";
+ 
+ type SchemeConstructor = new (
+     sourceColorHct: Hct,
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+index 03d279c..404cbe6 100644
+--- a/client/tools/theme-css-plugin.ts
++++ b/client/tools/theme-css-plugin.ts
+@@ -1,5 +1,5 @@
+ import type { Plugin } from "vite";
+-import { buildThemeCss } from "./generate-css";
++import { buildThemeCss } from "./generate-css.ts";
+ 
+ // Import path for the generated theme stylesheet. The CSS only exists at
+ // build time; this plugin generates it on demand from the preset table,
+diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
+index 9d6ea5e..9645256 100644
+--- a/client/tsconfig.node.json
++++ b/client/tsconfig.node.json
+@@ -17,6 +17,7 @@
+ 
+         "module": "ESNext",
+         "moduleResolution": "Bundler",
++        "allowImportingTsExtensions": true,
+         "types": ["node"]
+     }
+ }
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index af153ed..6063b27 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -5,7 +5,7 @@ import vue from "@vitejs/plugin-vue";
+ import vueJsx from "@vitejs/plugin-vue-jsx";
+ import Icons from "unplugin-icons/vite";
+ import vueDevTools from "vite-plugin-vue-devtools";
+-import { themeCssPlugin } from "./tools/theme-css-plugin";
++import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
+ 
+ // https://vite.dev/config/
+ export default defineConfig({
 -- 
 2.47.3
 

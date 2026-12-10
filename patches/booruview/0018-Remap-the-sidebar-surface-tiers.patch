@@ -1,0 +1,71 @@
+From 22854d7ed27a58cac9f31ce074cec8bf3d402965 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:16:22 +0000
+Subject: [PATCH] Remap the sidebar surface tiers
+
+The sidebar container was painted with
+surface-container-lowest, whose dark value is #000000,
+so the dark sidebar rendered as a pure black slab.
+Paint the sidebar base with surface instead, and give
+the header button bar and both tab bars
+surface-container-low, one tier above the base. The
+tab bars take it through their --container-color
+overrides; nothing else used the lowest tier.
+
+Change-Id: I2c05613dc2369e025cc7e75e288765302b5f038f
+---
+ client/src/components/sidebar/Sidebar.vue              | 3 ++-
+ client/src/components/sidebar/footer/SidebarFooter.vue | 2 +-
+ client/src/components/sidebar/main/SidebarMain.vue     | 2 +-
+ 3 files changed, 4 insertions(+), 3 deletions(-)
+
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 895aec0..347e1e8 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -65,7 +65,7 @@ import SidebarMain from "./main/SidebarMain.vue";
+ .sidebar-container {
+     display: flex;
+     flex-direction: column;
+-    background-color: var(--md-sys-color-surface-container-lowest);
++    background-color: var(--md-sys-color-surface);
+     height: 100%;
+ 
+     @media (max-width: $mobile-width) {
+@@ -108,6 +108,7 @@ $sidebar-btn-width: 60px;
+     font-size: 0;
+     align-items: center;
+     padding-right: 10px;
++    background-color: var(--md-sys-color-surface-container-low);
+ 
+     .sidebar-open & {
+         width: 100%;
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index d084844..98f472f 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -151,7 +151,7 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+     @include md-tabs-root;
+     @include md-tabs-secondary;
+     @include md-tabs-bar;
+-    --container-color: var(--md-sys-color-surface);
++    --container-color: var(--md-sys-color-surface-container-low);
+ }
+ 
+ .tab-btn {
+diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
+index 25c4743..c9dffe0 100644
+--- a/client/src/components/sidebar/main/SidebarMain.vue
++++ b/client/src/components/sidebar/main/SidebarMain.vue
+@@ -160,7 +160,7 @@ li {
+ .tabs {
+     @include md-tabs-root;
+     @include md-tabs-bar;
+-    --container-color: var(--md-sys-color-surface);
++    --container-color: var(--md-sys-color-surface-container-low);
+ }
+ 
+ .tab-btn {
+-- 
+2.47.3
+

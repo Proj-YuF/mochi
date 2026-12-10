@@ -1,0 +1,2277 @@
+From f2f487a3d67e43b922607311aab2b743c4a7accb Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 16:14:31 +0000
+Subject: [PATCH] Add theme settings with preset, style, and freeform pickers
+
+Add a theme section at the top of the settings tab: a row
+of preset circles whose previews follow ThemePicker's
+getColorPreview, a style picker with gradient previews
+from its variant picker, and a freeform hue picker whose
+confirmed scheme is generated in the browser and cached
+through the theme store. The mode control is a Material
+button group; on fine pointers the preset row lays out
+as a grid, and it never scrolls on open.
+
+Change-Id: Idf48aa405b9cce28e322f2d3d3c21b043407c5a2
+---
+ client/src/assets/_md-button-group.scss       |  85 ++
+ client/src/assets/_md-theme.scss              | 343 ++++++++
+ .../components/sidebar/footer/SettingsTab.vue |   5 +
+ .../sidebar/footer/ThemeSettings.test.ts      | 523 ++++++++++++
+ .../sidebar/footer/ThemeSettings.vue          | 753 ++++++++++++++++++
+ .../sidebar/footer/node-builtins.d.ts         |  13 +
+ client/src/theme/schemes.test.ts              | 169 ++++
+ client/src/theme/schemes.ts                   | 290 +++++++
+ 8 files changed, 2181 insertions(+)
+ create mode 100644 client/src/assets/_md-button-group.scss
+ create mode 100644 client/src/assets/_md-theme.scss
+ create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
+ create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
+ create mode 100644 client/src/components/sidebar/footer/node-builtins.d.ts
+ create mode 100644 client/src/theme/schemes.test.ts
+ create mode 100644 client/src/theme/schemes.ts
+
+diff --git a/client/src/assets/_md-button-group.scss b/client/src/assets/_md-button-group.scss
+new file mode 100644
+index 0000000..95e25e3
+--- /dev/null
++++ b/client/src/assets/_md-button-group.scss
+@@ -0,0 +1,85 @@
++// Material 3 button group styles, ported from labs/gb in
++// material-web (components/buttongroup/button-group.scss and
++// _button-group-tokens.scss), connected variant only. Applied to
++// the theme settings mode control in ThemeSettings.vue, whose
++// buttons carry the .btn classes from _md-button.scss.
++//
++// Adaptations: labs/gb picks the inner corner size from the child
++// size with :has(); this group's children are xs buttons, so the
++// xs corner is included directly. First/last use the plain
++// positional selectors; the children are all buttons.
++
++@mixin md-btn-group-root {
++    --between-space: 8px;
++    --inner-corner-size: var(--md-sys-shape-corner-sm);
++    --pressed-inner-corner-size: var(--md-sys-shape-corner-xs);
++    --outer-corner-size: calc(var(--container-height) / 2);
++    --outer-corner-square-size: var(--md-sys-shape-corner-sm);
++}
++
++@mixin md-btn-group-connected {
++    --between-space: 2px;
++}
++
++@mixin md-btn-group-inner-corner-xs {
++    --inner-corner-size: var(--md-sys-shape-corner-xs);
++    --pressed-inner-corner-size: var(--md-sys-shape-corner-xs);
++}
++
++.btn-group {
++    @include md-btn-group-root;
++    display: inline-flex;
++    align-items: center;
++    gap: var(--between-space);
++    overflow: visible;
++
++    > .btn {
++        white-space: nowrap;
++        flex-shrink: 0;
++        min-inline-size: max-content;
++    }
++
++    > .btn:focus-visible {
++        z-index: 1;
++    }
++}
++
++.btn-group-connected {
++    @include md-btn-group-connected;
++    @include md-btn-group-inner-corner-xs;
++    flex-wrap: nowrap;
++
++    > .btn {
++        --outer-corner-size: calc(var(--container-height) / 2);
++        border-radius: var(--inner-corner-size);
++    }
++
++    // A selected button blooms to a full pill in any position.
++    > .btn:is(.btn-selected, [aria-pressed="true"]) {
++        --inner-corner-size: calc(var(--container-height) / 2);
++        --outer-corner-size: calc(var(--container-height) / 2);
++    }
++
++    // After the selected rule so it wins, as in labs/gb.
++    > .btn:active:not(:disabled, .disabled) {
++        --inner-corner-size: var(--pressed-inner-corner-size);
++    }
++
++    > .btn:first-child:not(:only-child) {
++        border-start-start-radius: var(--outer-corner-size);
++        border-end-start-radius: var(--outer-corner-size);
++        border-start-end-radius: var(--inner-corner-size);
++        border-end-end-radius: var(--inner-corner-size);
++    }
++
++    > .btn:last-child:not(:only-child) {
++        border-start-start-radius: var(--inner-corner-size);
++        border-end-start-radius: var(--inner-corner-size);
++        border-start-end-radius: var(--outer-corner-size);
++        border-end-end-radius: var(--outer-corner-size);
++    }
++
++    > .btn:only-child {
++        border-radius: var(--outer-corner-size);
++    }
++}
+diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
+new file mode 100644
+index 0000000..aaa6b8f
+--- /dev/null
++++ b/client/src/assets/_md-theme.scss
+@@ -0,0 +1,343 @@
++// Theme settings UI styles. The preset row, style picker, and
++// freeform picker follow the AOSP ThemePicker colour picker;
++// dialogs use the material-web dialog tokens and the slider
++// handle the labs/gb slider tokens.
++
++@import "./colors";
++
++// Dialogs (material-web dialog tokens).
++
++.theme-dialog {
++    border: none;
++    padding: 0;
++    background: var(--md-sys-color-surface-container-high);
++    color: var(--md-sys-color-on-surface);
++    border-radius: var(--md-sys-shape-corner-xl);
++    min-width: 280px;
++    max-width: min(560px, calc(100% - 48px));
++    max-height: calc(100% - 48px);
++
++    &::backdrop {
++        background: hsl(from var(--md-sys-color-scrim) h s l / 32%);
++    }
++}
++
++.theme-dialog-headline {
++    padding: 24px 24px 0;
++    font: var(--md-sys-typescale-title-lg);
++    color: var(--md-sys-color-on-surface);
++}
++
++.theme-dialog-actions {
++    display: flex;
++    justify-content: center;
++    gap: 8px;
++    padding: 8px 24px 24px;
++}
++
++// The freeform dialog's cancel/confirm buttons: 72px by 56px icon
++// buttons in the secondary container and primary colors.
++.theme-dialog-btn {
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    width: 72px;
++    height: 56px;
++    padding: 0;
++    border: none;
++    border-radius: var(--md-sys-shape-corner-full);
++    cursor: pointer;
++
++    svg {
++        width: 24px;
++        height: 24px;
++    }
++
++    &.cancel {
++        background: var(--md-sys-color-secondary-container);
++        color: var(--md-sys-color-on-secondary-container);
++    }
++
++    &.confirm {
++        background: var(--md-sys-color-primary);
++        color: var(--md-sys-color-on-primary);
++    }
++}
++
++// Section header: "Select a color" and the freeform entry button, a
++// 32px circle with a 20px palette icon. Its background is the
++// surface-container color.
++
++.theme-header {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    padding-inline-end: 20px;
++}
++
++.theme-header-title {
++    font: var(--md-sys-typescale-title-md);
++}
++
++.theme-freeform-btn {
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    flex: none;
++    width: 32px;
++    height: 32px;
++    padding: 0;
++    border: none;
++    border-radius: var(--md-sys-shape-corner-full);
++    background: var(--md-sys-color-surface-container);
++    color: var(--md-sys-color-on-surface-variant);
++    cursor: pointer;
++
++    svg {
++        width: 20px;
++        height: 20px;
++    }
++}
++
++// Preset circles. The top padding leaves room for the selected circle's
++// edit badge, which reaches 15px above the circle's top corner.
++
++.theme-seed-row {
++    display: flex;
++    gap: 2px;
++    overflow-x: auto;
++    padding: 18px 20px 6px;
++    scroll-padding-inline: 20px;
++}
++
++.theme-seed-option {
++    position: relative;
++    flex: none;
++    width: 54px;
++    height: 54px;
++    padding: 0;
++    border: none;
++    background: transparent;
++    cursor: pointer;
++}
++
++// The selected option's ring, following ThemePicker's ColorOption: a
++// full-size layer behind the preview, clipped to an 18px rounded
++// square, with a 3px primary border and a surface-bright fill showing
++// in the gap between the border and the preview.
++.theme-seed-ring {
++    position: absolute;
++    inset: 0;
++    border: 3px solid var(--md-sys-color-primary);
++    border-radius: 18px;
++    background: var(--md-sys-color-surface-bright);
++}
++
++// The preview is inset 7px in both states, as in ThemePicker; only
++// its shape changes, from a circle to a 12px rounded square when the
++// option is selected.
++.theme-seed-preview {
++    position: absolute;
++    inset: 7px;
++    display: grid;
++    grid-template-columns: 1fr 1fr;
++    grid-template-rows: 1fr 1fr;
++    border-radius: var(--md-sys-shape-corner-full);
++    overflow: hidden;
++    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++
++    span {
++        display: block;
++    }
++}
++
++.theme-seed-option.selected .theme-seed-preview {
++    border-radius: var(--md-sys-shape-corner-md);
++}
++
++// Edit badge on the selected circle: concentric surface-bright (18px
++// radius) and primary (14px radius) circles with a pencil icon, in a
++// 48px box offset 15px past the circle's top-end corner.
++.theme-seed-edit-badge {
++    position: absolute;
++    top: -15px;
++    inset-inline-end: -15px;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    width: 48px;
++    height: 48px;
++    pointer-events: none;
++
++    .badge-outer {
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        width: 36px;
++        height: 36px;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-surface-bright);
++    }
++
++    .badge-inner {
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        width: 28px;
++        height: 28px;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-primary);
++        color: var(--md-sys-color-on-primary);
++
++        svg {
++            width: 16px;
++            height: 16px;
++        }
++    }
++}
++
++// Fine pointers (a mouse or trackpad) lay the palettes out as a
++// wrapping grid with every option visible, as in Google Chat's
++// appearance settings, instead of a horizontally scrolling row. The
++// wider row gap keeps the selected option's edit badge, which
++// reaches 15px past its top corner, clear of the row above.
++@media (pointer: fine) {
++    .theme-seed-row {
++        flex-wrap: wrap;
++        gap: 15px 10px;
++        overflow-x: visible;
++    }
++}
++
++// Style picker options, following ThemePicker's variant picker: a
++// row of 68px columns, each a gradient preview in the same ringed
++// shape as the preset circles (scaled up from 54px) with the style's
++// label underneath. The selected style's label is emphasized and in
++// the on-surface color; the others are on-surface-variant.
++
++.theme-style-options {
++    display: flex;
++    gap: 2px;
++    overflow-x: auto;
++    padding: 12px 20px 20px;
++}
++
++.theme-style-option {
++    flex: none;
++    display: flex;
++    flex-direction: column;
++    width: 68px;
++    padding: 0;
++    border: none;
++    background: transparent;
++    cursor: pointer;
++}
++
++.theme-style-shape {
++    position: relative;
++    width: 68px;
++    height: 68px;
++}
++
++.theme-style-preview {
++    position: absolute;
++    inset: 7px;
++    border-radius: var(--md-sys-shape-corner-full);
++    overflow: hidden;
++    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++
++    &.selected {
++        border-radius: var(--md-sys-shape-corner-md);
++    }
++}
++
++.theme-style-label {
++    margin-top: 3px;
++    text-align: center;
++    font: var(--md-sys-typescale-label-sm);
++    letter-spacing: var(--md-sys-typescale-label-sm-tracking);
++    color: var(--md-sys-color-on-surface-variant);
++
++    &.selected {
++        font-weight: 600;
++        color: var(--md-sys-color-on-surface);
++    }
++}
++
++// Freeform hue slider. The track is 28px tall, drawn as two segments of
++// the spectrum gradient split at the thumb with a 6px gap on each side;
++// the outer corners are 10.5px and the thumb-side corners 2px. The
++// segments' widths, positions, and background offsets are set from the
++// component, which measures the track.
++
++.theme-freeform-body {
++    padding: 20px 24px 16px;
++}
++
++.hue-slider {
++    position: relative;
++    height: 48px;
++}
++
++.hue-track {
++    position: absolute;
++    inset-inline: 0;
++    top: 50%;
++    height: 28px;
++    transform: translateY(-50%);
++}
++
++.hue-track-segment {
++    position: absolute;
++    top: 0;
++    height: 28px;
++    background-repeat: no-repeat;
++}
++
++.hue-slider input[type="range"] {
++    position: absolute;
++    inset: 0;
++    width: 100%;
++    height: 48px;
++    margin: 0;
++    padding: 0;
++    appearance: none;
++    background: transparent;
++    cursor: pointer;
++
++    &::-webkit-slider-runnable-track {
++        height: 48px;
++        background: transparent;
++    }
++
++    &::-webkit-slider-thumb {
++        appearance: none;
++        width: 4px;
++        height: 44px;
++        margin-top: 2px;
++        border: none;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-primary);
++    }
++
++    &:focus-visible::-webkit-slider-thumb {
++        width: 2px;
++    }
++
++    &::-moz-range-track {
++        height: 48px;
++        background: transparent;
++    }
++
++    &::-moz-range-thumb {
++        width: 4px;
++        height: 44px;
++        border: none;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-primary);
++    }
++
++    &:focus-visible::-moz-range-thumb {
++        width: 2px;
++    }
++}
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index 64dafd0..4b6ce7e 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -6,6 +6,7 @@ import store, {
+ } from "@/store";
+ import IconInfoCircle from "~icons/bi/info-circle";
+ import Blacklist from "./Blacklist.vue";
++import ThemeSettings from "./ThemeSettings.vue";
+ 
+ const columnSizingOptions: Record<ColumnSizing, string> = {
+     dynamic: "dynamic",
+@@ -254,6 +255,10 @@ function importData() {
+ 
+ <template>
+     <div class="settings-container">
++        <h2>theme</h2>
++
++        <ThemeSettings />
++
+         <h2>app</h2>
+ 
+         <div class="input-group">
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.test.ts b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+new file mode 100644
+index 0000000..f6ab861
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+@@ -0,0 +1,523 @@
++import { readFileSync } from "node:fs";
++import { resolve } from "node:path";
++import { flushPromises, mount, type VueWrapper } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { seedHue } from "@/theme/schemes";
++import {
++    CUSTOM_VARS_STORAGE_KEY,
++    FREEFORM_HUE_STORAGE_KEY,
++    SEED_STORAGE_KEY,
++    STYLE_STORAGE_KEY,
++    THEME_STORAGE_KEY,
++} from "@/theme/store";
++import ThemeSettings from "./ThemeSettings.vue";
++
++// jsdom's dialog implementation may not provide showModal/close; fall
++// back to toggling the open property, which is all the component and
++// these tests rely on.
++if (typeof HTMLDialogElement.prototype.showModal !== "function") {
++    HTMLDialogElement.prototype.showModal = function () {
++        this.open = true;
++    };
++    HTMLDialogElement.prototype.close = function () {
++        this.open = false;
++    };
++}
++
++// Fake layout for the preset row. jsdom has no layout engine, so the
++// scroll tests stub the row's geometry with the model from
++// _md-theme.scss: options are 54px wide with a 2px gap, laid out
++// after the row's 20px inline padding and shifted by the row's
++// scrollLeft. The scrollTo stub records its argument and applies it
++// to scrollLeft, like a browser.
++const ROW_OPTION_WIDTH = 54;
++const ROW_OPTION_STRIDE = 56;
++const ROW_INLINE_PADDING = 20;
++
++function fakeRect(left: number, width: number): DOMRect {
++    return {
++        x: left,
++        y: 0,
++        left,
++        right: left + width,
++        top: 0,
++        bottom: 0,
++        width,
++        height: 0,
++        toJSON: () => ({}),
++    } as DOMRect;
++}
++
++function stubRowLayout(rowWidth: number) {
++    vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
++        function (this: Element) {
++            if (this.classList.contains("theme-seed-row")) {
++                return fakeRect(0, rowWidth);
++            }
++            if (this.classList.contains("theme-seed-option")) {
++                const row = this.parentElement as HTMLElement;
++                const options = Array.from(
++                    row.querySelectorAll(".theme-seed-option"),
++                );
++                const left =
++                    ROW_INLINE_PADDING +
++                    options.indexOf(this) * ROW_OPTION_STRIDE -
++                    row.scrollLeft;
++                return fakeRect(left, ROW_OPTION_WIDTH);
++            }
++            return fakeRect(0, 0);
++        },
++    );
++    vi.spyOn(Element.prototype, "clientWidth", "get").mockImplementation(
++        function (this: Element) {
++            return this.classList.contains("theme-seed-row") ? rowWidth : 0;
++        },
++    );
++    const scrollTo = vi.fn(function (this: Element, options?: ScrollToOptions) {
++        if (options?.left !== undefined) {
++            (this as HTMLElement).scrollLeft = options.left;
++        }
++    });
++    Element.prototype.scrollTo = scrollTo as unknown as Element["scrollTo"];
++    return scrollTo;
++}
++
++// Report a fine pointer (mouse or trackpad) to the component, and a
++// coarse one for every other query it makes.
++function stubFinePointer() {
++    window.matchMedia = (query: string) =>
++        ({
++            matches: query === "(pointer: fine)",
++            media: query,
++            onchange: null,
++            addEventListener: () => {},
++            removeEventListener: () => {},
++            addListener: () => {},
++            removeListener: () => {},
++            dispatchEvent: () => false,
++        }) as MediaQueryList;
++}
++
++function inlineMdColorVarNames(root: HTMLElement): string[] {
++    const names: string[] = [];
++    for (let i = 0; i < root.style.length; i++) {
++        const name = root.style.item(i);
++        if (name.startsWith("--md-sys-color-")) {
++            names.push(name);
++        }
++    }
++    return names;
++}
++
++describe("ThemeSettings", () => {
++    let wrapper: VueWrapper | null = null;
++
++    beforeEach(() => {
++        localStorage.clear();
++        const root = document.documentElement;
++        root.removeAttribute("data-md-seed");
++        root.removeAttribute("data-md-style");
++        root.removeAttribute("data-theme");
++        root.removeAttribute("style");
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++        vi.restoreAllMocks();
++        Reflect.deleteProperty(Element.prototype, "scrollTo");
++        Reflect.deleteProperty(window, "matchMedia");
++    });
++
++    async function mountSettings() {
++        wrapper = mount(ThemeSettings);
++        await flushPromises();
++        return wrapper;
++    }
++
++    function presetButton(w: VueWrapper, name: string) {
++        return w.find(`.theme-seed-option[aria-label="${name}"]`);
++    }
++
++    function styleDialog(w: VueWrapper) {
++        return w.findAll("dialog")[0];
++    }
++
++    function freeformDialog(w: VueWrapper) {
++        return w.findAll("dialog")[1];
++    }
++
++    it("renders the heading and one circle per preset", async () => {
++        const w = await mountSettings();
++
++        expect(w.find(".theme-header-title").text()).toBe("Select a color");
++        expect(w.findAll(".theme-seed-option")).toHaveLength(17);
++    });
++
++    it("selects a preset when its circle is clicked", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Carbon").trigger("click");
++
++        expect(localStorage.getItem(SEED_STORAGE_KEY)).toBe("carbon");
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "carbon",
++        );
++        expect(presetButton(w, "Carbon").classes()).toContain("selected");
++        expect(presetButton(w, "Carbon").attributes("aria-checked")).toBe(
++            "true",
++        );
++    });
++
++    it("opens the style picker when the selected preset is clicked again", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Paper").trigger("click");
++
++        expect((styleDialog(w).element as HTMLDialogElement).open).toBe(true);
++    });
++
++    it("never opens the style picker for a single-style preset", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Monochromatic").trigger("click");
++        await presetButton(w, "Monochromatic").trigger("click");
++
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "monochromatic",
++        );
++        expect(document.documentElement.hasAttribute("data-md-style")).toBe(
++            false,
++        );
++        expect((styleDialog(w).element as HTMLDialogElement).open).toBe(false);
++    });
++
++    it("shows the four styles as preview options with labels", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Paper").trigger("click");
++
++        const options = styleDialog(w).findAll(".theme-style-option");
++        expect(options).toHaveLength(4);
++        expect(
++            options.map((option) => option.attributes("aria-label")),
++        ).toEqual(["Neutral", "Soft", "Bright", "Bold"]);
++        expect(
++            options.map((option) => option.find(".theme-style-label").text()),
++        ).toEqual(["Neutral", "Soft", "Bright", "Bold"]);
++
++        // Soft is the current style: it is checked, its label is
++        // emphasized, and it carries the selection ring.
++        expect(options[1].attributes("aria-checked")).toBe("true");
++        expect(options[1].find(".theme-style-label").classes()).toContain(
++            "selected",
++        );
++        expect(options[1].find(".theme-seed-ring").exists()).toBe(true);
++        expect(options[0].attributes("aria-checked")).toBe("false");
++        expect(options[0].find(".theme-seed-ring").exists()).toBe(false);
++    });
++
++    it("applies the style chosen in the style picker and closes it", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Paper").trigger("click");
++        const bold = styleDialog(w)
++            .findAll("button")
++            .find((button) => button.text() === "Bold")!;
++        await bold.trigger("click");
++
++        expect(localStorage.getItem(STYLE_STORAGE_KEY)).toBe("bold");
++        expect(document.documentElement.getAttribute("data-md-style")).toBe(
++            "bold",
++        );
++        expect((styleDialog(w).element as HTMLDialogElement).open).toBe(false);
++    });
++
++    it("switches the light/dark mode from the mode button group", async () => {
++        const w = await mountSettings();
++
++        const options = w.find(".theme-mode-group").findAll("button");
++        expect(options.map((option) => option.text())).toEqual([
++            "system",
++            "light",
++            "dark",
++        ]);
++        expect(options[0].attributes("aria-pressed")).toBe("true");
++        expect(options[2].attributes("aria-pressed")).toBe("false");
++
++        await options[2].trigger("click");
++
++        expect(localStorage.getItem(THEME_STORAGE_KEY)).toBe("dark");
++        expect(document.documentElement.getAttribute("data-theme")).toBe(
++            "dark",
++        );
++        expect(options[0].attributes("aria-pressed")).toBe("false");
++        expect(options[2].attributes("aria-pressed")).toBe("true");
++    });
++
++    it("previews a freeform hue live and restores the theme on cancel", async () => {
++        const w = await mountSettings();
++
++        await presetButton(w, "Carbon").trigger("click");
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++        expect((freeformDialog(w).element as HTMLDialogElement).open).toBe(
++            true,
++        );
++
++        const slider = freeformDialog(w).find('input[type="range"]');
++        await slider.setValue("200");
++        await flushPromises();
++
++        // The preview applies inline variables without changing the
++        // stored selection.
++        expect(
++            inlineMdColorVarNames(document.documentElement).length,
++        ).toBeGreaterThan(0);
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "carbon",
++        );
++        expect(localStorage.getItem(CUSTOM_VARS_STORAGE_KEY)).toBeNull();
++
++        await freeformDialog(w)
++            .find(".theme-dialog-btn.cancel")
++            .trigger("click");
++
++        expect(inlineMdColorVarNames(document.documentElement)).toEqual([]);
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "carbon",
++        );
++        expect((freeformDialog(w).element as HTMLDialogElement).open).toBe(
++            false,
++        );
++    });
++
++    it("commits the freeform hue on confirm", async () => {
++        const w = await mountSettings();
++
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++
++        const slider = freeformDialog(w).find('input[type="range"]');
++        await slider.setValue("200");
++        await flushPromises();
++        await freeformDialog(w)
++            .find(".theme-dialog-btn.confirm")
++            .trigger("click");
++        await flushPromises();
++
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "custom",
++        );
++        expect(localStorage.getItem(SEED_STORAGE_KEY)).toBe("custom");
++        expect(localStorage.getItem(FREEFORM_HUE_STORAGE_KEY)).toBe("200");
++        expect(localStorage.getItem(CUSTOM_VARS_STORAGE_KEY)).not.toBeNull();
++        expect(
++            inlineMdColorVarNames(document.documentElement).length,
++        ).toBeGreaterThan(0);
++        expect((freeformDialog(w).element as HTMLDialogElement).open).toBe(
++            false,
++        );
++        // The freeform circle joins the row, selected.
++        expect(w.findAll(".theme-seed-option")).toHaveLength(18);
++    });
++
++    it("starts the hue slider at the current preset's hue", async () => {
++        const w = await mountSettings();
++
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++
++        const slider = freeformDialog(w).find('input[type="range"]');
++        expect((slider.element as HTMLInputElement).value).toBe(
++            String(Math.round(seedHue("#746BC1"))),
++        );
++    });
++
++    it("leaves the preset row at its start on mount when the selected preset is in view", async () => {
++        const scrollTo = stubRowLayout(1000);
++        const w = await mountSettings();
++
++        // Paper, the default, is the 11th option: at the row's start
++        // it spans 580px..634px of the 1000px row, fully in view, so
++        // nothing scrolls and the first option sits at the padding.
++        expect(scrollTo).not.toHaveBeenCalled();
++        const row = w.find(".theme-seed-row").element as HTMLElement;
++        expect(row.scrollLeft).toBe(0);
++        expect(
++            presetButton(w, "Monochromatic").element.getBoundingClientRect()
++                .left,
++        ).toBe(20);
++    });
++
++    it("leaves the preset row at its start on mount when the selected preset starts out of view", async () => {
++        localStorage.setItem(
++            SEED_STORAGE_KEY,
++            "pink-and-indigo-two-color-palette",
++        );
++        const scrollTo = stubRowLayout(320);
++        const w = await mountSettings();
++
++        // "Pink and Indigo" is the last option: at the row's start it
++        // spans 916px..970px of the 320px row, well out of view. The
++        // row still does not scroll on mount: it rests at its start,
++        // with the first option at the padding.
++        expect(scrollTo).not.toHaveBeenCalled();
++        const row = w.find(".theme-seed-row").element as HTMLElement;
++        expect(row.scrollLeft).toBe(0);
++        expect(
++            presetButton(w, "Monochromatic").element.getBoundingClientRect()
++                .left,
++        ).toBe(20);
++        expect(
++            presetButton(w, "Pink and Indigo").element.getBoundingClientRect()
++                .left,
++        ).toBe(916);
++    });
++
++    it("centres a preset in the row when it is picked", async () => {
++        const scrollTo = stubRowLayout(700);
++        const w = await mountSettings();
++        expect(scrollTo).not.toHaveBeenCalled();
++
++        await presetButton(w, "Violet").trigger("click");
++        await flushPromises();
++
++        // Violet spans 636px..690px at the row's start; centring it
++        // in the 700px row scrolls to 636 - (700 - 54) / 2 = 313.
++        expect(scrollTo).toHaveBeenCalledTimes(1);
++        expect(scrollTo).toHaveBeenCalledWith({ left: 313 });
++        expect(
++            presetButton(w, "Violet").element.getBoundingClientRect().left,
++        ).toBe(323);
++    });
++
++    it("leaves the freeform circle fully in view after a hue is confirmed", async () => {
++        const scrollTo = stubRowLayout(320);
++        const w = await mountSettings();
++
++        // Mounting leaves the row at its start; picking a preset is
++        // what scrolls it. Picking Violet centres it (503px in), so
++        // the confirm flow starts with the row away from its start.
++        const row = w.find(".theme-seed-row").element as HTMLElement;
++        expect(row.scrollLeft).toBe(0);
++        await presetButton(w, "Violet").trigger("click");
++        await flushPromises();
++        expect(row.scrollLeft).toBe(503);
++
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++        const slider = freeformDialog(w).find('input[type="range"]');
++        await slider.setValue("200");
++        await flushPromises();
++        await freeformDialog(w)
++            .find(".theme-dialog-btn.confirm")
++            .trigger("click");
++        await flushPromises();
++        await flushPromises();
++
++        // The freeform circle is the row's first option; confirming
++        // scrolls back to the start so it and its edit badge are
++        // fully in view.
++        expect(scrollTo).toHaveBeenLastCalledWith({ left: 0 });
++        expect(row.scrollLeft).toBe(0);
++        const custom = w.find(
++            '.theme-seed-option[aria-label="Freeform colour picker"]',
++        );
++        expect(custom.classes()).toContain("selected");
++        expect(custom.element.getBoundingClientRect().left).toBe(20);
++    });
++
++    it("does not scroll the preset row when a preset is picked with a fine pointer", async () => {
++        stubFinePointer();
++        const scrollTo = stubRowLayout(700);
++        const w = await mountSettings();
++
++        await presetButton(w, "Violet").trigger("click");
++        await flushPromises();
++
++        // With a fine pointer the row is a wrapping grid (see the
++        // stylesheet tests below): picking a preset still selects
++        // it, but there is nothing to scroll.
++        expect(presetButton(w, "Violet").classes()).toContain("selected");
++        expect(scrollTo).not.toHaveBeenCalled();
++        const row = w.find(".theme-seed-row").element as HTMLElement;
++        expect(row.scrollLeft).toBe(0);
++    });
++
++    it("does not scroll the preset row when a hue is confirmed with a fine pointer", async () => {
++        stubFinePointer();
++        const scrollTo = stubRowLayout(320);
++        const w = await mountSettings();
++
++        // Start with the row scrolled, as it could be if the pointer
++        // type changed after the row was used as a scrolling row.
++        const row = w.find(".theme-seed-row").element as HTMLElement;
++        row.scrollLeft = 200;
++
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++        const slider = freeformDialog(w).find('input[type="range"]');
++        await slider.setValue("200");
++        await flushPromises();
++        await freeformDialog(w)
++            .find(".theme-dialog-btn.confirm")
++            .trigger("click");
++        await flushPromises();
++        await flushPromises();
++
++        // Confirming still selects the freeform color, but in the
++        // grid layout every option is already in view, so the row
++        // does not scroll back to its start.
++        const custom = w.find(
++            '.theme-seed-option[aria-label="Freeform colour picker"]',
++        );
++        expect(custom.classes()).toContain("selected");
++        expect(scrollTo).not.toHaveBeenCalled();
++        expect(row.scrollLeft).toBe(200);
++    });
++
++    it("starts the hue slider at the stored freeform hue", async () => {
++        localStorage.setItem(SEED_STORAGE_KEY, "custom");
++        localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, "42");
++        localStorage.setItem(
++            CUSTOM_VARS_STORAGE_KEY,
++            JSON.stringify({ "--md-sys-color-primary": "#112233" }),
++        );
++        const w = await mountSettings();
++
++        await w.find(".theme-freeform-btn").trigger("click");
++        await flushPromises();
++        await flushPromises();
++
++        const slider = freeformDialog(w).find('input[type="range"]');
++        expect((slider.element as HTMLInputElement).value).toBe("42");
++    });
++});
++
++// Vitest loads .scss imports as empty CSS modules, so the
++// stylesheet tests read the source file the build compiles.
++const mdThemeScss = readFileSync(
++    resolve(process.cwd(), "src/assets/_md-theme.scss"),
++    "utf8",
++);
++
++describe("the preset row stylesheet", () => {
++    it("lays the row out as a wrapping grid on fine pointers", () => {
++        const grid = mdThemeScss.slice(
++            mdThemeScss.indexOf("@media (pointer: fine)"),
++        );
++        expect(grid).toContain(".theme-seed-row");
++        expect(grid).toContain("flex-wrap: wrap");
++        expect(grid).toContain("overflow-x: visible");
++    });
++
++    it("keeps the row horizontally scrolling outside the fine-pointer layout", () => {
++        expect(mdThemeScss).toContain("overflow-x: auto");
++    });
++});
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+new file mode 100644
+index 0000000..5c3f201
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -0,0 +1,753 @@
++<script setup lang="ts">
++import {
++    type CSSProperties,
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++} from "vue";
++import {
++    ALL_PRESETS,
++    isSingleStyleSeed,
++    type Preset,
++    THEME_STYLES,
++    type ThemeStyle,
++} from "@/theme/presets";
++import {
++    applyCustomVars,
++    applySelection,
++    CUSTOM_SEED,
++    clearCustomVars,
++    loadCustomVars,
++    loadFreeformHue,
++    loadSelection,
++    saveCustomVars,
++    saveFreeformHue,
++    selectCustom,
++    selectSeed,
++    selectStyle,
++    selectTheme,
++    type ThemeMode,
++    type ThemeSelection,
++} from "@/theme/store";
++import IconCheckLg from "~icons/bi/check-lg";
++import IconPaletteFill from "~icons/bi/palette-fill";
++import IconPencil from "~icons/bi/pencil";
++import IconXLg from "~icons/bi/x-lg";
++
++// material-color-utilities is only needed for the preview circles and
++// the freeform picker, so it is loaded on demand and stays out of the
++// main bundle.
++type SchemesModule = typeof import("@/theme/schemes");
++
++let schemesPromise: Promise<SchemesModule> | null = null;
++function loadSchemes(): Promise<SchemesModule> {
++    schemesPromise ??= import("@/theme/schemes");
++    return schemesPromise;
++}
++
++const STYLE_LABELS: Record<ThemeStyle, string> = {
++    neutral: "Neutral",
++    soft: "Soft",
++    bright: "Bright",
++    bold: "Bold",
++};
++
++// Hue names for the slider's accessibility description, in 30 degree
++// buckets, from ThemePicker.
++const HUE_NAMES = [
++    "Rose",
++    "Red",
++    "Orange",
++    "Yellow",
++    "Chartreuse",
++    "Green",
++    "Teal",
++    "Cyan",
++    "Blue",
++    "Indigo",
++    "Purple",
++    "Pink",
++];
++
++// Preview quadrants shown for the freeform circle before its hue is
++// known: one solid color, the primary color currently in effect.
++const FALLBACK_PREVIEW: [string, string, string, string] = [
++    "var(--md-sys-color-primary)",
++    "var(--md-sys-color-primary)",
++    "var(--md-sys-color-primary)",
++    "var(--md-sys-color-primary)",
++];
++
++const selection = ref<ThemeSelection>(loadSelection());
++const freeformHue = ref<number | null>(loadFreeformHue());
++const previews = ref<Record<string, [string, string, string, string]>>({});
++const customPreview = ref<[string, string, string, string] | null>(null);
++const styleGradients = ref<Record<string, string>>({});
++
++const systemDark = ref(
++    window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
++);
++let darkQuery: MediaQueryList | null = null;
++
++const effectiveDark = computed(
++    () =>
++        selection.value.theme === "dark" ||
++        (selection.value.theme === "system" && systemDark.value),
++);
++
++const showCustomOption = computed(
++    () => freeformHue.value !== null || selection.value.seed === CUSTOM_SEED,
++);
++
++async function refreshPreviews() {
++    const schemes = await loadSchemes();
++    const style = selection.value.style;
++    const dark = effectiveDark.value;
++
++    const next: Record<string, [string, string, string, string]> = {};
++    for (const preset of ALL_PRESETS) {
++        next[preset.slug] = schemes.presetPreviewColors(preset, style, dark);
++    }
++    previews.value = next;
++
++    const customPreset: Preset | null =
++        freeformHue.value !== null
++            ? {
++                  kind: "styled",
++                  name: CUSTOM_SEED,
++                  slug: CUSTOM_SEED,
++                  seed: schemes.hueSeedHex(freeformHue.value),
++              }
++            : null;
++    if (customPreset !== null) {
++        customPreview.value = schemes.presetPreviewColors(
++            customPreset,
++            style,
++            dark,
++        );
++    }
++
++    // The style picker's gradient previews are generated from the
++    // selected seed, one per style.
++    const seedPreset =
++        selection.value.seed === CUSTOM_SEED
++            ? customPreset
++            : (ALL_PRESETS.find(
++                  (preset) => preset.slug === selection.value.seed,
++              ) ?? null);
++    if (seedPreset !== null) {
++        const gradients: Record<string, string> = {};
++        for (const s of THEME_STYLES) {
++            gradients[s] = schemes.stylePreviewGradient(seedPreset, s, dark);
++        }
++        styleGradients.value = gradients;
++    }
++}
++
++function onSystemDarkChange(e: MediaQueryListEvent) {
++    systemDark.value = e.matches;
++    void refreshPreviews();
++}
++
++// Preset circles.
++
++const seedRow = useTemplateRef<HTMLElement>("seedRow");
++
++async function onPresetClick(preset: Preset) {
++    if (selection.value.seed === preset.slug) {
++        if (!isSingleStyleSeed(preset.slug)) {
++            openStyleDialog();
++        }
++        return;
++    }
++    selectSeed(preset.slug);
++    selection.value = loadSelection();
++    await centreSelectedSeedOption();
++}
++
++async function onCustomClick() {
++    if (selection.value.seed === CUSTOM_SEED) {
++        openStyleDialog();
++        return;
++    }
++    const cached = loadCustomVars();
++    if (cached !== null) {
++        selectCustom(cached);
++    } else if (freeformHue.value !== null) {
++        const schemes = await loadSchemes();
++        selectCustom(
++            schemes.customVarsForHue(
++                freeformHue.value,
++                selection.value.style,
++                effectiveDark.value,
++            ),
++        );
++    }
++    selection.value = loadSelection();
++    await centreSelectedSeedOption();
++}
++
++// Row scrolling. The row rests at its start, as in ThemePicker, and
++// never scrolls on mount. It scrolls to centre an option only when
++// the user picks one, and after a freeform hue is confirmed it
++// scrolls only far enough to bring the selected option fully into
++// view. On fine pointers the row is a wrapping grid instead (see
++// _md-theme.scss), with nothing to scroll, and none of this runs.
++
++// Whether the primary pointer is fine (a mouse or trackpad), in
++// which case the preset row is laid out as a grid.
++function finePointer(): boolean {
++    return window.matchMedia?.("(pointer: fine)").matches ?? false;
++}
++
++// Clearance kept between a revealed option and the row's edges: the
++// row's inline padding in _md-theme.scss, which also covers the
++// selected option's edit badge (its circles reach 9px past the
++// option's inline-end edge).
++const ROW_EDGE_CLEARANCE = 20;
++
++function selectedSeedOption(): HTMLElement | null {
++    return (
++        seedRow.value?.querySelector<HTMLElement>(
++            ".theme-seed-option.selected",
++        ) ?? null
++    );
++}
++
++function centreSeedOption(option: HTMLElement) {
++    const row = seedRow.value;
++    if (!row || finePointer()) {
++        return;
++    }
++    // The offset is computed from the bounding rects: offsetLeft is
++    // relative to the offsetParent, not to the row, and overshoots
++    // when an ancestor is positioned, leaving the option clipped at
++    // the row's edge.
++    const rowRect = row.getBoundingClientRect();
++    const optionRect = option.getBoundingClientRect();
++    row.scrollTo?.({
++        left:
++            row.scrollLeft +
++            (optionRect.left - rowRect.left) -
++            (row.clientWidth - optionRect.width) / 2,
++    });
++}
++
++function revealSeedOption(option: HTMLElement) {
++    const row = seedRow.value;
++    if (!row || finePointer()) {
++        return;
++    }
++    const rowRect = row.getBoundingClientRect();
++    const optionRect = option.getBoundingClientRect();
++    let delta = 0;
++    if (optionRect.left < rowRect.left + ROW_EDGE_CLEARANCE) {
++        delta = optionRect.left - (rowRect.left + ROW_EDGE_CLEARANCE);
++    } else if (optionRect.right > rowRect.right - ROW_EDGE_CLEARANCE) {
++        delta = optionRect.right - (rowRect.right - ROW_EDGE_CLEARANCE);
++    }
++    if (delta !== 0) {
++        row.scrollTo?.({ left: row.scrollLeft + delta });
++    }
++}
++
++async function centreSelectedSeedOption() {
++    await nextTick();
++    const selected = selectedSeedOption();
++    if (selected) {
++        centreSeedOption(selected);
++    }
++}
++
++async function revealSelectedSeedOption() {
++    await nextTick();
++    const selected = selectedSeedOption();
++    if (selected) {
++        revealSeedOption(selected);
++    }
++}
++
++// Style picker dialog.
++
++const styleDialog = useTemplateRef<HTMLDialogElement>("styleDialog");
++
++const styleDialogTitle = computed(
++    () =>
++        ALL_PRESETS.find((preset) => preset.slug === selection.value.seed)
++            ?.name ?? null,
++);
++
++function openStyleDialog() {
++    styleDialog.value?.showModal();
++}
++
++function onStyleClick(style: ThemeStyle) {
++    selectStyle(style);
++    selection.value = loadSelection();
++    void refreshPreviews();
++    styleDialog.value?.close();
++}
++
++function onStyleDialogClick(e: MouseEvent) {
++    if (e.target === styleDialog.value) {
++        styleDialog.value?.close();
++    }
++}
++
++// Light/dark mode.
++
++function onSelectThemeMode(mode: ThemeMode) {
++    selectTheme(mode);
++    selection.value = loadSelection();
++    void refreshPreviews();
++}
++
++// Freeform color picker dialog. While it is open, dragging the hue
++// slider applies a temporary preview; cancel restores the state from
++// when the dialog was opened, confirm commits the hue as the custom
++// seed.
++
++const freeformDialog = useTemplateRef<HTMLDialogElement>("freeformDialog");
++const track = useTemplateRef<HTMLElement>("track");
++
++const hue = ref(180);
++const spectrum = ref<string[]>([]);
++const trackWidth = ref(0);
++const rtl = ref(false);
++
++let snapshot: {
++    selection: ThemeSelection;
++    customVars: Record<string, string> | null;
++} | null = null;
++let resizeObserver: ResizeObserver | null = null;
++
++function measureTrack() {
++    trackWidth.value = track.value?.clientWidth ?? 0;
++}
++
++async function openFreeform() {
++    snapshot = {
++        selection: loadSelection(),
++        customVars: loadCustomVars(),
++    };
++
++    const schemes = await loadSchemes();
++    spectrum.value = schemes.hueSpectrumStops();
++
++    const stored = loadFreeformHue();
++    if (stored !== null) {
++        hue.value = stored;
++    } else if (selection.value.seed === CUSTOM_SEED) {
++        const primary = snapshot.customVars?.["--md-sys-color-primary"];
++        hue.value =
++            primary !== undefined ? Math.round(schemes.seedHue(primary)) : 180;
++    } else {
++        const preset = ALL_PRESETS.find((p) => p.slug === selection.value.seed);
++        hue.value =
++            preset !== undefined
++                ? Math.round(schemes.seedHue(preset.seed))
++                : 180;
++    }
++
++    rtl.value = document.documentElement.dir === "rtl";
++    freeformDialog.value?.showModal();
++    measureTrack();
++    applyPreview();
++}
++
++function applyPreview() {
++    void loadSchemes().then((schemes) => {
++        applyCustomVars(
++            schemes.customVarsForHue(
++                hue.value,
++                selection.value.style,
++                effectiveDark.value,
++            ),
++        );
++    });
++}
++
++function onHueInput(e: Event) {
++    hue.value = Number((e.target as HTMLInputElement).value);
++    applyPreview();
++}
++
++async function onConfirmFreeform() {
++    const schemes = await loadSchemes();
++    const vars = schemes.customVarsForHue(
++        hue.value,
++        selection.value.style,
++        effectiveDark.value,
++    );
++    saveFreeformHue(hue.value);
++    freeformHue.value = hue.value;
++    selectCustom(vars);
++    selection.value = loadSelection();
++    snapshot = null;
++    freeformDialog.value?.close();
++    // The freeform option is the row's first; bring it fully into
++    // view (at the row's start) rather than centring it.
++    await revealSelectedSeedOption();
++    void refreshPreviews();
++}
++
++function onCancelFreeform() {
++    if (snapshot !== null) {
++        clearCustomVars();
++        applySelection(snapshot.selection);
++        if (snapshot.customVars !== null) {
++            saveCustomVars(snapshot.customVars);
++            applyCustomVars(snapshot.customVars);
++        }
++        snapshot = null;
++    }
++    freeformDialog.value?.close();
++}
++
++function onFreeformDialogClick(e: MouseEvent) {
++    if (e.target === freeformDialog.value) {
++        onCancelFreeform();
++    }
++}
++
++const hueValueText = computed(
++    () =>
++        `Hue: ${Math.round(hue.value)}, ${HUE_NAMES[Math.round(hue.value / 30) % 12]}`,
++);
++
++// The spectrum track is drawn as two segments split at the thumb, with
++// a 6px gap on each side. Each segment shows its slice of the full
++// track's gradient, so the background is sized to the whole track and
++// offset by the segment's position.
++const gradientImage = computed(() => {
++    if (spectrum.value.length === 0) {
++        return "none";
++    }
++    const stops = rtl.value ? [...spectrum.value].reverse() : spectrum.value;
++    const parts = stops.map(
++        (hex, i) => `${hex} ${((i / (stops.length - 1)) * 100).toFixed(2)}%`,
++    );
++    return `linear-gradient(to right, ${parts.join(", ")})`;
++});
++
++const thumbCenter = computed(() => {
++    const frac = hue.value / 360;
++    return rtl.value ? trackWidth.value * (1 - frac) : trackWidth.value * frac;
++});
++
++const leadingSegmentStyle = computed<CSSProperties>(() => {
++    const width = trackWidth.value;
++    const center = thumbCenter.value;
++    const left = rtl.value ? center + 6 : 0;
++    return {
++        left: `${left}px`,
++        width: `${Math.max(0, rtl.value ? width - center - 6 : center - 6)}px`,
++        backgroundImage: gradientImage.value,
++        backgroundSize: `${width}px 28px`,
++        backgroundPosition: `${-left}px 0`,
++        borderRadius: rtl.value
++            ? "2px 10.5px 10.5px 2px"
++            : "10.5px 2px 2px 10.5px",
++    };
++});
++
++const trailingSegmentStyle = computed<CSSProperties>(() => {
++    const width = trackWidth.value;
++    const center = thumbCenter.value;
++    const left = rtl.value ? 0 : center + 6;
++    return {
++        left: `${left}px`,
++        width: `${Math.max(0, rtl.value ? center - 6 : width - center - 6)}px`,
++        backgroundImage: gradientImage.value,
++        backgroundSize: `${width}px 28px`,
++        backgroundPosition: `${-left}px 0`,
++        borderRadius: rtl.value
++            ? "10.5px 2px 2px 10.5px"
++            : "2px 10.5px 10.5px 2px",
++    };
++});
++
++onMounted(() => {
++    void refreshPreviews();
++
++    darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
++    darkQuery?.addEventListener("change", onSystemDarkChange);
++
++    // No scrolling on mount: the preset row rests at its start,
++    // wherever the selected option sits.
++
++    if (track.value && typeof ResizeObserver !== "undefined") {
++        resizeObserver = new ResizeObserver(measureTrack);
++        resizeObserver.observe(track.value);
++    }
++});
++
++onUnmounted(() => {
++    darkQuery?.removeEventListener("change", onSystemDarkChange);
++    resizeObserver?.disconnect();
++});
++</script>
++
++<template>
++    <div class="theme-settings">
++        <div class="theme-header">
++            <span class="theme-header-title">Select a color</span>
++            <button
++                type="button"
++                class="theme-freeform-btn ripple"
++                aria-label="Freeform colour picker"
++                @click="openFreeform"
++            >
++                <IconPaletteFill />
++            </button>
++        </div>
++
++        <div
++            ref="seedRow"
++            class="theme-seed-row"
++            role="radiogroup"
++            aria-label="Select a color"
++        >
++            <button
++                v-if="showCustomOption"
++                type="button"
++                class="theme-seed-option ripple"
++                :class="{ selected: selection.seed === CUSTOM_SEED }"
++                role="radio"
++                :aria-checked="selection.seed === CUSTOM_SEED"
++                aria-label="Freeform colour picker"
++                @click="onCustomClick"
++            >
++                <span
++                    v-if="selection.seed === CUSTOM_SEED"
++                    class="theme-seed-ring"
++                    aria-hidden="true"
++                ></span>
++                <span class="theme-seed-preview" aria-hidden="true">
++                    <span
++                        v-for="(color, i) in customPreview ?? FALLBACK_PREVIEW"
++                        :key="i"
++                        :style="{ backgroundColor: color }"
++                    ></span>
++                </span>
++                <span
++                    v-if="selection.seed === CUSTOM_SEED"
++                    class="theme-seed-edit-badge"
++                    aria-hidden="true"
++                >
++                    <span class="badge-outer">
++                        <span class="badge-inner"><IconPencil /></span>
++                    </span>
++                </span>
++            </button>
++
++            <button
++                v-for="preset in ALL_PRESETS"
++                :key="preset.slug"
++                type="button"
++                class="theme-seed-option ripple"
++                :class="{ selected: selection.seed === preset.slug }"
++                role="radio"
++                :aria-checked="selection.seed === preset.slug"
++                :aria-label="preset.name"
++                @click="onPresetClick(preset)"
++            >
++                <span
++                    v-if="selection.seed === preset.slug"
++                    class="theme-seed-ring"
++                    aria-hidden="true"
++                ></span>
++                <span class="theme-seed-preview" aria-hidden="true">
++                    <span
++                        v-for="(color, i) in previews[preset.slug] ?? []"
++                        :key="i"
++                        :style="{ backgroundColor: color }"
++                    ></span>
++                </span>
++                <span
++                    v-if="
++                        selection.seed === preset.slug &&
++                        !isSingleStyleSeed(preset.slug)
++                    "
++                    class="theme-seed-edit-badge"
++                    aria-hidden="true"
++                >
++                    <span class="badge-outer">
++                        <span class="badge-inner"><IconPencil /></span>
++                    </span>
++                </span>
++            </button>
++        </div>
++
++        <div class="input-group">
++            <label>mode</label>
++            <div class="input-container">
++                <div
++                    class="btn-group btn-group-connected theme-mode-group"
++                    role="group"
++                    aria-label="mode"
++                >
++                    <button
++                        type="button"
++                        class="btn btn-primary"
++                        :aria-pressed="selection.theme === 'system'"
++                        @click="onSelectThemeMode('system')"
++                    >
++                        system
++                    </button>
++                    <button
++                        type="button"
++                        class="btn btn-primary"
++                        :aria-pressed="selection.theme === 'light'"
++                        @click="onSelectThemeMode('light')"
++                    >
++                        light
++                    </button>
++                    <button
++                        type="button"
++                        class="btn btn-primary"
++                        :aria-pressed="selection.theme === 'dark'"
++                        @click="onSelectThemeMode('dark')"
++                    >
++                        dark
++                    </button>
++                </div>
++            </div>
++        </div>
++
++        <dialog
++            ref="styleDialog"
++            class="theme-dialog"
++            @click="onStyleDialogClick"
++        >
++            <div v-if="styleDialogTitle" class="theme-dialog-headline">
++                {{ styleDialogTitle }}
++            </div>
++            <div
++                class="theme-style-options"
++                role="radiogroup"
++                aria-label="Theme style"
++            >
++                <button
++                    v-for="style in THEME_STYLES"
++                    :key="style"
++                    type="button"
++                    class="theme-style-option ripple"
++                    role="radio"
++                    :aria-checked="selection.style === style"
++                    :aria-label="STYLE_LABELS[style]"
++                    @click="onStyleClick(style)"
++                >
++                    <span class="theme-style-shape" aria-hidden="true">
++                        <span
++                            v-if="selection.style === style"
++                            class="theme-seed-ring"
++                        ></span>
++                        <span
++                            class="theme-style-preview"
++                            :class="{ selected: selection.style === style }"
++                            :style="{
++                                background:
++                                    styleGradients[style] ??
++                                    'var(--md-sys-color-primary-fixed)',
++                            }"
++                        ></span>
++                    </span>
++                    <span
++                        class="theme-style-label"
++                        :class="{ selected: selection.style === style }"
++                        aria-hidden="true"
++                    >
++                        {{ STYLE_LABELS[style] }}
++                    </span>
++                </button>
++            </div>
++        </dialog>
++
++        <dialog
++            ref="freeformDialog"
++            class="theme-dialog"
++            @click="onFreeformDialogClick"
++            @cancel="onCancelFreeform"
++        >
++            <div class="theme-dialog-headline">Freeform colour picker</div>
++            <div class="theme-freeform-body">
++                <div class="hue-slider">
++                    <div ref="track" class="hue-track" aria-hidden="true">
++                        <div
++                            class="hue-track-segment"
++                            :style="leadingSegmentStyle"
++                        ></div>
++                        <div
++                            class="hue-track-segment"
++                            :style="trailingSegmentStyle"
++                        ></div>
++                    </div>
++                    <input
++                        type="range"
++                        min="0"
++                        max="360"
++                        step="1"
++                        :value="hue"
++                        aria-label="Hue"
++                        :aria-valuetext="hueValueText"
++                        @input="onHueInput"
++                    />
++                </div>
++            </div>
++            <div class="theme-dialog-actions">
++                <button
++                    type="button"
++                    class="theme-dialog-btn cancel"
++                    aria-label="Undo theme style change"
++                    @click="onCancelFreeform"
++                >
++                    <IconXLg />
++                </button>
++                <button
++                    type="button"
++                    class="theme-dialog-btn confirm"
++                    aria-label="Apply theme style change"
++                    @click="onConfirmFreeform"
++                >
++                    <IconCheckLg />
++                </button>
++            </div>
++        </dialog>
++    </div>
++</template>
++
++<style lang="scss" scoped>
++@import "@/assets/buttons";
++@import "@/assets/form";
++@import "@/assets/md-theme";
++@import "@/assets/md-button-group";
++
++.input-group {
++    margin: 1rem 0 1rem 1rem;
++
++    label {
++        display: block;
++    }
++
++    label + .input-container {
++        margin-top: 0.4rem;
++    }
++}
++
++.input-container {
++    display: flex;
++
++    .btn-group {
++        flex: 1;
++    }
++
++    .btn-group > .btn {
++        flex: 1;
++        min-inline-size: 0;
++    }
++}
++</style>
+diff --git a/client/src/components/sidebar/footer/node-builtins.d.ts b/client/src/components/sidebar/footer/node-builtins.d.ts
+new file mode 100644
+index 0000000..55adca7
+--- /dev/null
++++ b/client/src/components/sidebar/footer/node-builtins.d.ts
+@@ -0,0 +1,13 @@
++// Node builtins used by ThemeSettings.test.ts to read the
++// stylesheet source. Declared here because tsconfig.app.json does
++// not include Node types (adding them makes setTimeout resolve to
++// the Node overload in unrelated files).
++declare module "node:fs" {
++    export function readFileSync(path: string, encoding: string): string;
++}
++
++declare module "node:path" {
++    export function resolve(...paths: string[]): string;
++}
++
++declare const process: { cwd(): string };
+diff --git a/client/src/theme/schemes.test.ts b/client/src/theme/schemes.test.ts
+new file mode 100644
+index 0000000..f5481fd
+--- /dev/null
++++ b/client/src/theme/schemes.test.ts
+@@ -0,0 +1,169 @@
++import { describe, expect, it } from "vitest";
++import {
++    FRUIT_SALAD_PRESETS,
++    MONOCHROMATIC_PRESET,
++    STYLED_PRESETS,
++} from "./presets";
++import {
++    buildScheme,
++    customVarsForHue,
++    FREEFORM_CHROMA,
++    FREEFORM_TONE,
++    hueSeedHex,
++    hueSpectrumStops,
++    presetPreviewColors,
++    schemeVars,
++    seedHue,
++    stylePreviewColors,
++    stylePreviewGradient,
++} from "./schemes";
++
++const paper = STYLED_PRESETS.find((preset) => preset.slug === "paper")!;
++const fruitSalad = FRUIT_SALAD_PRESETS[0];
++
++describe("scheme generation", () => {
++    it("produces every --md-sys-color-* variable", () => {
++        const vars = schemeVars(buildScheme(paper, "soft", false));
++
++        expect(Object.keys(vars)).toHaveLength(49);
++        for (const name of Object.keys(vars)) {
++            expect(name).toMatch(/^--md-sys-color-[a-z-]+$/);
++        }
++    });
++
++    it("matches the build-time generator for paper/soft light", () => {
++        // Primary and surface of the paper/soft light scheme, as produced
++        // by tools/generate-css.ts with the 2025 spec.
++        const vars = schemeVars(buildScheme(paper, "soft", false));
++
++        expect(vars["--md-sys-color-primary"]).toBe("#5e598b");
++        expect(vars["--md-sys-color-surface"]).toBe("#fcf8fe");
++    });
++
++    it("differs between light and dark", () => {
++        const light = schemeVars(buildScheme(paper, "soft", false));
++        const dark = schemeVars(buildScheme(paper, "soft", true));
++
++        expect(dark["--md-sys-color-primary"]).not.toBe(
++            light["--md-sys-color-primary"],
++        );
++        expect(dark["--md-sys-color-surface"]).not.toBe(
++            light["--md-sys-color-surface"],
++        );
++    });
++});
++
++describe("preset preview colors", () => {
++    // The expected values follow ThemePicker's getColorPreview for
++    // preset options: a regular preset is one solid color, the primary
++    // palette at tone 55 in light mode and tone 80 in dark mode.
++    it("shows one solid primary palette color for a regular preset", () => {
++        expect(presetPreviewColors(paper, "soft", false)).toEqual([
++            "#837eb2",
++            "#837eb2",
++            "#837eb2",
++            "#837eb2",
++        ]);
++        expect(presetPreviewColors(paper, "soft", true)).toEqual([
++            "#c7c1ee",
++            "#c7c1ee",
++            "#c7c1ee",
++            "#c7c1ee",
++        ]);
++    });
++
++    // Fruit salad quadrants alternate the tertiary and primary
++    // palettes: tones 55/45 in light mode, tones 90/80 in dark mode.
++    it("alternates tertiary and primary palette tones for fruit salad", () => {
++        expect(presetPreviewColors(fruitSalad, "soft", false)).toEqual([
++            "#968333",
++            "#a7541d",
++            "#968333",
++            "#a7541d",
++        ]);
++        expect(presetPreviewColors(fruitSalad, "soft", true)).toEqual([
++            "#f9e287",
++            "#ffb68e",
++            "#f9e287",
++            "#ffb68e",
++        ]);
++    });
++
++    // The monochromatic preview: primary palette at tone 0 (light) or
++    // 99 (dark) across the top, secondary palette at tone 85 (light)
++    // or 35 (dark) at the bottom-left, tertiary palette at tone 70 at
++    // the bottom-right.
++    it("splits the monochromatic preview into palette tones", () => {
++        expect(presetPreviewColors(MONOCHROMATIC_PRESET, "soft", false)).toEqual(
++            ["#000000", "#000000", "#d4d4d4", "#ababab"],
++        );
++        expect(presetPreviewColors(MONOCHROMATIC_PRESET, "soft", true)).toEqual(
++            ["#fcfcfc", "#fcfcfc", "#525252", "#ababab"],
++        );
++    });
++});
++
++describe("style preview colors", () => {
++    // The expected values are the paper scheme's fixed colors per
++    // style, following ThemePicker's ColorVariantPicker: the neutral
++    // style's background is the secondary fixed color, the other
++    // styles use the tertiary fixed color.
++    it("uses the fixed colors of each style's scheme", () => {
++        expect(stylePreviewColors(paper, "neutral", false)).toEqual({
++            background: "#e4dff9",
++            midLayer: "#e4dff9",
++            topLayer: "#e4dfff",
++        });
++        expect(stylePreviewColors(paper, "soft", false)).toEqual({
++            background: "#faccf5",
++            midLayer: "#e4dff9",
++            topLayer: "#cdc6ff",
++        });
++        expect(stylePreviewColors(paper, "bright", false)).toEqual({
++            background: "#ff8bc2",
++            midLayer: "#dbc9ff",
++            topLayer: "#9e93ff",
++        });
++        expect(stylePreviewColors(paper, "bold", false)).toEqual({
++            background: "#d0fc95",
++            midLayer: "#d9f0c1",
++            topLayer: "#c1b9ff",
++        });
++    });
++
++    it("builds a gradient background from the style's colors", () => {
++        const gradient = stylePreviewGradient(paper, "soft", false);
++
++        expect(gradient).toContain("radial-gradient");
++        expect(gradient).toContain("rgba(205, 198, 255, 0.9)");
++        expect(gradient).toContain("#e4dff9");
++        expect(gradient).toContain("#faccf5");
++    });
++});
++
++describe("freeform hues", () => {
++    it("uses chroma 100 and tone 70", () => {
++        expect(FREEFORM_CHROMA).toBe(100);
++        expect(FREEFORM_TONE).toBe(70);
++        expect(seedHue(hueSeedHex(200))).toBeCloseTo(200, 0);
++    });
++
++    it("builds 13 spectrum stops, one every 30 degrees", () => {
++        const stops = hueSpectrumStops();
++
++        expect(stops).toHaveLength(13);
++        expect(stops[0]).toBe(hueSeedHex(0));
++        expect(stops[1]).toBe(hueSeedHex(30));
++        expect(stops[12]).toBe(stops[0]);
++    });
++
++    it("generates a full variable set that follows the hue", () => {
++        const red = customVarsForHue(0, "soft", false);
++        const green = customVarsForHue(120, "soft", false);
++
++        expect(Object.keys(red)).toHaveLength(49);
++        expect(red["--md-sys-color-primary"]).not.toBe(
++            green["--md-sys-color-primary"],
++        );
++    });
++});
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+new file mode 100644
+index 0000000..fffc1a6
+--- /dev/null
++++ b/client/src/theme/schemes.ts
+@@ -0,0 +1,290 @@
++import {
++    argbFromHex,
++    type DynamicColor,
++    type DynamicScheme,
++    Hct,
++    hexFromArgb,
++    MaterialDynamicColors,
++    SchemeExpressive,
++    SchemeFruitSalad,
++    SchemeMonochrome,
++    SchemeRainbow,
++    SchemeTonalSpot,
++    SchemeVibrant,
++} from "@material/material-color-utilities";
++import type { Preset, ThemeStyle } from "./presets";
++
++// Browser-side scheme generation, used by the theme settings UI for the
++// preset preview circles and for freeform hues. The build-time generator
++// (tools/generate-css.ts) produces the stylesheet rules for the presets;
++// this module mirrors its construction so colors computed here match the
++// generated stylesheet exactly. This module is only ever imported
++// dynamically, so material-color-utilities stays out of the main bundle.
++
++type SchemeConstructor = new (
++    sourceColorHct: Hct,
++    isDark: boolean,
++    contrastLevel: number,
++    specVersion?: "2021" | "2025",
++) => DynamicScheme;
++
++// Same spec version and style mapping as tools/generate-css.ts. The
++// "neutral" style is the SPRITZ variant, which material-color-utilities
++// calls Rainbow.
++const SPEC_VERSION = "2025" as const;
++
++const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
++    neutral: SchemeRainbow,
++    soft: SchemeTonalSpot,
++    bright: SchemeVibrant,
++    bold: SchemeExpressive,
++};
++
++// Same token list as tools/generate-css.ts.
++const COLOR_TOKEN_NAMES = [
++    "background",
++    "onBackground",
++    "surface",
++    "onSurface",
++    "surfaceVariant",
++    "onSurfaceVariant",
++    "surfaceDim",
++    "surfaceBright",
++    "surfaceContainerLowest",
++    "surfaceContainerLow",
++    "surfaceContainer",
++    "surfaceContainerHigh",
++    "surfaceContainerHighest",
++    "surfaceTint",
++    "primary",
++    "onPrimary",
++    "primaryContainer",
++    "onPrimaryContainer",
++    "inversePrimary",
++    "secondary",
++    "onSecondary",
++    "secondaryContainer",
++    "onSecondaryContainer",
++    "tertiary",
++    "onTertiary",
++    "tertiaryContainer",
++    "onTertiaryContainer",
++    "error",
++    "onError",
++    "errorContainer",
++    "onErrorContainer",
++    "outline",
++    "outlineVariant",
++    "inverseSurface",
++    "inverseOnSurface",
++    "shadow",
++    "scrim",
++    "primaryFixed",
++    "primaryFixedDim",
++    "onPrimaryFixed",
++    "onPrimaryFixedVariant",
++    "secondaryFixed",
++    "secondaryFixedDim",
++    "onSecondaryFixed",
++    "onSecondaryFixedVariant",
++    "tertiaryFixed",
++    "tertiaryFixedDim",
++    "onTertiaryFixed",
++    "onTertiaryFixedVariant",
++] as const;
++
++const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
++    string,
++    DynamicColor
++>;
++
++function kebabCase(name: string): string {
++    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
++}
++
++export function buildScheme(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): DynamicScheme {
++    const source = Hct.fromInt(argbFromHex(preset.seed));
++    if (preset.kind === "monochromatic") {
++        return new SchemeMonochrome(source, isDark, 0, SPEC_VERSION);
++    }
++    if (preset.kind === "fruit-salad") {
++        return new SchemeFruitSalad(source, isDark, 0, SPEC_VERSION);
++    }
++    return new STYLE_SCHEMES[style](source, isDark, 0, SPEC_VERSION);
++}
++
++export function buildCustomScheme(
++    seedArgb: number,
++    style: ThemeStyle,
++    isDark: boolean,
++): DynamicScheme {
++    return new STYLE_SCHEMES[style](
++        Hct.fromInt(seedArgb),
++        isDark,
++        0,
++        SPEC_VERSION,
++    );
++}
++
++// The scheme's colors as --md-sys-color-* custom properties, in the same
++// shape the store applies for freeform hues.
++export function schemeVars(scheme: DynamicScheme): Record<string, string> {
++    const vars: Record<string, string> = {};
++    for (const name of COLOR_TOKEN_NAMES) {
++        vars[`--md-sys-color-${kebabCase(name)}`] = hexFromArgb(
++            DYNAMIC_COLORS[name].getArgb(scheme),
++        );
++    }
++    return vars;
++}
++
++function schemeColor(scheme: DynamicScheme, name: string): string {
++    return hexFromArgb(DYNAMIC_COLORS[name].getArgb(scheme));
++}
++
++function paletteColor(
++    scheme: DynamicScheme,
++    palette: "primaryPalette" | "secondaryPalette" | "tertiaryPalette",
++    tone: number,
++): string {
++    return hexFromArgb(scheme[palette].tone(tone));
++}
++
++// The four preview colors of a preset circle, in reading order,
++// following ThemePicker's getColorPreview (ColorProviderUtil.kt).
++// Its legacy monet shade scale maps to HCT tones as
++// tone = 100 - key / 10, and getAtTone takes the same scale.
++// Regular presets are one solid primary tone (55 light, 80 dark);
++// fruit salad alternates tertiary and primary; monochromatic
++// splits primary, secondary, and tertiary tones.
++export function presetPreviewColors(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): [string, string, string, string] {
++    const scheme = buildScheme(preset, style, isDark);
++    if (preset.kind === "monochromatic") {
++        const top = paletteColor(scheme, "primaryPalette", isDark ? 99 : 0);
++        return [
++            top,
++            top,
++            paletteColor(scheme, "secondaryPalette", isDark ? 35 : 85),
++            paletteColor(scheme, "tertiaryPalette", 70),
++        ];
++    }
++    if (preset.kind === "fruit-salad") {
++        const tertiary = paletteColor(
++            scheme,
++            "tertiaryPalette",
++            isDark ? 90 : 55,
++        );
++        const primary = paletteColor(
++            scheme,
++            "primaryPalette",
++            isDark ? 80 : 45,
++        );
++        return [tertiary, primary, tertiary, primary];
++    }
++    const solid = paletteColor(scheme, "primaryPalette", isDark ? 80 : 55);
++    return [solid, solid, solid, solid];
++}
++
++// The three colors of a style option's gradient preview in the style
++// picker, following ThemePicker's ColorVariantPicker: the "fixed"
++// colors of the scheme built from the preset's seed in that style. The
++// neutral style uses the secondary fixed color for both the background
++// and the middle layer; every other style uses the tertiary fixed
++// color as the background.
++export interface StylePreviewColors {
++    background: string;
++    midLayer: string;
++    topLayer: string;
++}
++
++export function stylePreviewColors(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): StylePreviewColors {
++    const scheme = buildScheme(preset, style, isDark);
++    const secondaryFixed = schemeColor(scheme, "secondaryFixed");
++    return {
++        background:
++            style === "neutral"
++                ? secondaryFixed
++                : schemeColor(scheme, "tertiaryFixed"),
++        midLayer: secondaryFixed,
++        topLayer: schemeColor(scheme, "primaryFixed"),
++    };
++}
++
++function withAlpha(hex: string, alpha: number): string {
++    const argb = argbFromHex(hex);
++    const red = (argb >> 16) & 0xff;
++    const green = (argb >> 8) & 0xff;
++    const blue = argb & 0xff;
++    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
++}
++
++// The style preview as a CSS background: a translation of the AGSL
++// shader ThemePicker draws the style options with (the CUSTOM_SHADER
++// in ColorVariantPicker.kt). The top layer is a soft circle of the
++// primary fixed color centered at (58%, 58%) with radius 42% of the
++// height, blurred by 50% of the height and drawn at 90% opacity, so
++// it is at full strength out to 21% of the gradient ray and gone by
++// 82%. The middle layer is the secondary fixed color, strongest at
++// the top-left corner and gone three quarters along the diagonal. The
++// background color fills whatever is left.
++export function stylePreviewGradient(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): string {
++    const colors = stylePreviewColors(preset, style, isDark);
++    const top = withAlpha(colors.topLayer, 0.9);
++    const topClear = withAlpha(colors.topLayer, 0);
++    const midClear = withAlpha(colors.midLayer, 0);
++    return [
++        `radial-gradient(circle at 58% 58%, ${top} 21%, ${topClear} 82%)`,
++        `radial-gradient(circle at 0% 0%, ${colors.midLayer} 25%, ${midClear} 75%)`,
++        colors.background,
++    ].join(", ");
++}
++
++// Freeform hues use fixed chroma and tone, as in ThemePicker.
++export const FREEFORM_CHROMA = 100;
++export const FREEFORM_TONE = 70;
++
++export function hueSeedArgb(hue: number): number {
++    return Hct.from(hue, FREEFORM_CHROMA, FREEFORM_TONE).toInt();
++}
++
++export function hueSeedHex(hue: number): string {
++    return hexFromArgb(hueSeedArgb(hue));
++}
++
++// The 13 spectrum stops of the freeform slider track: every 30 degrees,
++// each stop colored by the freeform color at that hue.
++export function hueSpectrumStops(): string[] {
++    const stops: string[] = [];
++    for (let hue = 0; hue <= 360; hue += 30) {
++        stops.push(hueSeedHex(hue));
++    }
++    return stops;
++}
++
++export function seedHue(seedHex: string): number {
++    return Hct.fromInt(argbFromHex(seedHex)).hue;
++}
++
++export function customVarsForHue(
++    hue: number,
++    style: ThemeStyle,
++    isDark: boolean,
++): Record<string, string> {
++    return schemeVars(buildCustomScheme(hueSeedArgb(hue), style, isDark));
++}
+-- 
+2.47.3
+

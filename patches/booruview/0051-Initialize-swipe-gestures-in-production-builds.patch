@@ -1,8 +1,11 @@
-From 264d4cd0342999175713bd2a2e13049fce43f334 Mon Sep 17 00:00:00 2001
-From: Mochi <mochi@localhost>
-Date: Wed, 9 Dec 2026 20:38:39 -0500
-Subject: [PATCH] [Upstream] Initialize swipe gestures in production
+From c743379841df1707a745f5c763738dffd63c4a55 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 21:10:59 -0500
+Subject: [PATCH] Initialize swipe gestures in production builds
 
+Handle the CommonJS export shape emitted by the production bundler so the viewer can initialize swipe gestures.
+
+Change-Id: Iff783e64e8fa937642e20a42b7827d0789759fbb
 ---
  client/src/PageSwipeArrow.vue | 6 +++++-
  1 file changed, 5 insertions(+), 1 deletion(-)

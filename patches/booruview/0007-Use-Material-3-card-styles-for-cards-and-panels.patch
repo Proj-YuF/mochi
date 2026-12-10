@@ -1,0 +1,471 @@
+From 2c69e3c29ea8e27cead5b697c084d461a6f01713 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 16:13:54 +0000
+Subject: [PATCH] Use Material 3 card styles for cards and panels
+
+Port labs/gb's filled and elevated card styles onto the
+client's panels: filled cards for the settings, help, and
+account panels and the saved, recent, and news entries;
+elevated cards for the two modal dialogs that float over
+a scrim. Text and icon colors paired with the old dark
+backgrounds move to the theme's on-surface colors with
+the containers.
+
+Change-Id: I062b53dc8a06043bdc00e34d97211992c4c6722a
+---
+ client/src/assets/_md-card.scss               | 71 +++++++++++++++++++
+ client/src/components/FeedbackModal.vue       | 11 +--
+ client/src/components/UserTips.vue            |  8 ++-
+ .../favorites/ImportGelbooruFavs.vue          | 11 +--
+ .../components/sidebar/footer/Blacklist.vue   |  8 ++-
+ .../src/components/sidebar/footer/HelpTab.vue |  8 ++-
+ .../sidebar/footer/account/ChangePassword.vue |  7 +-
+ .../sidebar/footer/account/DeleteAccount.vue  |  7 +-
+ .../components/sidebar/footer/account/FAQ.vue |  8 ++-
+ .../src/components/sidebar/main/NewsTab.vue   |  7 +-
+ .../src/components/sidebar/main/RecentTab.vue | 16 +++--
+ .../src/components/sidebar/main/SavedTab.vue  | 18 +++--
+ 12 files changed, 150 insertions(+), 30 deletions(-)
+ create mode 100644 client/src/assets/_md-card.scss
+
+diff --git a/client/src/assets/_md-card.scss b/client/src/assets/_md-card.scss
+new file mode 100644
+index 0000000..58344e1
+--- /dev/null
++++ b/client/src/assets/_md-card.scss
+@@ -0,0 +1,71 @@
++// Material 3 cards, ported from labs/gb in material-web
++// (components/card/card.scss and _card-tokens.scss). Filled:
++// the settings/news/saved panels (see the components importing this
++// partial). Elevated: the two modals (FeedbackModal,
++// ImportGelbooruFavs). The base mixin ports only the paint
++// properties; the components keep their own layout. The hover and
++// disabled mixins are ported but unused (no card here is interactive
++// as a whole or disabled).
++
++@import "./colors";
++
++// Token mixins, from _card-tokens.scss.
++
++@mixin md-card-root {
++    --container-color: transparent;
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --container-shape: var(--md-sys-shape-corner-md);
++    --outline-color: transparent;
++    --outline-width: 0;
++    --state-layer-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-card-hover {
++    --container-elevation: var(--md-sys-elevation-shadow-1);
++}
++
++@mixin md-card-filled {
++    --container-color: var(--md-sys-color-surface-container-highest);
++}
++
++@mixin md-card-filled-disabled {
++    --container-color: hsl(
++        from var(--md-sys-color-surface-container-highest) h s l / 38%
++    );
++}
++
++@mixin md-card-outlined {
++    --container-color: var(--md-sys-color-surface);
++    --outline-color: var(--md-sys-color-outline-variant);
++    --outline-width: 1px;
++}
++
++@mixin md-card-outlined-focus {
++    --outline-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-card-outlined-disabled {
++    --outline-color: hsl(from var(--md-sys-color-outline) h s l / 12%);
++}
++
++@mixin md-card-elevated {
++    --container-color: var(--md-sys-color-surface-container-low);
++    --container-elevation: var(--md-sys-elevation-shadow-1);
++}
++
++@mixin md-card-elevated-hover {
++    --container-elevation: var(--md-sys-elevation-shadow-2);
++}
++
++@mixin md-card-elevated-disabled {
++    --container-color: hsl(from var(--md-sys-color-surface) h s l / 38%);
++}
++
++// Base styles, from card.scss (paint properties only).
++
++@mixin md-card-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    border: var(--outline-width) solid var(--outline-color);
++}
+diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
+index feac4b1..b9fdf01 100644
+--- a/client/src/components/FeedbackModal.vue
++++ b/client/src/components/FeedbackModal.vue
+@@ -188,6 +188,7 @@ function onClose() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
+ .modal-container {
+     position: fixed;
+@@ -201,15 +202,17 @@ function onClose() {
+     z-index: 999;
+ }
+ 
++// Material 3 elevated card, from @/assets/md-card.
+ .modal {
++    @include md-card-root;
++    @include md-card-elevated;
++    @include md-card-base;
+     position: relative;
+     z-index: 1000;
+-    color: #ccc;
++    color: var(--md-sys-color-on-surface);
+     margin: 1rem;
+     min-width: 350px;
+     max-width: 400px;
+-    background-color: $color-primary;
+-    border-radius: 8px;
+ }
+ 
+ @media (max-width: $mobile-width) {
+@@ -225,7 +228,7 @@ function onClose() {
+ .btn-close {
+     border: none;
+     background: none;
+-    color: white;
++    color: var(--md-sys-color-on-surface);
+     padding: 6px;
+     margin: 6px;
+     float: right;
+diff --git a/client/src/components/UserTips.vue b/client/src/components/UserTips.vue
+index 7ab51d5..eb64328 100644
+--- a/client/src/components/UserTips.vue
++++ b/client/src/components/UserTips.vue
+@@ -64,10 +64,14 @@ nextTip();
+ <style lang="scss" scoped>
+ @import "@/assets/breakpoints";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .dyk-container {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 12px;
+     min-width: 400px;
+ 
+diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
+index b9cbd2c..5a25bd1 100644
+--- a/client/src/components/favorites/ImportGelbooruFavs.vue
++++ b/client/src/components/favorites/ImportGelbooruFavs.vue
+@@ -165,6 +165,7 @@ onUnmounted(() => {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
+ .modal-container {
+     position: fixed;
+@@ -178,14 +179,16 @@ onUnmounted(() => {
+     z-index: 1;
+ }
+ 
++// Material 3 elevated card, from @/assets/md-card.
+ .modal {
++    @include md-card-root;
++    @include md-card-elevated;
++    @include md-card-base;
+     position: relative;
+     z-index: 1000;
+-    color: #ccc;
++    color: var(--md-sys-color-on-surface);
+     margin: 1rem;
+     max-width: 400px;
+-    background-color: $color-primary;
+-    border-radius: 10px;
+ }
+ 
+ .modal-body {
+@@ -195,7 +198,7 @@ onUnmounted(() => {
+ .btn-close {
+     border: none;
+     background: none;
+-    color: white;
++    color: var(--md-sys-color-on-surface);
+     padding: 6px;
+     margin: 6px;
+     float: right;
+diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
+index 60d55ee..a3a098a 100644
+--- a/client/src/components/sidebar/footer/Blacklist.vue
++++ b/client/src/components/sidebar/footer/Blacklist.vue
+@@ -113,10 +113,14 @@ function addAllFromDefaultBlacklist() {
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .default-blacklist {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ 
+     // "don't show again" is a text button, not the tonal button
+     // .btn-primary-darker otherwise maps to: transparent container
+@@ -129,7 +133,7 @@ function addAllFromDefaultBlacklist() {
+     }
+ 
+     p {
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface);
+ 
+         &:first-child {
+             margin-top: 0;
+diff --git a/client/src/components/sidebar/footer/HelpTab.vue b/client/src/components/sidebar/footer/HelpTab.vue
+index 5416fe9..76f7eda 100644
+--- a/client/src/components/sidebar/footer/HelpTab.vue
++++ b/client/src/components/sidebar/footer/HelpTab.vue
+@@ -210,6 +210,7 @@ const blueSkyTag = computed<TagChip>(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ code {
+     font-family: "Courier New", Courier, monospace;
+@@ -224,9 +225,12 @@ ul {
+     margin: 16px 0;
+ }
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .important {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 10px;
+ }
+ 
+diff --git a/client/src/components/sidebar/footer/account/ChangePassword.vue b/client/src/components/sidebar/footer/account/ChangePassword.vue
+index 557d2ab..176d354 100644
+--- a/client/src/components/sidebar/footer/account/ChangePassword.vue
++++ b/client/src/components/sidebar/footer/account/ChangePassword.vue
+@@ -129,9 +129,14 @@ async function submit() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .form-container {
+-    background-color: $color-darkgray;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     padding: 0 1em;
+     display: flow-root;
+ 
+diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+index 56816ab..d896436 100644
+--- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
++++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+@@ -107,9 +107,14 @@ async function doDelete() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .confirm-delete {
+-    background-color: $color-darkgray;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     padding: 0 1em;
+     display: flow-root;
+ 
+diff --git a/client/src/components/sidebar/footer/account/FAQ.vue b/client/src/components/sidebar/footer/account/FAQ.vue
+index b293049..a84699a 100644
+--- a/client/src/components/sidebar/footer/account/FAQ.vue
++++ b/client/src/components/sidebar/footer/account/FAQ.vue
+@@ -101,14 +101,18 @@ import Collapsable from "@/components/Collapsable.vue";
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .faq {
+     margin-top: 2em;
+ }
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .collapsable {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 0 1em;
+     display: flow-root;
+ }
+diff --git a/client/src/components/sidebar/main/NewsTab.vue b/client/src/components/sidebar/main/NewsTab.vue
+index de33681..296b70a 100644
+--- a/client/src/components/sidebar/main/NewsTab.vue
++++ b/client/src/components/sidebar/main/NewsTab.vue
+@@ -45,13 +45,18 @@ onDeactivated(sawNews);
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     position: relative;
+     margin-bottom: 0.8rem;
+     padding: 0.8rem;
+     overflow: hidden;
+-    background-color: #2d1b39;
+ 
+     /* deep pp */
+     :deep(p) {
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index ac347d7..9a1a18e 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -75,21 +75,28 @@ function onDelete(index: number) {
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card. The card is the entry
++// itself; the tag list and footer inside it no longer paint their own
++// backgrounds.
+ .history-entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
+     margin-bottom: 0.8rem;
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid
++        var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -99,7 +106,6 @@ function onDelete(index: number) {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+@@ -109,6 +115,6 @@ function onDelete(index: number) {
+     padding: 0.6rem;
+     margin: 0.6rem;
+     font-size: 20px;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index b57e241..91a7392 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -81,8 +81,15 @@ function tip() {
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card. The card is the entry
++// itself; the tag list and footer inside it no longer paint their own
++// backgrounds.
+ .saved-search-entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
+     position: relative;
+     margin-bottom: 0.8rem;
+     overflow: hidden;
+@@ -93,19 +100,19 @@ function tip() {
+     top: 16px;
+     right: 16px;
+     font-size: 1.3em;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid
++        var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -115,7 +122,6 @@ function tip() {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+@@ -125,6 +131,6 @@ function tip() {
+     padding: 0.6rem;
+     margin: 0.6rem;
+     font-size: 20px;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+-- 
+2.47.3
+

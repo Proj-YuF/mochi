@@ -1,8 +1,9 @@
-From e60b76d7a24e41e627a8711f1e2ab78176f9a76d Mon Sep 17 00:00:00 2001
-From: Mochi Patch Builder <patch-builder@localhost>
-Date: Wed, 9 Dec 2026 20:39:13 -0500
-Subject: [PATCH] [Mochi] Check frontend release metadata
+From b70b8e5355ad0420525a156c256316218a3781eb Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:16:36 -0500
+Subject: [PATCH] Use frontend release metadata
 
+Notify readers only when a new frontend build becomes available.
 ---
  client/src/main.test.ts | 46 +++++++++++++++++++++++++++--------------
  client/src/main.ts      | 40 ++++++++++++++++++++++-------------
@@ -129,16 +130,18 @@ index 6d5429d..22d3117 100644
      });
  });
 diff --git a/client/src/main.ts b/client/src/main.ts
-index afdd35f..28b10ec 100644
+index 02cd8ae..fc2f717 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
-@@ -1,30 +1,42 @@
+@@ -3,7 +3,6 @@ import "virtual:mochi-theme.css";
+ import "./ripple/ripple.scss";
  import { createApp } from "vue";
  import App from "./App.vue";
 -import { COMMIT_SHA } from "./config";
  import { patchFetch } from "./fetch";
+ import { initRipple } from "./ripple/ripple";
  import { router } from "./router";
- import store, { APP_VERSION_TTL_MS } from "./store";
+@@ -12,24 +11,37 @@ import { initTheme } from "./theme/store";
  
  patchFetch();
  
@@ -187,13 +190,13 @@ index afdd35f..28b10ec 100644
 +    }, APP_VERSION_TTL_MS);
 +}
  
- store.loadSettings();
- store.fetchAccountData();
+ initTheme();
+ initRipple();
 diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 252a13c..411377b 100644
+index 4561432..12ca0db 100644
 --- a/client/vite.config.ts
 +++ b/client/vite.config.ts
-@@ -15,6 +15,13 @@ export default defineConfig({
+@@ -30,6 +30,13 @@ export default defineConfig({
              "~": fileURLToPath(new URL("./node_modules", import.meta.url)),
          },
      },

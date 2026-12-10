@@ -1,0 +1,2900 @@
+From caf99cf8692b9d117661323e6da982f20a1ea07f Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Tue, 8 Dec 2026 18:58:13 -0500
+Subject: [PATCH] Let users choose which content ratings to see
+
+Ask for content ratings before a new browser loads results. Store unchecked ratings in the blacklist and let readers revise the selection in Settings.
+---
+ client/src/assets/_md-sys-tokens.scss         |   8 +
+ client/src/assets/material-symbols.woff2      | Bin 0 -> 1304 bytes
+ client/src/blacklist.ts                       |  19 ++
+ client/src/components/ContentRatingDialog.vue | 154 +++++++++++
+ client/src/components/ContentWarning.test.ts  | 183 +++++-------
+ client/src/components/ContentWarning.vue      | 219 +--------------
+ .../components/sidebar/footer/Blacklist.vue   |  50 +++-
+ client/src/main.ts                            |   4 +
+ client/src/material-web/LICENSE               | 202 ++++++++++++++
+ client/src/material-web/README.md             |   9 +-
+ .../internal/directives/safe-href.ts          |   2 +-
+ .../labs/behaviors/constraint-validation.ts   | 260 ++++++++++++++++++
+ .../validators/checkbox-validator.ts          |  54 ++++
+ .../labs/behaviors/validators/validator.ts    | 137 +++++++++
+ .../components/checkbox/checkbox-element.ts   | 207 ++++++++++++++
+ .../components/checkbox/checkbox.cssresult.ts | 110 ++++++++
+ .../labs/gb/components/checkbox/checkbox.ts   |  97 +++++++
+ .../gb/components/checkbox/md-gb-checkbox.ts  |  17 ++
+ .../labs/gb/components/list/list-element.ts   |  60 ++++
+ .../gb/components/list/list-item-element.ts   | 171 ++++++++++++
+ .../labs/gb/components/list/list.cssresult.ts | 246 +++++++++++++++++
+ .../labs/gb/components/list/list.ts           | 152 ++++++++++
+ .../gb/components/list/md-gb-list-item.ts     |  17 ++
+ .../labs/gb/components/list/md-gb-list.ts     |  17 ++
+ client/src/searchable-route.ts                |  35 ++-
+ client/src/store.ts                           |  43 ++-
+ 26 files changed, 2124 insertions(+), 349 deletions(-)
+ create mode 100644 client/src/assets/material-symbols.woff2
+ create mode 100644 client/src/components/ContentRatingDialog.vue
+ create mode 100644 client/src/material-web/LICENSE
+ create mode 100644 client/src/material-web/labs/behaviors/constraint-validation.ts
+ create mode 100644 client/src/material-web/labs/behaviors/validators/checkbox-validator.ts
+ create mode 100644 client/src/material-web/labs/behaviors/validators/validator.ts
+ create mode 100644 client/src/material-web/labs/gb/components/checkbox/checkbox-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/checkbox/checkbox.cssresult.ts
+ create mode 100644 client/src/material-web/labs/gb/components/checkbox/checkbox.ts
+ create mode 100644 client/src/material-web/labs/gb/components/checkbox/md-gb-checkbox.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/list-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/list-item-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/list.cssresult.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/list.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/md-gb-list-item.ts
+ create mode 100644 client/src/material-web/labs/gb/components/list/md-gb-list.ts
+
+diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
+index 234af31..a7ae78b 100644
+--- a/client/src/assets/_md-sys-tokens.scss
++++ b/client/src/assets/_md-sys-tokens.scss
+@@ -3,6 +3,14 @@
+ // material-web revision; colour tokens are generated per scheme.
+ // Unlayered: this client's CSS has no cascade layers.
+ 
++@font-face {
++    font-family: "Material Symbols";
++    font-style: normal;
++    font-weight: 400;
++    font-display: block;
++    src: url("./material-symbols.woff2?no-inline") format("woff2");
++}
++
+ @property --md-icon-font {
+     syntax: "<string>#";
+     inherits: true;
+diff --git a/client/src/assets/material-symbols.woff2 b/client/src/assets/material-symbols.woff2
+new file mode 100644
+index 0000000000000000000000000000000000000000..2153da117b413c4bad56c1427952ec12825c10b3
+GIT binary patch
+literal 1304
+zcmV+z1?T#APew8T0RR9100kHT4gdfE012!B00h7Q0RR9100000000000000000000
+z0000SfeZ#<KT}jeRB!-+3=s$lhH!-v3m^aiHUcCAAOs)<gn9=c3<n#$2gt;S-pzWG
+znNXTgC~KNEr>;~LYDmpw|4yA-b@uDbkQ4Wut(h*xS4d!2;hI{tRGgMoSraH^sex2`
+zu7HY-eM!Qq*MMCu!B;O_0s=t5Zuo+WPfW{$y1~@Z1T`3B(^ny{t)aFW%7j`$1`i#S
+z835(spg4?eP*oRED4>8RM5sY@;vobDcqQc=cz8eoep-xzho?9eM(tz;JZvpqAe3-q
+z<3aBp2kA32^{_+wyoO2g0|46#BT)&co!Z3`4iUOUgf&6FKe)u?w6s3g>vLk_2?1$t
+zY40N(xbEtj4njep!)|PV5?MJ1j;sLO^<{|>6tO|X@DX7jWF`}bMJxi{3TPwQ(%J+6
+zCU}dt2#{bwC2CNQX0)N}Bjab!fA;$4HL^_B)XZzt>)c!ZRDMW)P`+QjSH4HSOTJ^<
+z6PtoJ9ou-<Sv#={35YC1!?J+4jS#nfsW{R`2pI50*?lICg9~WGdl{vaGR72aze=TK
+z>(pwssAOve(L<v!8x6I5QIVH{7*&NtgC_mnmV(^;>TDy?z%=J_xyY#7?H1>qPG`Pw
+zpUdSE<{S<OMx5fj+wI;iI^;r;*Fp^qmWsT{X{g8qs^&7CcCiJTs=~^6sgLMa-dMUz
+z&=m;=Utve*=1y@ZFEXJ^*uk0RT!f6Sv;-J&6wJE`8C7iHx8*hSPK-DN6-T}1-J>o+
+z)oCa!{)ij`a8ziF@j+9aSeY*tR*N;y+I991`p;O-R4zaF{29wL$E{~9hEt{rbpMd`
+zYSt^y`2R8nfB58+nWvs=YMQ|_m$GzO_(Pp{-@(43<Vk}ud7`iIzJqyTqpRC|^9sG<
+z4KM0Lj5{k-`=SSSnG?dR<Ck4iQ#-3vCMh{A!obJp7x(y1uSTP7bL#DP8d4g5el8h}
+zHp5=s-V$3$m@W*BHp7F-56nA$z1VoIUVm7=0~TB7kKP8B@}qaBt?;iX*8KUOIbZx)
+z&W`<sMq8Or42z@%w(_HqY`csP)ldBL$VKf%M*WG$e|hY@_WT!lEPdkI;Iel4+R((*
+z)xj0*%C!MB+O(xBrs}%Iii%6?D=tOmMNQ;~M_eke_-I$T_qYDILp{5<J|m_(yWh}1
+zezvi_^?dVae^GySba#Em%wC*jXHQjy{T0!`q8dW~GF?0cye%vLefrODP*JW4|4qrg
+zt4Vy}FD^zL>r3Qc<wxm@^fmy+`$Q+O_q>AI<zMAr>5FKz7ZGa5v*^KHc$N)DqfxV3
+zBwm8Uv}r~|EZF(hw&Vg{cnBWm$%QLOPo^O7C5Z|SY7(rV$it^mhS+He9-A;DS0EB8
+zHuBYU#Igzk0l^9m8z6-!R9_AZo*+_MMQ#<~3xBkr0~y~Aaw4t<6rvKfs74Jskl7Ke
+zg{4s}A$MILDxpUkOt7L7i9pb7Ksrq52)3biSaB|T(Fik|SxGxG(P?dfZWAhD#S!HA
+ztI>&s32i8tWNnxJx*1K7;ESUOK`?@r93@GkCCQM~u*`QE20b#72|dE7wkY(NUSS-X
+z(SqK=>?)J<uGhgAfsmj_Gn!G225?D8LmJ|66cQxFNaS>;DUSBDLi^UxwJ;q0Uo_aQ
+OpUV8pM4mj&76AZ@(p^jd
+
+literal 0
+HcmV?d00001
+
+diff --git a/client/src/blacklist.ts b/client/src/blacklist.ts
+index 287c549..985d790 100644
+--- a/client/src/blacklist.ts
++++ b/client/src/blacklist.ts
+@@ -1,3 +1,22 @@
++export const contentRatings = [
++    "general",
++    "sensitive",
++    "questionable",
++    "explicit",
++] as const;
++export type ContentRating = (typeof contentRatings)[number];
++
++export function ratingTag(rating: ContentRating): string {
++    return `rating:${rating}`;
++}
++
++export function excludedContentRatings(
++    blacklist: readonly Tag[],
++): ContentRating[] {
++    const names = new Set(blacklist.map((tag) => tag.name));
++    return contentRatings.filter((rating) => names.has(ratingTag(rating)));
++}
++
+ export function defaultSFWBlacklist(): Tag[] {
+     return [
+         { name: "rating:explicit", type: "unknown", count: 0 },
+diff --git a/client/src/components/ContentRatingDialog.vue b/client/src/components/ContentRatingDialog.vue
+new file mode 100644
+index 0000000..28591ca
+--- /dev/null
++++ b/client/src/components/ContentRatingDialog.vue
+@@ -0,0 +1,154 @@
++<script setup lang="ts">
++import { onMounted, ref, useId, useTemplateRef } from "vue";
++import { contentRatings, ratingTag, type ContentRating } from "@/blacklist";
++import "@/material-web/dialog/dialog";
++import "@/material-web/labs/gb/components/button/md-gb-button";
++import "@/material-web/labs/gb/components/checkbox/md-gb-checkbox";
++import "@/material-web/labs/gb/components/list/md-gb-list";
++import "@/material-web/labs/gb/components/list/md-gb-list-item";
++import store from "@/store";
++
++const { firstLaunch = false } = defineProps<{ firstLaunch?: boolean }>();
++const emit = defineEmits<{ close: [] }>();
++const dialog = useTemplateRef<HTMLElementTagNameMap["md-dialog"]>("dialog");
++const id = useId();
++const blacklist = store.blacklist();
++const allowed = ref(
++    new Set<ContentRating>(
++        firstLaunch
++            ? ["general"]
++            : contentRatings.filter(
++                  (rating) =>
++                      !blacklist.value.some(
++                          (tag) => tag.name === ratingTag(rating),
++                      ),
++              ),
++    ),
++);
++const ratings = {
++    general: {
++        title: "General",
++        description: "G-rated, completely safe for work content",
++    },
++    sensitive: {
++        title: "Sensitive",
++        description:
++            "Suggestive content, illegal drug use, suicide/self-harm, profanity",
++    },
++    questionable: {
++        title: "Questionable",
++        description:
++            "Non-genital nudity, mild/simulated sex acts, graphic violence, BDSM",
++    },
++    explicit: {
++        title: "Explicit",
++        description:
++            "NSFL content, extreme graphic violence, genital nudity, bodily fluids",
++    },
++} satisfies Record<ContentRating, { title: string; description: string }>;
++const saving = ref(false);
++const error = ref("");
++
++onMounted(() => void dialog.value?.show());
++
++function onCancel(event: Event) {
++    if (firstLaunch || saving.value) event.preventDefault();
++}
++
++function setAllowed(rating: ContentRating, event: Event) {
++    const checkbox =
++        event.currentTarget as HTMLElementTagNameMap["md-gb-checkbox"];
++    if (checkbox.checked) allowed.value.add(rating);
++    else allowed.value.delete(rating);
++}
++
++async function save() {
++    if (saving.value || store.fetchingAccountData) return;
++    saving.value = true;
++    error.value = "";
++
++    try {
++        await store.setContentRatings([...allowed.value]);
++        await dialog.value?.close();
++    } catch {
++        error.value = "Couldn’t save your content ratings. Try again.";
++    } finally {
++        saving.value = false;
++    }
++}
++</script>
++
++<template>
++    <md-dialog ref="dialog" @cancel="onCancel" @closed="emit('close')">
++        <span slot="headline">Choose your content level</span>
++        <div slot="content" class="rating-content">
++            <p>
++                If you are under the age of majority in your jurisdiction, do
++                not check additional levels.<br />
++                Manage this later under Settings &gt; Blacklist &gt; Content
++                level.
++            </p>
++            <md-gb-list segmented>
++                <md-gb-list-item
++                    v-for="rating in contentRatings"
++                    :key="rating"
++                    static
++                >
++                    <label :for="`${id}-${rating}`">{{
++                        ratings[rating].title
++                    }}</label>
++                    <label slot="supporting-text" :for="`${id}-${rating}`">
++                        {{ ratings[rating].description }}
++                    </label>
++                    <md-gb-checkbox
++                        :id="`${id}-${rating}`"
++                        slot="trailing"
++                        :value="rating"
++                        :checked.prop="allowed.has(rating)"
++                        :aria-label="ratings[rating].title"
++                        :aria-description="ratings[rating].description"
++                        :disabled="saving"
++                        :autofocus.attr="rating === 'general' ? '' : null"
++                        @change="setAllowed(rating, $event)"
++                    />
++                </md-gb-list-item>
++            </md-gb-list>
++            <p v-if="error" class="error" role="alert">{{ error }}</p>
++        </div>
++        <div slot="actions" class="rating-actions">
++            <md-gb-button
++                color="text"
++                href="https://danbooru.donmai.us/wiki_pages/howto%3Arate"
++                target="_blank"
++                rel="noopener noreferrer"
++                >More information</md-gb-button
++            >
++            <md-gb-button
++                color="filled"
++                type="button"
++                :disabled="saving || store.fetchingAccountData"
++                @click="save"
++                >{{ firstLaunch ? "Proceed to site" : "Save" }}</md-gb-button
++            >
++        </div>
++    </md-dialog>
++</template>
++
++<style scoped>
++.rating-content {
++    display: grid;
++    gap: var(--md-sys-space-200);
++}
++
++p {
++    margin: 0;
++}
++
++.rating-actions {
++    flex-wrap: wrap;
++}
++
++.error {
++    color: var(--md-sys-color-error);
++}
++</style>
+diff --git a/client/src/components/ContentWarning.test.ts b/client/src/components/ContentWarning.test.ts
+index 519b8db..ee2d481 100644
+--- a/client/src/components/ContentWarning.test.ts
++++ b/client/src/components/ContentWarning.test.ts
+@@ -1,133 +1,102 @@
+-import { mount } from "@vue/test-utils";
++import { flushPromises, mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { defaultNSFWBlacklist, defaultSFWBlacklist } from "@/blacklist";
++import ContentRatingDialog from "@/components/ContentRatingDialog.vue";
+ import ContentWarning from "@/components/ContentWarning.vue";
+ import store from "@/store";
++import { makeTag } from "@/test-helpers";
+ 
+-const push = vi.fn();
+-const route = { name: "landing", params: {} };
+-const WAIT_MS = 1800;
++const replace = vi.fn();
++const route = { fullPath: "/search/3/dog" };
+ 
+ vi.mock("vue-router", async (importOriginal) => {
+     const actual = await importOriginal<typeof import("vue-router")>();
+     return {
+         ...actual,
+         useRoute: () => route,
+-        useRouter: () => ({ push }),
++        useRouter: () => ({ replace }),
+     };
+ });
+ 
+-describe("ContentWarning", () => {
++describe("Content ratings", () => {
+     beforeEach(() => {
+-        vi.useFakeTimers();
+-        vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
++        localStorage.clear();
+         store.settings.consented = false;
+-        store.settings.blacklist = [];
++        store.settings.blacklist = [makeTag("spoiler")];
+         store.account = null;
+-        push.mockClear();
+-        route.name = "landing";
+-        route.params = {};
++        replace.mockClear();
+     });
+ 
+-    afterEach(() => {
+-        vi.useRealTimers();
++    afterEach(() => vi.restoreAllMocks());
++
++    it("starts with General checked and links to the rating guide", () => {
++        const wrapper = mount(ContentWarning, { attachTo: document.body });
++        expect(
++            wrapper
++                .findAll("md-gb-checkbox")
++                .filter(({ element }) => element.checked)
++                .map((input) => input.element.value),
++        ).toEqual(["general"]);
++        expect(
++            (
++                wrapper.findAll("md-gb-button")[0]
++                    .element as HTMLElementTagNameMap["md-gb-button"]
++            ).href,
++        ).toBe("https://danbooru.donmai.us/wiki_pages/howto%3Arate");
++        wrapper.unmount();
+     });
+ 
+-    it("renders initial view with both consent buttons disabled on mount", () => {
+-        const wrapper = mount(ContentWarning);
+-        const buttons = wrapper.findAll("button");
+-        expect(buttons).toHaveLength(2);
+-        for (const b of buttons) {
+-            expect((b.element as HTMLButtonElement).disabled).toBe(true);
+-        }
+-        expect(wrapper.text()).toContain("Safe For Work");
+-    });
+-
+-    it("enables buttons after the wait timer", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-        for (const b of wrapper.findAll("button")) {
+-            expect((b.element as HTMLButtonElement).disabled).toBe(false);
+-        }
+-    });
+-
+-    it("SFW flow adds default SFW blacklist, sets consented, pushes search route", async () => {
+-        route.name = "landing";
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual(defaultSFWBlacklist());
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-        expect(push).toHaveBeenCalledWith({
+-            name: "search",
+-            params: { page: 1, query: "" },
++    it("saves exclusions before re-entering the requested page", async () => {
++        const wrapper = mount(ContentWarning, { attachTo: document.body });
++        const sensitive = wrapper.get('md-gb-checkbox[aria-label="Sensitive"]');
++        (sensitive.element as HTMLElementTagNameMap["md-gb-checkbox"]).checked =
++            true;
++        await sensitive.trigger("change");
++        await flushPromises();
++        await wrapper.findAll("md-gb-button")[1].trigger("click");
++        await flushPromises();
++
++        expect(store.settings.blacklist.map((tag) => tag.name)).toEqual([
++            "rating:questionable",
++            "rating:explicit",
++            "spoiler",
++        ]);
++        expect(localStorage.getItem("consented")).toBe("true");
++        expect(replace).toHaveBeenCalledWith({
++            path: route.fullPath,
+             force: true,
+-            replace: true,
+         });
++        wrapper.unmount();
+     });
+ 
+-    it("NSFW flow shows blacklist step then adds default NSFW blacklist", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-red").trigger("click");
+-        await wrapper.vm.$nextTick();
+-        expect(wrapper.text()).toContain("controversial or extreme");
+-
+-        // Re-wait for the second makeUserWait timer
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual(defaultNSFWBlacklist());
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-    });
+-
+-    it("'no, don't filter anything' calls consent without adding to blacklist", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        // Enter blacklist step
+-        await wrapper.find(".btn-red").trigger("click");
+-        await wrapper.vm.$nextTick();
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        const redBtn = wrapper.find(".btn-red");
+-        await redBtn.trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual([]);
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-    });
+-
+-    it("on search route, consent reuses route params", async () => {
+-        route.name = "search";
+-        route.params = { page: "3", query: "dog" };
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(push).toHaveBeenCalledWith({
+-            name: "search",
+-            params: { page: "3", query: "dog" },
+-            force: true,
+-            replace: true,
+-        });
++    it("edits rating tags without duplicating them or changing other tags", async () => {
++        store.settings.blacklist.push(
++            makeTag("rating:sensitive"),
++            makeTag("rating:explicit"),
++        );
++        const wrapper = mount(ContentRatingDialog, { attachTo: document.body });
++        expect(
++            (
++                wrapper.get('md-gb-checkbox[aria-label="Sensitive"]')
++                    .element as HTMLElementTagNameMap["md-gb-checkbox"]
++            ).checked,
++        ).toBe(false);
++        const sensitive = wrapper.get('md-gb-checkbox[aria-label="Sensitive"]');
++        (sensitive.element as HTMLElementTagNameMap["md-gb-checkbox"]).checked =
++            true;
++        await sensitive.trigger("change");
++        const general = wrapper.get('md-gb-checkbox[aria-label="General"]');
++        (general.element as HTMLElementTagNameMap["md-gb-checkbox"]).checked =
++            false;
++        await general.trigger("change");
++        await flushPromises();
++        await wrapper.findAll("md-gb-button")[1].trigger("click");
++        await flushPromises();
++
++        expect(store.settings.blacklist.map((tag) => tag.name)).toEqual([
++            "rating:general",
++            "spoiler",
++            "rating:explicit",
++        ]);
++        wrapper.unmount();
+     });
+ });
+diff --git a/client/src/components/ContentWarning.vue b/client/src/components/ContentWarning.vue
+index 5aa10d6..f2abddb 100644
+--- a/client/src/components/ContentWarning.vue
++++ b/client/src/components/ContentWarning.vue
+@@ -1,228 +1,23 @@
+ <script setup lang="ts">
+-import { onMounted, ref } from "vue";
+-import { type RouteParamsRawGeneric, useRoute, useRouter } from "vue-router";
+-import { defaultNSFWBlacklist, defaultSFWBlacklist } from "@/blacklist";
++import { useRoute, useRouter } from "vue-router";
+ import store from "@/store";
+-import ScreenCover from "./ScreenCover.vue";
++import ContentRatingDialog from "./ContentRatingDialog.vue";
+ 
+-const view = ref<"initial" | "nsfw-blacklist">("initial");
+-
+-const WAIT_TIME_MS = 1800;
+-const needsToWait = ref(true);
+ const router = useRouter();
+ const route = useRoute();
+ 
+-// Add an artificial delay until the buttons are clickable to prevent users from
+-// accidentally clicking past the consent or accidentally double click.
+-function makeUserWait() {
+-    needsToWait.value = true;
+-    setTimeout(() => {
+-        needsToWait.value = false;
+-    }, WAIT_TIME_MS);
+-}
+-
+-onMounted(makeUserWait);
+-
+-function consent() {
++function proceed() {
+     store.settings.consented = true;
+     store.saveSettings();
+ 
+-    // Auto search doesn't trigger on page load if the user hasn't consented.
+-    // Trigger it once they consent
+-    let params: RouteParamsRawGeneric;
+-
+-    if (route.name === "search") {
+-        params = route.params;
+-    } else {
+-        params = { page: 1, query: "" };
+-    }
+-
+-    router.push({
+-        name: "search",
+-        params,
++    // Re-enter the current page now that it can load its posts.
++    void router.replace({
++        path: route.fullPath,
+         force: true,
+-        replace: true,
+     });
+ }
+-
+-function showBlacklistOptions() {
+-    view.value = "nsfw-blacklist";
+-    makeUserWait();
+-}
+-
+-function consentSFW() {
+-    store.addToBlacklist(defaultSFWBlacklist());
+-    consent();
+-}
+-
+-function consentNSFWWithBlacklist() {
+-    store.addToBlacklist(defaultNSFWBlacklist());
+-    consent();
+-}
+ </script>
+ 
+ <template>
+-    <div class="cw-container">
+-        <ScreenCover blackout />
+-        <div v-if="view === 'initial'" class="content-warning appear">
+-            <p>
+-                Booruview is an image browser for Gelbooru, an image board that
+-                hosts
+-                <span class="nsfw-warning">Not Safe For Work</span> content.
+-            </p>
+-            <p>
+-                Do you wish to only view
+-                <span class="sfw">Safe For Work</span> content?
+-            </p>
+-            <p class="btn-container">
+-                <button
+-                    class="btn-consent btn-green"
+-                    :disabled="needsToWait"
+-                    @click="consentSFW"
+-                >
+-                    only view SFW content
+-                </button>
+-                <button
+-                    class="btn-consent btn-red"
+-                    :disabled="needsToWait"
+-                    @click="showBlacklistOptions"
+-                >
+-                    view all content (18+)
+-                </button>
+-            </p>
+-        </div>
+-
+-        <div
+-            v-else-if="view === 'nsfw-blacklist'"
+-            class="content-warning appear"
+-        >
+-            <p>Some content is considered controversial or extreme.</p>
+-            <p>
+-                Do you want to use the default blacklist? You can always edit
+-                your blacklist later.
+-            </p>
+-            <p class="btn-container">
+-                <button
+-                    class="btn-consent btn-green"
+-                    :disabled="needsToWait"
+-                    @click="consentNSFWWithBlacklist"
+-                >
+-                    yes, use default blacklist
+-                </button>
+-                <button
+-                    class="btn-consent btn-red"
+-                    :disabled="needsToWait"
+-                    @click="consent"
+-                >
+-                    no, don't filter anything
+-                </button>
+-            </p>
+-        </div>
+-    </div>
++    <ContentRatingDialog first-launch @close="proceed" />
+ </template>
+-
+-<style lang="scss" scoped>
+-@import "@/assets/buttons";
+-
+-@keyframes fade-out-anim {
+-    from {
+-        opacity: 1;
+-    }
+-    to {
+-        opacity: 0;
+-    }
+-}
+-
+-.transition-leave-active {
+-    animation: 400ms ease fade-out-anim;
+-}
+-
+-// Material 3 filled buttons (md size), from @/assets/md-button. The
+-// color classes come after .btn-consent so their colors win over the
+-// transparent container color in the root token mixin.
+-.btn-consent {
+-    @include md-btn-root;
+-    @include md-btn-md;
+-    @include md-btn-base;
+-
+-    &:is(:active, .active):where(
+-            :not(:disabled, .disabled, [aria-disabled="true"])
+-        ) {
+-        @include md-btn-pressed-md;
+-    }
+-
+-    &:is(:disabled, .disabled, [aria-disabled="true"]) {
+-        @include md-btn-disabled;
+-        cursor: not-allowed;
+-    }
+-}
+-
+-.btn-green {
+-    --container-color: var(--md-sys-color-primary);
+-    --icon-color: var(--md-sys-color-on-primary);
+-    --label-text-color: var(--md-sys-color-on-primary);
+-}
+-
+-.btn-red {
+-    --container-color: var(--md-sys-color-error);
+-    --icon-color: var(--md-sys-color-on-error);
+-    --label-text-color: var(--md-sys-color-on-error);
+-}
+-
+-.cw-container {
+-    position: fixed;
+-    top: 0;
+-    left: 0;
+-    right: 0;
+-    bottom: 0;
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    z-index: 1;
+-}
+-
+-.content-warning {
+-    padding: 0.8rem;
+-    max-width: 500px;
+-    z-index: 10;
+-}
+-
+-.nsfw-warning {
+-    font-weight: bold;
+-    color: #c00;
+-}
+-
+-.sfw {
+-    font-weight: bold;
+-    color: #0c0;
+-}
+-
+-@keyframes appear-anim {
+-    from {
+-        /* HACK: fixes a ~500ms delay on page load in chrome browsers due to "paint holding". */
+-        opacity: 0.001;
+-        transform: translateY(12px);
+-    }
+-    to {
+-        opacity: 1;
+-        transform: translateY(0px);
+-    }
+-}
+-.appear {
+-    animation: 700ms ease appear-anim;
+-}
+-
+-.btn-container {
+-    display: flex;
+-    flex-direction: column;
+-    gap: 1rem;
+-    justify-content: center;
+-    max-width: 300px;
+-    margin: auto;
+-    margin-top: 3rem;
+-}
+-
+-p {
+-    text-align: center;
+-}
+-</style>
+diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
+index a3a098a..bcf9986 100644
+--- a/client/src/components/sidebar/footer/Blacklist.vue
++++ b/client/src/components/sidebar/footer/Blacklist.vue
+@@ -1,9 +1,11 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, ref } from "vue";
+ import { defaultNSFWBlacklist } from "@/blacklist";
+ import Collapsable from "@/components/Collapsable.vue";
++import ContentRatingDialog from "@/components/ContentRatingDialog.vue";
+ import Chip from "@/components/tag-chip/Chip.vue";
+ import { useDontShowAgain } from "@/composable";
++import "@/material-web/labs/gb/components/button/md-gb-button";
+ import store from "@/store";
+ import { sortTags } from "@/tag";
+ 
+@@ -21,6 +23,11 @@ const nsfwEnabled = computed(
+     () => blacklist.value.findIndex((t) => t.name === "rating:explicit") === -1,
+ );
+ 
++const showDefaultBlacklist = computed(
++    () => defaultBlacklistVisibility.show.value && nsfwEnabled.value,
++);
++const showContentRating = ref(false);
++
+ const defaultBlacklistTags = computed(() =>
+     defaultNSFWBlacklist().map<TagChip>((tag) => {
+         const isBlacklisted =
+@@ -53,16 +60,13 @@ function addAllFromDefaultBlacklist() {
+ </script>
+ 
+ <template>
+-    <div
+-        v-if="defaultBlacklistVisibility.show.value && nsfwEnabled"
+-        class="default-blacklist"
+-    >
+-        <p>
++    <div :class="{ 'default-blacklist': showDefaultBlacklist }">
++        <p v-if="showDefaultBlacklist">
+             A default blacklist is available to filter content which may be
+             considered controversial or extreme.
+         </p>
+-        <p>
+-            <Collapsable text="tags">
++        <div class="blacklist-actions">
++            <Collapsable v-if="showDefaultBlacklist" text="tags">
+                 <div class="chips-container">
+                     <Chip
+                         v-for="t in defaultBlacklistTags"
+@@ -75,9 +79,18 @@ function addAllFromDefaultBlacklist() {
+                     />
+                 </div>
+             </Collapsable>
++            <md-gb-button
++                type="button"
++                color="text"
++                @click="showContentRating = true"
++            >
++                Content rating
++            </md-gb-button>
++        </div>
++        <p v-if="showDefaultBlacklist">
++            You can blacklist the tags individually if you prefer.
+         </p>
+-        <p>You can blacklist the tags individually if you prefer.</p>
+-        <p>
++        <p v-if="showDefaultBlacklist">
+             <button
+                 class="btn-primary btn-rounded"
+                 @click="addAllFromDefaultBlacklist"
+@@ -93,6 +106,11 @@ function addAllFromDefaultBlacklist() {
+         </p>
+     </div>
+ 
++    <ContentRatingDialog
++        v-if="showContentRating"
++        @close="showContentRating = false"
++    />
++
+     <p v-if="styledTags.length > 0">
+         <Collapsable text="view blacklist">
+             <div class="chips-container">
+@@ -145,6 +163,18 @@ function addAllFromDefaultBlacklist() {
+     }
+ }
+ 
++.blacklist-actions {
++    display: flex;
++    align-items: center;
++    flex-wrap: wrap;
++    gap: var(--md-sys-space-75);
++
++    .chips-container {
++        order: 1;
++        flex-basis: 100%;
++    }
++}
++
+ .chips-container {
+     margin-top: 1rem;
+     display: flex;
+diff --git a/client/src/main.ts b/client/src/main.ts
+index fc2f717..e3c123a 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -46,6 +46,10 @@ if (buildId) {
+ initTheme();
+ initRipple();
+ store.loadSettings();
++// A new browser must choose its ratings before the router loads posts.
++store.settings.consented =
++    localStorage.getItem("consented") === "true" ||
++    /Googlebot|Bingbot|DuckDuckbot/.test(navigator.userAgent);
+ store.fetchAccountData();
+ 
+ export const app = createApp(App);
+diff --git a/client/src/material-web/LICENSE b/client/src/material-web/LICENSE
+new file mode 100644
+index 0000000..710c1e7
+--- /dev/null
++++ b/client/src/material-web/LICENSE
+@@ -0,0 +1,202 @@
++
++                                 Apache License
++                           Version 2.0, January 2004
++                        http://www.apache.org/licenses/
++
++   TERMS AND CONDITIONS FOR USE, REPRODUCTION, AND DISTRIBUTION
++
++   1. Definitions.
++
++      "License" shall mean the terms and conditions for use, reproduction,
++      and distribution as defined by Sections 1 through 9 of this document.
++
++      "Licensor" shall mean the copyright owner or entity authorized by
++      the copyright owner that is granting the License.
++
++      "Legal Entity" shall mean the union of the acting entity and all
++      other entities that control, are controlled by, or are under common
++      control with that entity. For the purposes of this definition,
++      "control" means (i) the power, direct or indirect, to cause the
++      direction or management of such entity, whether by contract or
++      otherwise, or (ii) ownership of fifty percent (50%) or more of the
++      outstanding shares, or (iii) beneficial ownership of such entity.
++
++      "You" (or "Your") shall mean an individual or Legal Entity
++      exercising permissions granted by this License.
++
++      "Source" form shall mean the preferred form for making modifications,
++      including but not limited to software source code, documentation
++      source, and configuration files.
++
++      "Object" form shall mean any form resulting from mechanical
++      transformation or translation of a Source form, including but
++      not limited to compiled object code, generated documentation,
++      and conversions to other media types.
++
++      "Work" shall mean the work of authorship, whether in Source or
++      Object form, made available under the License, as indicated by a
++      copyright notice that is included in or attached to the work
++      (an example is provided in the Appendix below).
++
++      "Derivative Works" shall mean any work, whether in Source or Object
++      form, that is based on (or derived from) the Work and for which the
++      editorial revisions, annotations, elaborations, or other modifications
++      represent, as a whole, an original work of authorship. For the purposes
++      of this License, Derivative Works shall not include works that remain
++      separable from, or merely link (or bind by name) to the interfaces of,
++      the Work and Derivative Works thereof.
++
++      "Contribution" shall mean any work of authorship, including
++      the original version of the Work and any modifications or additions
++      to that Work or Derivative Works thereof, that is intentionally
++      submitted to Licensor for inclusion in the Work by the copyright owner
++      or by an individual or Legal Entity authorized to submit on behalf of
++      the copyright owner. For the purposes of this definition, "submitted"
++      means any form of electronic, verbal, or written communication sent
++      to the Licensor or its representatives, including but not limited to
++      communication on electronic mailing lists, source code control systems,
++      and issue tracking systems that are managed by, or on behalf of, the
++      Licensor for the purpose of discussing and improving the Work, but
++      excluding communication that is conspicuously marked or otherwise
++      designated in writing by the copyright owner as "Not a Contribution."
++
++      "Contributor" shall mean Licensor and any individual or Legal Entity
++      on behalf of whom a Contribution has been received by Licensor and
++      subsequently incorporated within the Work.
++
++   2. Grant of Copyright License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      copyright license to reproduce, prepare Derivative Works of,
++      publicly display, publicly perform, sublicense, and distribute the
++      Work and such Derivative Works in Source or Object form.
++
++   3. Grant of Patent License. Subject to the terms and conditions of
++      this License, each Contributor hereby grants to You a perpetual,
++      worldwide, non-exclusive, no-charge, royalty-free, irrevocable
++      (except as stated in this section) patent license to make, have made,
++      use, offer to sell, sell, import, and otherwise transfer the Work,
++      where such license applies only to those patent claims licensable
++      by such Contributor that are necessarily infringed by their
++      Contribution(s) alone or by combination of their Contribution(s)
++      with the Work to which such Contribution(s) was submitted. If You
++      institute patent litigation against any entity (including a
++      cross-claim or counterclaim in a lawsuit) alleging that the Work
++      or a Contribution incorporated within the Work constitutes direct
++      or contributory patent infringement, then any patent licenses
++      granted to You under this License for that Work shall terminate
++      as of the date such litigation is filed.
++
++   4. Redistribution. You may reproduce and distribute copies of the
++      Work or Derivative Works thereof in any medium, with or without
++      modifications, and in Source or Object form, provided that You
++      meet the following conditions:
++
++      (a) You must give any other recipients of the Work or
++          Derivative Works a copy of this License; and
++
++      (b) You must cause any modified files to carry prominent notices
++          stating that You changed the files; and
++
++      (c) You must retain, in the Source form of any Derivative Works
++          that You distribute, all copyright, patent, trademark, and
++          attribution notices from the Source form of the Work,
++          excluding those notices that do not pertain to any part of
++          the Derivative Works; and
++
++      (d) If the Work includes a "NOTICE" text file as part of its
++          distribution, then any Derivative Works that You distribute must
++          include a readable copy of the attribution notices contained
++          within such NOTICE file, excluding those notices that do not
++          pertain to any part of the Derivative Works, in at least one
++          of the following places: within a NOTICE text file distributed
++          as part of the Derivative Works; within the Source form or
++          documentation, if provided along with the Derivative Works; or,
++          within a display generated by the Derivative Works, if and
++          wherever such third-party notices normally appear. The contents
++          of the NOTICE file are for informational purposes only and
++          do not modify the License. You may add Your own attribution
++          notices within Derivative Works that You distribute, alongside
++          or as an addendum to the NOTICE text from the Work, provided
++          that such additional attribution notices cannot be construed
++          as modifying the License.
++
++      You may add Your own copyright statement to Your modifications and
++      may provide additional or different license terms and conditions
++      for use, reproduction, or distribution of Your modifications, or
++      for any such Derivative Works as a whole, provided Your use,
++      reproduction, and distribution of the Work otherwise complies with
++      the conditions stated in this License.
++
++   5. Submission of Contributions. Unless You explicitly state otherwise,
++      any Contribution intentionally submitted for inclusion in the Work
++      by You to the Licensor shall be under the terms and conditions of
++      this License, without any additional terms or conditions.
++      Notwithstanding the above, nothing herein shall supersede or modify
++      the terms of any separate license agreement you may have executed
++      with Licensor regarding such Contributions.
++
++   6. Trademarks. This License does not grant permission to use the trade
++      names, trademarks, service marks, or product names of the Licensor,
++      except as required for reasonable and customary use in describing the
++      origin of the Work and reproducing the content of the NOTICE file.
++
++   7. Disclaimer of Warranty. Unless required by applicable law or
++      agreed to in writing, Licensor provides the Work (and each
++      Contributor provides its Contributions) on an "AS IS" BASIS,
++      WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or
++      implied, including, without limitation, any warranties or conditions
++      of TITLE, NON-INFRINGEMENT, MERCHANTABILITY, or FITNESS FOR A
++      PARTICULAR PURPOSE. You are solely responsible for determining the
++      appropriateness of using or redistributing the Work and assume any
++      risks associated with Your exercise of permissions under this License.
++
++   8. Limitation of Liability. In no event and under no legal theory,
++      whether in tort (including negligence), contract, or otherwise,
++      unless required by applicable law (such as deliberate and grossly
++      negligent acts) or agreed to in writing, shall any Contributor be
++      liable to You for damages, including any direct, indirect, special,
++      incidental, or consequential damages of any character arising as a
++      result of this License or out of the use or inability to use the
++      Work (including but not limited to damages for loss of goodwill,
++      work stoppage, computer failure or malfunction, or any and all
++      other commercial damages or losses), even if such Contributor
++      has been advised of the possibility of such damages.
++
++   9. Accepting Warranty or Additional Liability. While redistributing
++      the Work or Derivative Works thereof, You may choose to offer,
++      and charge a fee for, acceptance of support, warranty, indemnity,
++      or other liability obligations and/or rights consistent with this
++      License. However, in accepting such obligations, You may act only
++      on Your own behalf and on Your sole responsibility, not on behalf
++      of any other Contributor, and only if You agree to indemnify,
++      defend, and hold each Contributor harmless for any liability
++      incurred by, or claims asserted against, such Contributor by reason
++      of your accepting any such warranty or additional liability.
++
++   END OF TERMS AND CONDITIONS
++
++   APPENDIX: How to apply the Apache License to your work.
++
++      To apply the Apache License to your work, attach the following
++      boilerplate notice, with the fields enclosed by brackets "[]"
++      replaced with your own identifying information. (Don't include
++      the brackets!)  The text should be enclosed in the appropriate
++      comment syntax for the file format. We also recommend that a
++      file or class name and description of purpose be included on the
++      same "printed page" as the copyright notice for easier
++      identification within third-party archives.
++
++   Copyright 2018-2023 Google, Inc.
++
++   Licensed under the Apache License, Version 2.0 (the "License");
++   you may not use this file except in compliance with the License.
++   You may obtain a copy of the License at
++
++       http://www.apache.org/licenses/LICENSE-2.0
++
++   Unless required by applicable law or agreed to in writing, software
++   distributed under the License is distributed on an "AS IS" BASIS,
++   WITHOUT WARRANTIES OR CONDITIONS OF ANY KIND, either express or implied.
++   See the License for the specific language governing permissions and
++   limitations under the License.
+diff --git a/client/src/material-web/README.md b/client/src/material-web/README.md
+index ba7ed59..0cedb31 100644
+--- a/client/src/material-web/README.md
++++ b/client/src/material-web/README.md
+@@ -1,12 +1,13 @@
+ # Vendored material-web components
+ 
+ This directory holds the import closure of the material-web components
+-the theme settings UI uses, copied from the pinned material-web tree
++Mochi's settings and content rating UI use, copied from the pinned material-web tree
+ (`46a045119726ee955824676abef18d1d7f355c4a`, the pin in the patch
+ queue's compose script):
+ 
+ - `md-gb-slider`, `md-gb-icon-button`, `md-gb-button`,
+-  `md-gb-button-group` from `labs/gb/components/`
++  `md-gb-button-group`, `md-gb-checkbox`, `md-gb-list`, and
++  `md-gb-list-item` from `labs/gb/components/`
+ - `md-dialog` from `dialog/` (labs/gb has no dialog at this pin, so
+   the main tree's dialog element is used)
+ 
+@@ -36,3 +37,7 @@ imports resolve unchanged. Two adaptations were needed:
+ 
+ To update: re-copy the closure from the new pin, re-apply the style
+ import normalization, and regenerate the cssresult modules.
++
++The locally served Material Symbols font in `../assets/material-symbols.woff2`
++uses the Apache 2.0 license in this directory. Its Google Fonts subset contains
++`check`, `menu`, and `remove`.
+diff --git a/client/src/material-web/internal/directives/safe-href.ts b/client/src/material-web/internal/directives/safe-href.ts
+index 5d99e06..0d3d732 100644
+--- a/client/src/material-web/internal/directives/safe-href.ts
++++ b/client/src/material-web/internal/directives/safe-href.ts
+@@ -6,7 +6,7 @@
+  */
+ 
+ import {noChange, nothing} from 'lit';
+-import {type AttributePart, directive, Directive, type DirectiveParameters, type PartInfo, type PartType, } from 'lit/directive.js';
++import {type AttributePart, directive, Directive, type DirectiveParameters, type PartInfo, PartType} from 'lit/directive.js';
+ import {setAnchorHref} from 'safevalues/dom';
+ 
+ /**
+diff --git a/client/src/material-web/labs/behaviors/constraint-validation.ts b/client/src/material-web/labs/behaviors/constraint-validation.ts
+new file mode 100644
+index 0000000..48a415f
+--- /dev/null
++++ b/client/src/material-web/labs/behaviors/constraint-validation.ts
+@@ -0,0 +1,260 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2023 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {isServer, LitElement, type PropertyDeclaration, type PropertyValues} from 'lit';
++
++import {internals, type WithElementInternals} from './element-internals.js';
++import {type FormAssociated} from './form-associated.js';
++import {type MixinBase, type MixinReturn} from './mixin.js';
++import {type Validator} from './validators/validator.js';
++
++/**
++ * A form associated element that provides constraint validation APIs.
++ *
++ * https://developer.mozilla.org/en-US/docs/Web/HTML/Constraint_validation
++ */
++export interface ConstraintValidation extends FormAssociated {
++  /**
++   * Returns a ValidityState object that represents the validity states of the
++   * element.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/ValidityState
++   */
++  readonly validity: ValidityState;
++
++  /**
++   * Returns a validation error message or an empty string if the element is
++   * valid.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals/validationMessage
++   */
++  readonly validationMessage: string;
++
++  /**
++   * Returns whether an element will successfully validate based on forms
++   * validation rules and constraints.
++   *
++   * Disabled and readonly elements will not validate.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals/willValidate
++   */
++  readonly willValidate: boolean;
++
++  /**
++   * Checks the element's constraint validation and returns true if the element
++   * is valid or false if not.
++   *
++   * If invalid, this method will dispatch an `invalid` event.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals/checkValidity
++   *
++   * @return true if the element is valid, or false if not.
++   */
++  checkValidity(): boolean;
++
++  /**
++   * Checks the element's constraint validation and returns true if the element
++   * is valid or false if not.
++   *
++   * If invalid, this method will dispatch a cancelable `invalid` event. If not
++   * canceled, a the current `validationMessage` will be reported to the user.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/ElementInternals/reportValidity
++   *
++   * @return true if the element is valid, or false if not.
++   */
++  reportValidity(): boolean;
++
++  /**
++   * Sets the element's constraint validation error message. When set to a
++   * non-empty string, `validity.customError` will be true and
++   * `validationMessage` will display the provided error.
++   *
++   * Use this method to customize error messages reported.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/API/HTMLInputElement/setCustomValidity
++   *
++   * @param error The error message to display, or an empty string.
++   */
++  setCustomValidity(error: string): void;
++
++  /**
++   * Creates and returns a `Validator` that is used to compute and cache
++   * validity for the element.
++   *
++   * A validator that caches validity is important since constraint validation
++   * must be computed synchronously and frequently in response to constraint
++   * validation property changes.
++   */
++  [createValidator](): Validator<unknown>;
++
++  /**
++   * Returns shadow DOM child that is used as the anchor for the platform
++   * `reportValidity()` popup. This is often the root element or the inner
++   * focus-delegated element.
++   */
++  [getValidityAnchor](): HTMLElement | null;
++}
++
++/**
++ * A symbol property used to create a constraint validation `Validator`.
++ * Required for all `mixinConstraintValidation()` elements.
++ */
++export const createValidator = Symbol('createValidator');
++
++/**
++ * A symbol property used to return an anchor for constraint validation popups.
++ * Required for all `mixinConstraintValidation()` elements.
++ */
++export const getValidityAnchor = Symbol('getValidityAnchor');
++
++// Private symbol members, used to avoid name clashing.
++const privateValidator = Symbol('privateValidator');
++const privateSyncValidity = Symbol('privateSyncValidity');
++const privateCustomValidationMessage = Symbol('privateCustomValidationMessage');
++
++/**
++ * Mixes in constraint validation APIs for an element.
++ *
++ * See https://developer.mozilla.org/en-US/docs/Web/HTML/Constraint_validation
++ * for more details.
++ *
++ * Implementations must provide a validator to cache and compute its validity,
++ * along with a shadow root element to anchor validation popups to.
++ *
++ * @example
++ * ```ts
++ * const baseClass = mixinConstraintValidation(
++ *   mixinFormAssociated(mixinElementInternals(LitElement))
++ * );
++ *
++ * class MyCheckbox extends baseClass {
++ *   \@property({type: Boolean}) checked = false;
++ *   \@property({type: Boolean}) required = false;
++ *
++ *   [createValidator]() {
++ *     return new CheckboxValidator(() => this);
++ *   }
++ *
++ *   [getValidityAnchor]() {
++ *     return this.renderRoot.querySelector('.root');
++ *   }
++ * }
++ * ```
++ *
++ * @param base The class to mix functionality into.
++ * @return The provided class with `ConstraintValidation` mixed in.
++ */
++export function mixinConstraintValidation<
++  T extends MixinBase<LitElement & FormAssociated & WithElementInternals>,
++>(base: T): MixinReturn<T, ConstraintValidation> {
++  abstract class ConstraintValidationElement
++    extends base
++    implements ConstraintValidation
++  {
++    get validity() {
++      this[privateSyncValidity]();
++      return this[internals].validity;
++    }
++
++    get validationMessage() {
++      this[privateSyncValidity]();
++      return this[internals].validationMessage;
++    }
++
++    get willValidate() {
++      this[privateSyncValidity]();
++      return this[internals].willValidate;
++    }
++
++    /**
++     * A validator instance created from `[createValidator]()`.
++     */
++    [privateValidator]?: Validator<unknown>;
++
++    /**
++     * Needed for Safari, see https://bugs.webkit.org/show_bug.cgi?id=261432
++     * Replace with this[internals].validity.customError when resolved.
++     */
++    [privateCustomValidationMessage] = '';
++
++    checkValidity() {
++      this[privateSyncValidity]();
++      return this[internals].checkValidity();
++    }
++
++    reportValidity() {
++      this[privateSyncValidity]();
++      return this[internals].reportValidity();
++    }
++
++    setCustomValidity(error: string) {
++      this[privateCustomValidationMessage] = error;
++      this[privateSyncValidity]();
++    }
++
++    override requestUpdate(
++      name?: PropertyKey,
++      oldValue?: unknown,
++      options?: PropertyDeclaration,
++    ) {
++      super.requestUpdate(name, oldValue, options);
++      this[privateSyncValidity]();
++    }
++
++    override firstUpdated(changed: PropertyValues) {
++      super.firstUpdated(changed);
++      // Sync the validity again when the element first renders, since the
++      // validity anchor is now available.
++      //
++      // Elements that `delegatesFocus: true` to an `<input>` will throw an
++      // error in Chrome and Safari when a form tries to submit or call
++      // `form.reportValidity()`:
++      // "An invalid form control with name='' is not focusable"
++      //
++      // The validity anchor MUST be provided in `internals.setValidity()` and
++      // MUST be the `<input>` element rendered.
++      //
++      // See https://lit.dev/playground/#gist=6c26e418e0010f7a5aac15005cde8bde
++      // for a reproduction.
++      this[privateSyncValidity]();
++    }
++
++    [privateSyncValidity]() {
++      if (isServer) {
++        return;
++      }
++
++      if (!this[privateValidator]) {
++        this[privateValidator] = this[createValidator]();
++      }
++
++      const {validity, validationMessage: nonCustomValidationMessage} =
++        this[privateValidator].getValidity();
++
++      const customError = !!this[privateCustomValidationMessage];
++      const validationMessage =
++        this[privateCustomValidationMessage] || nonCustomValidationMessage;
++
++      this[internals].setValidity(
++        {...validity, customError},
++        validationMessage,
++        this[getValidityAnchor]() ?? undefined,
++      );
++    }
++
++    [createValidator](): Validator<unknown> {
++      throw new Error('Implement [createValidator]');
++    }
++
++    [getValidityAnchor](): HTMLElement | null {
++      throw new Error('Implement [getValidityAnchor]');
++    }
++  }
++
++  return ConstraintValidationElement;
++}
+diff --git a/client/src/material-web/labs/behaviors/validators/checkbox-validator.ts b/client/src/material-web/labs/behaviors/validators/checkbox-validator.ts
+new file mode 100644
+index 0000000..a512e45
+--- /dev/null
++++ b/client/src/material-web/labs/behaviors/validators/checkbox-validator.ts
+@@ -0,0 +1,54 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2023 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {Validator} from './validator.js';
++
++/**
++ * Constraint validation properties for a checkbox.
++ */
++export interface CheckboxState {
++  /**
++   * Whether the checkbox is checked.
++   */
++  readonly checked: boolean;
++
++  /**
++   * Whether the checkbox is required.
++   */
++  readonly required: boolean;
++}
++
++/**
++ * A validator that provides constraint validation that emulates
++ * `<input type="checkbox">` validation.
++ */
++export class CheckboxValidator extends Validator<CheckboxState> {
++  private checkboxControl?: HTMLInputElement;
++
++  protected override computeValidity(state: CheckboxState) {
++    if (!this.checkboxControl) {
++      // Lazily create the platform input
++      this.checkboxControl = document.createElement('input');
++      this.checkboxControl.type = 'checkbox';
++    }
++
++    this.checkboxControl.checked = state.checked;
++    this.checkboxControl.required = state.required;
++    return {
++      validity: this.checkboxControl.validity,
++      validationMessage: this.checkboxControl.validationMessage,
++    };
++  }
++
++  protected override equals(prev: CheckboxState, next: CheckboxState) {
++    return prev.checked === next.checked && prev.required === next.required;
++  }
++
++  protected override copy({checked, required}: CheckboxState) {
++    return {checked, required};
++  }
++}
+diff --git a/client/src/material-web/labs/behaviors/validators/validator.ts b/client/src/material-web/labs/behaviors/validators/validator.ts
+new file mode 100644
+index 0000000..e4dbdf0
+--- /dev/null
++++ b/client/src/material-web/labs/behaviors/validators/validator.ts
+@@ -0,0 +1,137 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2023 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++/**
++ * A class that computes and caches `ValidityStateFlags` for a component with
++ * a given `State` interface.
++ *
++ * Cached performance before computing validity is important since constraint
++ * validation must be checked frequently and synchronously when properties
++ * change.
++ *
++ * @template State The expected interface of properties relevant to constraint
++ *     validation.
++ */
++export abstract class Validator<State> {
++  /**
++   * The previous state, used to determine if state changed and validation needs
++   * to be re-computed.
++   */
++  private prevState?: State;
++
++  /**
++   * The current validity state and message. This is cached and returns if
++   * constraint validation state does not change.
++   */
++  private currentValidity: ValidityAndMessage = {
++    validity: {},
++    validationMessage: '',
++  };
++
++  /**
++   * Creates a new validator.
++   *
++   * @param getCurrentState A callback that returns the current state of
++   *     constraint validation-related properties.
++   */
++  constructor(private readonly getCurrentState: () => State) {}
++
++  /**
++   * Returns the current `ValidityStateFlags` and validation message for the
++   * validator.
++   *
++   * If the constraint validation state has not changed, this will return a
++   * cached result. This is important since `getValidity()` can be called
++   * frequently in response to synchronous property changes.
++   *
++   * @return The current validity and validation message.
++   */
++  getValidity(): ValidityAndMessage {
++    const state = this.getCurrentState();
++    const hasStateChanged =
++      !this.prevState || !this.equals(this.prevState, state);
++    if (!hasStateChanged) {
++      return this.currentValidity;
++    }
++
++    const {validity, validationMessage} = this.computeValidity(state);
++    this.prevState = this.copy(state);
++    this.currentValidity = {
++      validationMessage,
++      validity: {
++        // Change any `ValidityState` instances into `ValidityStateFlags` since
++        // `ValidityState` cannot be easily `{...spread}`.
++        badInput: validity.badInput,
++        customError: validity.customError,
++        patternMismatch: validity.patternMismatch,
++        rangeOverflow: validity.rangeOverflow,
++        rangeUnderflow: validity.rangeUnderflow,
++        stepMismatch: validity.stepMismatch,
++        tooLong: validity.tooLong,
++        tooShort: validity.tooShort,
++        typeMismatch: validity.typeMismatch,
++        valueMissing: validity.valueMissing,
++      },
++    };
++
++    return this.currentValidity;
++  }
++
++  /**
++   * Computes the `ValidityStateFlags` and validation message for a given set
++   * of constraint validation properties.
++   *
++   * Implementations can use platform elements like `<input>` and `<select>` to
++   * sync state and compute validation along with i18n'd messages. This function
++   * may be expensive, and is only called when state changes.
++   *
++   * @param state The new state of constraint validation properties.
++   * @return An object containing a `validity` property with
++   *     `ValidityStateFlags` and a `validationMessage` property.
++   */
++  protected abstract computeValidity(state: State): ValidityAndMessage;
++
++  /**
++   * Checks if two states are equal. This is used to check against cached state
++   * to see if validity needs to be re-computed.
++   *
++   * @param prev The previous state.
++   * @param next The next state.
++   * @return True if the states are equal, or false if not.
++   */
++  protected abstract equals(prev: State, next: State): boolean;
++
++  /**
++   * Creates a copy of a state. This is used to cache state and check if it
++   * changes.
++   *
++   * Note: do NOT spread the {...state} to copy it. The actual state object is
++   * a web component, and trying to spread its getter/setter properties won't
++   * work.
++   *
++   * @param state The state to copy.
++   * @return A copy of the state.
++   */
++  protected abstract copy(state: State): State;
++}
++
++/**
++ * An object containing `ValidityStateFlags` and a corresponding validation
++ * message.
++ */
++export interface ValidityAndMessage {
++  /**
++   * Validity flags.
++   */
++  validity: ValidityStateFlags;
++
++  /**
++   * The validation message for the associated flags. It may not be an empty
++   * string if any of the validity flags are `true`.
++   */
++  validationMessage: string;
++}
+diff --git a/client/src/material-web/labs/gb/components/checkbox/checkbox-element.ts b/client/src/material-web/labs/gb/components/checkbox/checkbox-element.ts
+new file mode 100644
+index 0000000..fc576f0
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/checkbox/checkbox-element.ts
+@@ -0,0 +1,207 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, LitElement, nothing} from 'lit';
++import {property, query} from 'lit/decorators.js';
++import {type ARIAMixinStrict} from '../../../../internal/aria/aria.js';
++import {mixinDelegatesAria} from '../../../../internal/aria/delegate.js';
++import {redispatchEvent} from '../../../../internal/events/redispatch-event.js';
++import {
++  createValidator,
++  getValidityAnchor,
++  mixinConstraintValidation,
++} from '../../../behaviors/constraint-validation.js';
++import {mixinElementInternals} from '../../../behaviors/element-internals.js';
++import {
++  getFormState,
++  getFormValue,
++  mixinFormAssociated,
++} from '../../../behaviors/form-associated.js';
++import {CheckboxValidator} from '../../../behaviors/validators/checkbox-validator.js';
++
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++// import focusRingStyles from '../focus/focus-ring.cssresult.js'; // google3-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++// import rippleStyles from '../ripple/ripple.cssresult.js'; // google3-only
++import checkboxStyles from './checkbox.cssresult.js'; // github-only
++// import checkboxStyles from './checkbox.cssresult.js'; // google3-only
++
++import {checkbox} from './checkbox.js';
++
++// Separate variable needed for closure.
++const baseClass = mixinDelegatesAria(
++  mixinConstraintValidation(
++    mixinFormAssociated(mixinElementInternals(LitElement)),
++  ),
++);
++
++/**
++ * A Material Design checkbox component.
++ *
++ * @fires {InputEvent} input - Fired when the checkbox is checked or unchecked. --bubbles --composed
++ * @fires {Event} change - Fired when the checkbox is checked or unchecked. --bubbles
++ * @csspart checkbox - The checkbox's root element.
++ * @cssprop --container-color
++ * @cssprop --container-shape
++ * @cssprop --container-size
++ * @cssprop --icon-color
++ * @cssprop --icon-size
++ * @cssprop --outline-color
++ * @cssprop --outline-width
++ * @cssprop --state-layer-color
++ * @cssprop --state-layer-shape
++ * @cssprop --state-layer-size
++ */
++export class CheckboxElement extends baseClass {
++  /** @nocollapse */
++  static override shadowRootOptions: ShadowRootInit = {
++    mode: 'open',
++    delegatesFocus: true,
++  };
++
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    checkboxStyles,
++    css`
++      :host {
++        display: inline-flex;
++      }
++      .checkbox {
++        flex: 1;
++      }
++    `,
++  ];
++
++  /**
++   * Whether or not the checkbox is invalid.
++   */
++  @property({type: Boolean}) error = false;
++
++  /**
++   * Whether or not the checkbox is selected.
++   */
++  @property({type: Boolean}) checked = false;
++
++  /**
++   * The default checked state of the checkbox.
++   */
++  get defaultChecked(): boolean {
++    return this.hasAttribute('checked');
++  }
++  set defaultChecked(value: boolean) {
++    this.toggleAttribute('checked', value || false);
++  }
++
++  /**
++   * Whether or not the checkbox is indeterminate.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input/checkbox#indeterminate_state_checkboxes
++   */
++  @property({type: Boolean}) indeterminate = false;
++
++  /**
++   * When true, require the checkbox to be selected when participating in
++   * form submission.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input/checkbox#validation
++   */
++  @property({type: Boolean}) required = false;
++
++  /**
++   * The value of the checkbox that is submitted with a form when selected.
++   *
++   * https://developer.mozilla.org/en-US/docs/Web/HTML/Element/input/checkbox#value
++   */
++  @property() value = 'on';
++
++  @query('input', true)
++  private readonly input!: HTMLInputElement | null;
++  /**
++   * Mimics the behavior of <input> dirty checkedness, where the `checked`
++   * attribute only updates the checked state if the checkbox has not been
++   * interacted with.
++   *
++   * @see https://html.spec.whatwg.org/multipage/input.html#concept-input-checked-dirty-flag
++   */
++  private dirtyCheckedness = false;
++
++  protected override render() {
++    // Needed for closure conformance
++    const {ariaLabel, ariaDescription, ariaInvalid} = this as ARIAMixinStrict;
++    return html`
++      <input
++        part="checkbox"
++        class="${checkbox({invalid: this.error})}"
++        type="checkbox"
++        aria-checked=${this.indeterminate ? 'mixed' : nothing}
++        aria-label=${ariaLabel || nothing}
++        aria-description=${ariaDescription || nothing}
++        aria-invalid=${ariaInvalid || this.error || nothing}
++        ?disabled=${this.disabled}
++        ?required=${this.required}
++        .indeterminate=${this.indeterminate}
++        .checked=${this.checked}
++        @input=${this.handleInput}
++        @change=${this.handleChange} />
++    `;
++  }
++
++  private handleInput(event: Event) {
++    this.dirtyCheckedness = true;
++    const target = event.target as HTMLInputElement;
++    this.checked = target.checked;
++    this.indeterminate = target.indeterminate;
++    // <input> 'input' event bubbles and is composed, don't re-dispatch it.
++  }
++
++  private handleChange(event: Event) {
++    this.dirtyCheckedness = true;
++    // <input> 'change' event is not composed, re-dispatch it.
++    redispatchEvent(this, event);
++  }
++
++  override attributeChangedCallback(
++    name: string,
++    oldValue: string | null,
++    newValue: string | null,
++  ) {
++    if (name === 'checked' && this.dirtyCheckedness) {
++      // The 'checked' attribute does not update checkboxes that have been
++      // interacted with.
++      return;
++    }
++
++    super.attributeChangedCallback(name, oldValue, newValue);
++  }
++
++  override [getFormValue]() {
++    return this.checked ? this.value : null;
++  }
++
++  override [getFormState]() {
++    return String(this.checked);
++  }
++
++  override formResetCallback() {
++    this.dirtyCheckedness = false;
++    this.checked = this.defaultChecked;
++  }
++
++  override formStateRestoreCallback(state: string) {
++    this.checked = state === 'true';
++  }
++
++  override [createValidator]() {
++    return new CheckboxValidator(() => this);
++  }
++
++  override [getValidityAnchor]() {
++    return this.input;
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/checkbox/checkbox.cssresult.ts b/client/src/material-web/labs/gb/components/checkbox/checkbox.cssresult.ts
+new file mode 100644
+index 0000000..955bd08
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/checkbox/checkbox.cssresult.ts
+@@ -0,0 +1,110 @@
++// Generated from labs/gb/components/checkbox/checkbox.scss in material-web@46a045119726ee955824676abef18d1d7f355c4a.
++// See the README in this directory; do not edit by hand.
++import {css} from 'lit';
++
++const styles = css`/*!
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++@layer md.sys, md.comp.ripple, md.comp.focus-ring;
++@layer md.comp.checkbox {
++  .checkbox {
++    --container-color: transparent;
++    --container-shape: 2px;
++    --container-size: 18px;
++    --icon-color: transparent;
++    --icon-size: 18px;
++    --outline-color: var(--md-sys-color-on-surface-variant);
++    --outline-width: 2px;
++    --state-layer-color: var(--md-sys-color-on-surface);
++    --state-layer-shape: 50%;
++    --state-layer-size: 40px;
++  }
++  .checkbox:is(:hover, .hover) {
++    --state-layer-color: var(--md-sys-color-on-surface);
++    --outline-color: var(--md-sys-color-on-surface);
++  }
++  .checkbox:is(:focus-within, .focus) {
++    --outline-color: var(--md-sys-color-on-surface);
++  }
++  .checkbox:is(:active, .active) {
++    --state-layer-color: var(--md-sys-color-primary);
++    --outline-color: var(--md-sys-color-on-surface);
++  }
++  .checkbox:is(:checked, .checked, :indeterminate, .indeterminate) {
++    --outline-width: 0;
++    --container-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-primary);
++  }
++  .checkbox:is(:checked, .checked, :indeterminate, .indeterminate):where(:hover, .hover) {
++    --state-layer-color: var(--md-sys-color-primary);
++  }
++  .checkbox:is(:checked, .checked, :indeterminate, .indeterminate):where(:active, .active) {
++    --state-layer-color: var(--md-sys-color-on-surface);
++  }
++  .checkbox:is(:invalid, .invalid) {
++    --state-layer-color: var(--md-sys-color-error);
++    --outline-color: var(--md-sys-color-error);
++  }
++  .checkbox:is(:invalid, .invalid):where(:checked, .checked, :indeterminate, .indeterminate) {
++    --container-color: var(--md-sys-color-error);
++    --icon-color: var(--md-sys-color-on-error);
++  }
++  .checkbox:is(:disabled, .disabled) {
++    --outline-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --disabled: true;
++  }
++  .checkbox:is(:disabled, .disabled):where(:checked, .checked, :indeterminate, .indeterminate) {
++    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --icon-color: var(--md-sys-color-surface);
++  }
++  .checkbox {
++    appearance: none;
++    position: relative;
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    width: 48px;
++    height: 48px;
++    background-image: none;
++    outline: none;
++    margin: 0;
++    --icon: "check";
++  }
++  .checkbox:is(:indeterminate, .indeterminate)::before {
++    --icon: "remove";
++  }
++  .checkbox::before {
++    content: var(--icon);
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    box-sizing: border-box;
++    overflow: hidden;
++    aspect-ratio: 1;
++    width: var(--container-size);
++    background: var(--container-color);
++    border-radius: var(--container-shape);
++    border: var(--outline-width) solid var(--outline-color);
++    color: var(--icon-color);
++    font: var(--icon-size)/1 var(--md-icon-font);
++  }
++  .checkbox::after {
++    content: "";
++    position: absolute;
++    aspect-ratio: 1;
++    background-image: var(--ripple);
++    color: var(--state-layer-color);
++    width: var(--state-layer-size);
++    border-radius: var(--state-layer-shape);
++    outline: var(--focus-ring-outline);
++    outline-offset: var(--focus-ring-offset);
++    transition: var(--ripple-transition);
++    animation: var(--ripple-animation), var(--focus-ring-animation);
++  }
++  .checkbox:not(:disabled, .disabled, [aria-disabled=true]) {
++    cursor: pointer;
++  }
++}`;
++
++export default styles;
+diff --git a/client/src/material-web/labs/gb/components/checkbox/checkbox.ts b/client/src/material-web/labs/gb/components/checkbox/checkbox.ts
+new file mode 100644
+index 0000000..1ecdd44
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/checkbox/checkbox.ts
+@@ -0,0 +1,97 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type ClassInfo} from 'lit/directives/class-map.js';
++import {focusRingClasses} from '../focus/focus-ring.js';
++import {rippleClasses, setupRipple} from '../ripple/ripple.js';
++import {createClassMapDirective} from '../shared/directives.js';
++import {PSEUDO_CLASSES} from '../shared/pseudo-classes.js';
++
++/** Checkbox classes. */
++export const CHECKBOX_CLASSES = {
++  checkbox: 'checkbox',
++  invalid: PSEUDO_CLASSES.invalid,
++  hover: PSEUDO_CLASSES.hover,
++  focus: PSEUDO_CLASSES.focus,
++  active: PSEUDO_CLASSES.active,
++  checked: PSEUDO_CLASSES.checked,
++  indeterminate: PSEUDO_CLASSES.indeterminate,
++  disabled: PSEUDO_CLASSES.disabled,
++} as const;
++
++/** The state provided to the `checkboxClasses()` function. */
++export interface CheckboxClassesState {
++  /** Emulates `:invalid`. */
++  invalid?: boolean;
++  /** Emulates `:hover`. */
++  hover?: boolean;
++  /** Emulates `:focus`. */
++  focus?: boolean;
++  /** Emulates `:active`. */
++  active?: boolean;
++  /** Emulates `:checked`. */
++  checked?: boolean;
++  /** Emulates `:indeterminate`. */
++  indeterminate?: boolean;
++  /** Emulates `:disabled`. */
++  disabled?: boolean;
++}
++
++/**
++ * Returns the checkbox classes to apply to an element based on the given state.
++ *
++ * @param state The state of the checkbox.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function checkboxClasses({
++  invalid = false,
++  hover = false,
++  focus = false,
++  active = false,
++  checked = false,
++  indeterminate = false,
++  disabled = false,
++}: CheckboxClassesState = {}): ClassInfo {
++  return {
++    ...rippleClasses(),
++    ...focusRingClasses(),
++    [CHECKBOX_CLASSES.checkbox]: true,
++    [CHECKBOX_CLASSES.checked]: checked,
++    [CHECKBOX_CLASSES.indeterminate]: indeterminate,
++    [CHECKBOX_CLASSES.disabled]: disabled,
++    [CHECKBOX_CLASSES.invalid]: invalid,
++    [CHECKBOX_CLASSES.hover]: hover,
++    [CHECKBOX_CLASSES.focus]: focus,
++    [CHECKBOX_CLASSES.active]: active,
++  };
++}
++
++/**
++ * Sets up checkbox functionality for the given element.
++ *
++ * @param checkbox The element on which to set up checkbox functionality.
++ * @param opts Setup options, supports a cleanup `signal`.
++ */
++export function setupCheckbox(
++  checkbox: HTMLElement,
++  opts?: {signal?: AbortSignal},
++): void {
++  setupRipple(checkbox, opts);
++}
++
++/**
++ * A Lit directive that adds checkbox styling and functionality to its element.
++ *
++ * @example
++ * ```ts
++ * html`<input type="checkbox" class="${checkbox()}">`;
++ * ```
++ */
++export const checkbox = createClassMapDirective({
++  getClasses: checkboxClasses,
++  setupElement: setupCheckbox,
++});
+diff --git a/client/src/material-web/labs/gb/components/checkbox/md-gb-checkbox.ts b/client/src/material-web/labs/gb/components/checkbox/md-gb-checkbox.ts
+new file mode 100644
+index 0000000..e9fe0d9
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/checkbox/md-gb-checkbox.ts
+@@ -0,0 +1,17 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {CheckboxElement} from './checkbox-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design component. */
++    'md-gb-checkbox': CheckboxElement;
++  }
++}
++
++customElements.define('md-gb-checkbox', CheckboxElement);
+diff --git a/client/src/material-web/labs/gb/components/list/list-element.ts b/client/src/material-web/labs/gb/components/list/list-element.ts
+new file mode 100644
+index 0000000..5af0179
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/list-element.ts
+@@ -0,0 +1,60 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, LitElement} from 'lit';
++import {property} from 'lit/decorators.js';
++import {
++  internals,
++  mixinElementInternals,
++} from '../../../behaviors/element-internals.js';
++
++import listStyles from './list.cssresult.js'; // github-only
++// import {styles as listStyles} from './list.cssresult.js'; // google3-only
++
++import {list} from './list.js';
++
++// Separate variable needed for closure.
++const baseClass = mixinElementInternals(LitElement);
++
++/**
++ * A Material Design list component.
++ *
++ * @slot - Used to display list items.
++ * @csspart list - The list's root element.
++ * @cssprop --container-shape
++ * @cssprop --gap
++ */
++export class ListElement extends baseClass {
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    listStyles,
++    css`
++      :host {
++        display: flex;
++      }
++      .list {
++        flex: 1;
++      }
++    `,
++  ];
++
++  constructor() {
++    super();
++    this[internals].role = 'list';
++  }
++
++  /**
++   * Whether to render the list with segmented items.
++   */
++  @property({type: Boolean}) segmented = false;
++
++  protected override render() {
++    return html`<div part="list" class="${list(this)}">
++      <slot></slot>
++    </div>`;
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/list/list-item-element.ts b/client/src/material-web/labs/gb/components/list/list-item-element.ts
+new file mode 100644
+index 0000000..bcda225
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/list-item-element.ts
+@@ -0,0 +1,171 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, LitElement, nothing} from 'lit';
++import {property} from 'lit/decorators.js';
++import {type ARIAMixinStrict} from '../../../../internal/aria/aria.js';
++import {mixinDelegatesAria} from '../../../../internal/aria/delegate.js';
++import {
++  internals,
++  mixinElementInternals,
++} from '../../../behaviors/element-internals.js';
++import {hasSlotted} from '../shared/has-slotted.js';
++
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++// import {styles as focusRingStyles} from '../focus/focus-ring.cssresult.js'; // google3-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++// import {styles as rippleStyles} from '../ripple/ripple.cssresult.js'; // google3-only
++import listStyles from './list.cssresult.js'; // github-only
++// import {styles as listStyles} from './list.cssresult.js'; // google3-only
++
++import {listItem} from './list.js';
++
++// Separate variable needed for closure.
++const baseClass = mixinDelegatesAria(mixinElementInternals(LitElement));
++
++/**
++ * A Material Design list item component.
++ *
++ * @slot - Used to display the item's primary label.
++ * @slot avatar - Used to display a circular avatar before the item's content.
++ * @slot leading - Used to display icons and content before the item's main content.
++ * @slot overline - Used to display overline text above the main label.
++ * @slot supporting-text - Used to display supporting text below the main label.
++ * @slot trailing-text - Used to display metadata or text after the item's main content.
++ * @slot trailing - Used to display icons and content after the item's main content.
++ * @csspart list-item - The list item's root element.
++ * @cssprop --container-height
++ * @cssprop --container-color
++ * @cssprop --container-shape
++ * @cssprop --label-text-color
++ * @cssprop --label-text
++ * @cssprop --label-text-tracking
++ * @cssprop --leading-space
++ * @cssprop --trailing-space
++ * @cssprop --between-space
++ * @cssprop --top-space
++ * @cssprop --bottom-space
++ * @cssprop --avatar-size
++ * @cssprop --avatar-shape
++ * @cssprop --avatar-color
++ * @cssprop --avatar-label
++ * @cssprop --avatar-label-axes
++ * @cssprop --avatar-label-tracking
++ * @cssprop --avatar-label-color
++ * @cssprop --leading-icon-color
++ * @cssprop --leading-icon-size
++ * @cssprop --trailing-icon-color
++ * @cssprop --trailing-icon-size
++ * @cssprop --overline
++ * @cssprop --overline-axes
++ * @cssprop --overline-tracking
++ * @cssprop --overline-color
++ * @cssprop --supporting-text
++ * @cssprop --supporting-text-axes
++ * @cssprop --supporting-text-tracking
++ * @cssprop --supporting-text-color
++ * @cssprop --trailing-supporting-text
++ * @cssprop --trailing-supporting-text-axes
++ * @cssprop --trailing-supporting-text-tracking
++ * @cssprop --trailing-supporting-text-color
++ */
++export class ListItemElement extends baseClass {
++  /** @nocollapse */
++  static override shadowRootOptions = {
++    ...LitElement.shadowRootOptions,
++    delegatesFocus: true,
++  };
++
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    listStyles,
++    css`
++      :host {
++        display: flex;
++        align-items: center;
++      }
++      .list-item {
++        flex: 1;
++        align-items: inherit;
++      }
++      :is(.list-item-leading, .list-item-trailing):not(:has(.has-slotted)) {
++        display: none;
++      }
++      slot:not(.has-slotted) {
++        display: contents;
++      }
++    `,
++  ];
++
++  constructor() {
++    super();
++    this[internals].role = 'listitem';
++  }
++
++  /**
++   * Whether the list item is selected.
++   */
++  @property({type: Boolean, reflect: true}) checked = false;
++
++  /**
++   * Whether the list item is disabled.
++   */
++  @property({type: Boolean, reflect: true}) disabled = false;
++
++  /**
++   * Whether the list item is non-interactive.
++   */
++  @property({type: Boolean, reflect: true, attribute: 'static'})
++  nonInteractive = false;
++
++  protected override render() {
++    const state = {
++      checked: this.checked,
++      disabled: this.disabled,
++      static: this.nonInteractive,
++    };
++    if (this.nonInteractive) {
++      return html`<div part="list-item" class="${listItem(state)}"
++        >${this.renderContent()}</div
++      >`;
++    }
++
++    // Needed for closure conformance
++    const {ariaLabel, ariaDescription} = this as ARIAMixinStrict;
++    return html`<button
++      part="list-item"
++      class="${listItem(state)}"
++      ?disabled=${this.disabled}
++      aria-label=${ariaLabel || nothing}
++      aria-description=${ariaDescription || nothing}>
++      ${this.renderContent()}
++    </button>`;
++  }
++
++  private renderContent() {
++    return html`
++      <span class="list-item-leading">
++        <slot name="avatar" class="list-item-avatar" ${hasSlotted()}></slot>
++        <slot name="leading" ${hasSlotted()}></slot>
++      </span>
++      <span class="list-item-content">
++        <slot name="overline" class="list-item-overline"></slot>
++        <slot></slot>
++        <slot name="supporting-text" class="list-item-supporting-text"></slot>
++      </span>
++      <span class="list-item-trailing">
++        <slot
++          name="trailing-text"
++          class="list-item-trailing-text"
++          ${hasSlotted()}></slot>
++        <slot name="trailing" ${hasSlotted()}></slot>
++      </span>
++    `;
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/list/list.cssresult.ts b/client/src/material-web/labs/gb/components/list/list.cssresult.ts
+new file mode 100644
+index 0000000..54b7a9e
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/list.cssresult.ts
+@@ -0,0 +1,246 @@
++// Generated from labs/gb/components/list/list.scss in material-web@46a045119726ee955824676abef18d1d7f355c4a.
++// See the README in this directory; do not edit by hand.
++import {css} from 'lit';
++
++const styles = css`/*!
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++@layer md.sys, md.comp.ripple, md.comp.focus-ring, md.comp.checkbox, md.comp.radio;
++@layer md.comp.list {
++  .list {
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --gap: 0;
++  }
++  .list.list-segmented {
++    --gap: 2px;
++    --list-segmented: true;
++  }
++  .list {
++    display: flex;
++    flex-direction: column;
++    margin: unset;
++    padding: unset;
++    list-style: none;
++    gap: var(--gap);
++    border-radius: var(--container-shape);
++  }
++  .list > :first-child:not(slot),
++  .list ::slotted(:first-child) {
++    border-start-start-radius: inherit;
++    border-start-end-radius: inherit;
++    --first-child: true;
++  }
++  .list > :last-child:not(slot),
++  .list ::slotted(:last-child) {
++    border-end-start-radius: inherit;
++    border-end-end-radius: inherit;
++    --last-child: true;
++  }
++  .list slot {
++    border-radius: inherit;
++  }
++  .list-select {
++    border: none;
++    background: none;
++    height: fit-content;
++  }
++  .list-select, .list-select::picker(select) {
++    appearance: base-select;
++  }
++  .list-item {
++    --container-height: 56px;
++    --container-color: transparent;
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --label-text-color: var(--md-sys-color-on-surface);
++    --label-text: var(--md-sys-typescale-body-lg);
++    --label-text-axes: var(--md-sys-typescale-body-lg-axes);
++    --label-text-tracking: var(--md-sys-typescale-body-lg-tracking);
++    --leading-space: 16px;
++    --trailing-space: 16px;
++    --between-space: 12px;
++    --top-space: 10px;
++    --bottom-space: 10px;
++    --avatar-size: 40px;
++    --avatar-shape: var(--md-sys-shape-corner-full);
++    --avatar-color: var(--md-sys-color-primary-container);
++    --avatar-label: var(--md-sys-typescale-title-md);
++    --avatar-label-axes: var(--md-sys-typescale-title-md-axes);
++    --avatar-label-tracking: var(--md-sys-typescale-title-md-tracking);
++    --avatar-label-color: var(--md-sys-color-on-primary-container);
++    --leading-icon-color: var(--md-sys-color-on-surface-variant);
++    --leading-icon-size: 20px;
++    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
++    --trailing-icon-size: 20px;
++    --overline: var(--md-sys-typescale-label-sm);
++    --overline-axes: var(--md-sys-typescale-label-sm-axes);
++    --overline-tracking: var(--md-sys-typescale-label-sm-tracking);
++    --overline-color: var(--md-sys-color-on-surface-variant);
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --trailing-supporting-text: var(--md-sys-typescale-label-sm);
++    --trailing-supporting-text-axes: var(--md-sys-typescale-label-sm-axes);
++    --trailing-supporting-text-tracking: var(
++      --md-sys-typescale-label-sm-tracking
++    );
++    --trailing-supporting-text-color: var(--md-sys-color-on-surface-variant);
++  }
++  @container style(--list-segmented: true) {
++    .list-item {
++      --container-color: var(--md-sys-color-surface);
++    }
++  }
++  .list-item:where(:not(.list-item-static)):is(:hover, .hover) {
++    --container-shape: var(--md-sys-shape-corner-md);
++    --leading-icon-color: var(--md-sys-color-on-surface);
++    --trailing-icon-color: var(--md-sys-color-on-surface);
++  }
++  .list-item:where(:not(.list-item-static)):is(:focus-within, .focus) {
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --leading-icon-color: var(--md-sys-color-on-surface);
++    --trailing-icon-color: var(--md-sys-color-on-surface);
++  }
++  .list-item:where(:not(.list-item-static)):is(:active, .active) {
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --leading-icon-color: var(--md-sys-color-on-surface);
++    --trailing-icon-color: var(--md-sys-color-on-surface);
++  }
++  .list-item:is(:checked, .checked) {
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --container-color: var(--md-sys-color-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++    --leading-icon-color: var(--md-sys-color-on-secondary-container);
++    --trailing-icon-color: var(--md-sys-color-on-secondary-container);
++    --overline-color: var(--md-sys-color-on-secondary-container);
++    --supporting-text-color: var(--md-sys-color-on-secondary-container);
++    --trailing-supporting-text-color: var(--md-sys-color-on-secondary-container);
++  }
++  .list-item:is(:disabled, .disabled) {
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 10%);
++    --label-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --leading-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --trailing-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --overline-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --supporting-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --trailing-supporting-text-color: hsl(
++      from var(--md-sys-color-on-surface) h s l / 38%
++    );
++    --disabled: true;
++  }
++  .list-item {
++    display: flex;
++    align-items: center;
++    gap: var(--between-space);
++    box-sizing: border-box;
++    min-height: var(--container-height);
++    border-radius: var(--container-shape);
++    background-color: var(--container-color);
++    padding-inline: var(--leading-space) var(--trailing-space);
++    padding-block: var(--top-space) var(--bottom-space);
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    font-variation-settings: var(--label-text-axes);
++    -webkit-font-smoothing: antialiased;
++    appearance: none;
++    border: none;
++    text-align: unset;
++    text-decoration: unset;
++    width: stretch;
++  }
++  @container style(--first-child: true) {
++    .list-item {
++      border-start-start-radius: inherit;
++      border-start-end-radius: inherit;
++    }
++  }
++  @container style(--last-child: true) {
++    .list-item {
++      border-end-start-radius: inherit;
++      border-end-end-radius: inherit;
++    }
++  }
++  .list-item:not(:disabled, .disabled, .list-item-static) {
++    cursor: pointer;
++  }
++  .list-item .list-item-content {
++    display: flex;
++    flex-direction: column;
++    flex: 1;
++  }
++  .list-item .list-item-leading,
++  .list-item .list-item-trailing {
++    display: flex;
++    align-items: center;
++    gap: 8px;
++    min-height: 28px;
++  }
++  .list-item .list-item-leading {
++    --md-icon-color: var(--leading-icon-color);
++    --md-icon-size: var(--leading-icon-size);
++  }
++  .list-item .list-item-trailing {
++    --md-icon-color: var(--trailing-icon-color);
++    --md-icon-size: var(--trailing-icon-size);
++  }
++  .list-item .list-item-overline {
++    font: var(--overline);
++    letter-spacing: var(--overline-tracking);
++    font-variation-settings: var(--overline-axes);
++    color: var(--overline-color);
++  }
++  .list-item .list-item-supporting-text {
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    color: var(--supporting-text-color);
++  }
++  .list-item .list-item-trailing-text {
++    font: var(--trailing-supporting-text);
++    letter-spacing: var(--trailing-supporting-text-tracking);
++    font-variation-settings: var(--trailing-supporting-text-axes);
++    color: var(--trailing-supporting-text-color);
++  }
++  .list-item .list-item-avatar {
++    display: grid;
++    place-items: center;
++    background-color: var(--avatar-color);
++    border-radius: var(--avatar-shape);
++    aspect-ratio: 1;
++    width: var(--avatar-size);
++    font: var(--avatar-label);
++    letter-spacing: var(--avatar-label-tracking);
++    font-variation-settings: var(--avatar-label-axes);
++    color: var(--avatar-label-color);
++  }
++  .list-item::checkmark {
++    font: var(--leading-icon-size) var(--md-icon-font);
++    color: var(--leading-icon-color);
++    content: "check";
++  }
++  .list-item:has(.list-item-radio, .list-item-checkbox)::checkmark {
++    display: none;
++  }
++  .list-item .list-item-radio,
++  .list-item .list-item-checkbox {
++    width: min-content;
++    height: min-content;
++    --ripple: none;
++    --focus-ring-outline: none;
++  }
++  .list-item:is(:checked, .checked) .list-item-radio {
++    --icon-color: var(--md-sys-color-primary);
++    --state-layer-color: var(--md-sys-color-primary);
++    --icon: "radio_button_checked";
++  }
++  .list-item:is(:checked, .checked) .list-item-checkbox {
++    --outline-width: 0;
++    --container-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-primary);
++  }
++}`;
++
++export default styles;
+diff --git a/client/src/material-web/labs/gb/components/list/list.ts b/client/src/material-web/labs/gb/components/list/list.ts
+new file mode 100644
+index 0000000..103c8ac
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/list.ts
+@@ -0,0 +1,152 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type ClassInfo} from 'lit/directives/class-map.js';
++import {FOCUS_RING_CLASSES} from '../focus/focus-ring.js';
++import {RIPPLE_CLASSES, setupRipple} from '../ripple/ripple.js';
++import {createClassMapDirective} from '../shared/directives.js';
++import {PSEUDO_CLASSES} from '../shared/pseudo-classes.js';
++
++/** List classes. */
++export const LIST_CLASSES = {
++  list: 'list',
++  listSegmented: 'list-segmented',
++} as const;
++
++/** The state provided to the `listClasses()` function. */
++export interface ListClassesState {
++  /** Whether to render the list with segmented items. */
++  segmented?: boolean;
++}
++
++/**
++ * Returns the list classes to apply to an element based on the given state.
++ *
++ * @param state The state of the list.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function listClasses({
++  segmented = false,
++}: ListClassesState = {}): ClassInfo {
++  return {
++    [LIST_CLASSES.list]: true,
++    [LIST_CLASSES.listSegmented]: segmented,
++  };
++}
++
++/**
++ * A Lit directive that adds list styling and functionality to its element.
++ *
++ * @example
++ * ```ts
++ * html`
++ *   <ul class="${list()}">
++ *     <li><button class="${listItem()}">List item 1</button></li>
++ *     <li><button class="${listItem()}">List item 2</button></li>
++ *     <li><button class="${listItem()}">List item 3</button></li>
++ *   </ul>
++ * `;
++ * ```
++ */
++export const list = createClassMapDirective({
++  getClasses: listClasses,
++});
++
++/** List item classes. */
++export const LIST_ITEM_CLASSES = {
++  listItem: 'list-item',
++  listItemStatic: 'list-item-static',
++  listItemContent: 'list-item-content',
++  listItemLeading: 'list-item-leading',
++  listItemTrailing: 'list-item-trailing',
++  listItemOverline: 'list-item-overline',
++  listItemSupportingText: 'list-item-supporting-text',
++  listItemTrailingText: 'list-item-trailing-text',
++  listItemAvatar: 'list-item-avatar',
++  checked: PSEUDO_CLASSES.checked,
++  hover: PSEUDO_CLASSES.hover,
++  focus: PSEUDO_CLASSES.focus,
++  active: PSEUDO_CLASSES.active,
++  disabled: PSEUDO_CLASSES.disabled,
++} as const;
++
++/** The state provided to the `listItemClasses()` function. */
++export interface ListItemClassesState {
++  /** Whether the list item is non-interactive. */
++  static?: boolean;
++  /** Emulates `:checked`. */
++  checked?: boolean;
++  /** Emulates `:hover`. */
++  hover?: boolean;
++  /** Emulates `:focus`. */
++  focus?: boolean;
++  /** Emulates `:active`. */
++  active?: boolean;
++  /** Emulates `:disabled`. */
++  disabled?: boolean;
++}
++
++/**
++ * Returns the list item classes to apply to an element based on the given
++ * state.
++ *
++ * @param state The state of the list item.
++ * @return An object of class names and truthy values if they apply.
++ */
++export function listItemClasses({
++  static: staticItem = false,
++  checked = false,
++  hover = false,
++  focus = false,
++  active = false,
++  disabled = false,
++}: ListItemClassesState = {}): ClassInfo {
++  return {
++    [RIPPLE_CLASSES.ripple]: !staticItem,
++    [FOCUS_RING_CLASSES.focusRingInner]: !staticItem,
++    [LIST_ITEM_CLASSES.listItem]: true,
++    [LIST_ITEM_CLASSES.listItemStatic]: staticItem,
++    [LIST_ITEM_CLASSES.checked]: checked,
++    [LIST_ITEM_CLASSES.hover]: hover,
++    [LIST_ITEM_CLASSES.focus]: focus,
++    [LIST_ITEM_CLASSES.active]: active,
++    [LIST_ITEM_CLASSES.disabled]: disabled,
++  };
++}
++
++/**
++ * Sets up list item functionality for the given element.
++ *
++ * @param listItem The element on which to set up list item functionality.
++ * @param opts Setup options, supports a cleanup `signal`.
++ */
++export function setupListItem(
++  listItem: HTMLElement,
++  opts?: {signal?: AbortSignal},
++): void {
++  setupRipple(listItem, opts);
++}
++
++/**
++ * A Lit directive that adds list item styling and functionality to its element.
++ *
++ *
++ * @example
++ * ```ts
++ * html`
++ *   <ul class="${list()}">
++ *     <li><button class="${listItem()}">List item 1</button></li>
++ *     <li><button class="${listItem()}">List item 2</button></li>
++ *     <li><button class="${listItem()}">List item 3</button></li>
++ *   </ul>
++ * `;
++ * ```
++ */
++export const listItem = createClassMapDirective({
++  getClasses: listItemClasses,
++  setupElement: setupListItem,
++});
+diff --git a/client/src/material-web/labs/gb/components/list/md-gb-list-item.ts b/client/src/material-web/labs/gb/components/list/md-gb-list-item.ts
+new file mode 100644
+index 0000000..44920c3
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/md-gb-list-item.ts
+@@ -0,0 +1,17 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {ListItemElement} from './list-item-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design component. */
++    'md-gb-list-item': ListItemElement;
++  }
++}
++
++customElements.define('md-gb-list-item', ListItemElement);
+diff --git a/client/src/material-web/labs/gb/components/list/md-gb-list.ts b/client/src/material-web/labs/gb/components/list/md-gb-list.ts
+new file mode 100644
+index 0000000..d5212b9
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/list/md-gb-list.ts
+@@ -0,0 +1,17 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {ListElement} from './list-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design component. */
++    'md-gb-list': ListElement;
++  }
++}
++
++customElements.define('md-gb-list', ListElement);
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index 928b694..2125c96 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -1,3 +1,4 @@
++import { excludedContentRatings } from "./blacklist";
+ import { computed, reactive, ref, watch } from "vue";
+ import type {
+     RouteLocation,
+@@ -101,8 +102,14 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         ]);
+     }
+ 
++    let cachedBlacklist = "";
++
+     function postsForCurrentPage(): Post[] | undefined {
+-        return ctx.cache.posts.get(state.page);
++        const posts = ctx.cache.posts.get(state.page);
++        const excluded = excludedContentRatings(ctx.blacklist());
++        return excluded.length
++            ? posts?.filter((post) => !excluded.includes(post.rating))
++            : posts;
+     }
+ 
+     function maxPage(): number {
+@@ -138,19 +145,18 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         const targetPage = page ?? state.page;
+         const sameQuery = query.equals(state.lastQuery);
+ 
+-        // Don't refetch posts we already have
+-        if (!force && sameQuery && ctx.cache.posts.has(targetPage)) {
+-            state.isFetching = false;
+-            state.page = targetPage;
+-            return;
+-        }
+-
+-        const queryTags = query.toJSONSimple();
+-        queryTags.exclude = queryTags.exclude.concat(
+-            ctx.blacklist().map((t) => t.name),
+-        );
+-
+         const doSearch = async () => {
++            const blacklist = ctx.blacklist().map((tag) => tag.name);
++            const blacklistKey = blacklist.slice().sort().join("\n");
++            if (!force && sameQuery && cachedBlacklist === blacklistKey &&
++                ctx.cache.posts.has(targetPage)) {
++                state.isFetching = false;
++                state.page = targetPage;
++                return;
++            }
++
++            const queryTags = query.toJSONSimple();
++            queryTags.exclude = queryTags.exclude.concat(blacklist);
+             let posts: PostListResponse;
+ 
+             try {
+@@ -167,8 +173,9 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+             state.didSearch = true;
+             state.isFetching = false;
+ 
+-            if (!sameQuery) {
++            if (!sameQuery || cachedBlacklist !== blacklistKey) {
+                 ctx.cache.posts = new Map();
++                cachedBlacklist = blacklistKey;
+             }
+ 
+             ctx.cache.posts = new Map(ctx.cache.posts).set(
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 70bc938..3e04e13 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1,5 +1,6 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+ import type { RouteLocation } from "vue-router";
++import { contentRatings, excludedContentRatings, ratingTag, type ContentRating } from "./blacklist";
+ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
+ import { router } from "./router";
+ import {
+@@ -121,7 +122,10 @@ type Store = {
+     login(username: string, password: string): Promise<void>;
+     logout(): Promise<void>;
+     saveAccountInfo(): void;
+-    addToAccountData(data: Partial<AddAccountDataPayload>): Promise<void>;
++    addToAccountData(
++        data: Partial<AddAccountDataPayload>,
++        remove?: Partial<RemoveAccountDataPayload>,
++    ): Promise<void>;
+     addToAccountDataBulk(data: Partial<AddAccountDataPayload>): Promise<void>;
+     removeFromAccountData(
+         data: Partial<RemoveAccountDataPayload>,
+@@ -252,6 +256,7 @@ type Store = {
+ 
+     blacklist(): ComputedRef<Tag[]>;
+     addToBlacklist(tags: Tag[]): Promise<void>;
++    setContentRatings(allowed: readonly ContentRating[]): Promise<void>;
+     removeFromBlacklist(tagNames: string[]): Promise<void>;
+ 
+     searchHistory(): ComputedRef<SearchHistory[]>;
+@@ -338,6 +343,7 @@ const store = reactive<Store>({
+ 
+     async addToAccountData(
+         data: Partial<AddAccountDataPayload>,
++        remove?: Partial<RemoveAccountDataPayload>,
+     ): Promise<void> {
+         if (!this.account?.data) {
+             return;
+@@ -349,7 +355,7 @@ const store = reactive<Store>({
+                 this.account.data.favorite_posts,
+             );
+         }
+-        const payload = { add: data };
++        const payload = { add: data, remove };
+ 
+         const resp = await fetch("/api/account/data", {
+             body: JSON.stringify(payload),
+@@ -1103,6 +1109,34 @@ const store = reactive<Store>({
+         this.saveSettings();
+     },
+ 
++    async setContentRatings(allowed: readonly ContentRating[]) {
++        const current = this.blacklist().value;
++        const names = new Set(current.map((tag) => tag.name));
++        const add: Tag[] = [];
++        const remove: string[] = [];
++        for (const rating of contentRatings) {
++            const name = ratingTag(rating);
++            if (allowed.includes(rating)) {
++                if (names.has(name)) remove.push(name);
++            } else if (!names.has(name)) {
++                add.push({ name, type: "unknown", count: 0 });
++            }
++        }
++
++        if (this.account && !this.account.data) {
++            throw new Error("Account blacklist is unavailable");
++        }
++        if (!add.length && !remove.length) return;
++        if (this.account?.data) {
++            await this.addToAccountData({ blacklist: add }, { blacklist_names: remove });
++        } else {
++            this.settings.blacklist = add.concat(
++                current.filter((tag) => !remove.includes(tag.name)),
++            );
++            this.saveSettings();
++        }
++    },
++
+     async removeFromBlacklist(tagNames: string[]) {
+         if (this.account?.data) {
+             return this.removeFromAccountData({ blacklist_names: tagNames });
+@@ -1222,7 +1256,10 @@ function getRoutes(): Store["routes"] {
+         }),
+         favorites: createFavoritesRoute({
+             router,
+-            favoritePosts: () => store.favoritePosts().value,
++            favoritePosts: () => {
++                const excluded = excludedContentRatings(store.blacklist().value);
++                return store.favoritePosts().value.filter((post) => !excluded.includes(post.rating));
++            },
+             tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
+             saveSettings: () => store.saveSettings(),
+             settings: () => store.settings,
+-- 
+2.47.3
+
