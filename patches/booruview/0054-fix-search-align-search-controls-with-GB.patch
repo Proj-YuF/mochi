@@ -1,16 +1,19 @@
-From 56098dd1103bad8bae29350bfc90d66a42915b51 Mon Sep 17 00:00:00 2001
+From cfb0475b3de80aed0953d818bab1b574ad6c9865 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Wed, 9 Dec 2026 09:57:51 -0500
-Subject: [PATCH] fix(search): align search controls with GB
+Subject: [PATCH] [M3] Use GB controls for search
 
+Use the medium filled GB button for search so the component owns its sizing and interaction states.
+
+Assisted-By: OpenAI
 ---
  client/src/components/DropdownMenu.vue        |  2 +
- .../src/components/search/QuickTagsButton.vue | 53 +++++++++++++----
- .../components/search/SearchFooterButtons.vue | 42 +++++++-------
- client/src/components/search/SearchForm.vue   |  9 ++-
- .../src/components/sidebar/main/RecentTab.vue | 55 +++++++++++++-----
- .../src/components/sidebar/main/SavedTab.vue  | 57 ++++++++++++++-----
- 6 files changed, 155 insertions(+), 63 deletions(-)
+ .../src/components/search/QuickTagsButton.vue | 53 +++++++++++----
+ .../components/search/SearchFooterButtons.vue | 42 ++++++------
+ client/src/components/search/SearchForm.vue   | 64 +++++++++----------
+ .../src/components/sidebar/main/RecentTab.vue | 55 ++++++++++++----
+ .../src/components/sidebar/main/SavedTab.vue  | 57 ++++++++++++-----
+ 6 files changed, 180 insertions(+), 93 deletions(-)
 
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
 index 0f48922..05dc7d8 100644
@@ -220,7 +223,7 @@ index 5be30a4..176c58d 100644
  }
  </style>
 diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
-index ca8d737..99a9098 100644
+index ca8d737..67cda0e 100644
 --- a/client/src/components/search/SearchForm.vue
 +++ b/client/src/components/search/SearchForm.vue
 @@ -10,6 +10,7 @@ import {
@@ -230,7 +233,7 @@ index ca8d737..99a9098 100644
 +import "@/material-web/labs/gb/components/button/md-gb-button";
  import QuickTagsButton from "./QuickTagsButton.vue";
  import SearchSuggestions from "./Suggestions.vue";
- 
+
 @@ -303,7 +304,6 @@ onUnmounted(() => {
      <div
          class="container"
@@ -239,35 +242,97 @@ index ca8d737..99a9098 100644
          @keydown.up.prevent="changeSelection(-1)"
          @keydown.down.prevent="changeSelection(1)"
          @keydown.esc.prevent="showSuggestions = false"
-@@ -332,8 +332,10 @@ onUnmounted(() => {
+@@ -332,24 +332,25 @@ onUnmounted(() => {
              v-if="showSuggestions"
          />
      </div>
 -    <button
+-        class="submit-btn btn-primary btn-rounded"
+-        type="submit"
 +    <md-gb-button
-         class="submit-btn btn-primary btn-rounded"
++        class="submit-btn"
 +        color="filled"
 +        size="md"
-         type="submit"
++        type="button"
          @click="onSubmit"
          :disabled="showSpinner"
-@@ -344,7 +346,7 @@ onUnmounted(() => {
-         >
+     >
+         <span v-if="showSpinner" class="spinner"></span>
+-        <span v-else-if="inputVal.length > 0"
+-            ><IconPlus class="bi" /> add to search</span
+-        >
++        <template v-else-if="inputVal.length > 0">
++            <IconPlus class="submit-icon" aria-hidden="true" />
++            <span>add to search</span>
++        </template>
          <span v-else-if="$route.name === 'favorites'"> search favorites </span>
          <span v-else>search</span>
 -    </button>
 +    </md-gb-button>
  </template>
- 
+
  <style lang="scss" scoped>
-@@ -381,6 +383,7 @@ onUnmounted(() => {
- 
-     display: block;
+-@import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
+
+ .input-container {
+@@ -377,35 +378,32 @@ onUnmounted(() => {
+ }
+
+ .submit-btn {
+-    $spinner-size: 20px;
+-
+-    display: block;
++    display: flex;
      width: 100%;
-+    min-height: 56px;
-     line-height: $spinner-size;
- 
-     span {
+-    line-height: $spinner-size;
++}
+
+-    span {
+-        display: block;
+-        margin: 0 auto;
+-    }
++.submit-icon {
++    width: var(--md-icon-size);
++    height: var(--md-icon-size);
++}
++
++.spinner {
++    width: 20px;
++    height: 20px;
++    border-radius: 50%;
++    border: 2px solid currentColor;
++    border-bottom-color: transparent;
++}
+
++@media (prefers-reduced-motion: no-preference) {
+     .spinner {
+-        width: $spinner-size;
+-        height: $spinner-size;
+-        border-radius: 50%;
+-        border: 2px solid #fff;
+-        border-bottom-color: transparent;
+         animation: linear 1s spin-anim infinite;
+-        display: block;
+-
+-        @keyframes spin-anim {
+-            from {
+-                rotate: 0;
+-            }
++    }
++}
+
+-            to {
+-                rotate: 360deg;
+-            }
+-        }
++@keyframes spin-anim {
++    to {
++        rotate: 360deg;
+     }
+ }
+ </style>
 diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
 index 9a1a18e..8c807be 100644
 --- a/client/src/components/sidebar/main/RecentTab.vue
