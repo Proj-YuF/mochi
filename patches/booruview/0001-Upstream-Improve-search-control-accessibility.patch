@@ -1,0 +1,164 @@
+From 57979c5c20f8066e0f95bf8af08f78b4136313c3 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:04:48 -0500
+Subject: [PATCH] [Upstream] Improve search control accessibility
+
+Assisted-By: OpenAI, DeepSeek
+---
+ .../src/components/search/QuickTagsButton.vue |  1 +
+ .../components/search/SearchFooterButtons.vue |  6 +++---
+ .../src/components/sidebar/main/RecentTab.vue | 18 ++++++++++++-----
+ .../src/components/sidebar/main/SavedTab.vue  | 20 ++++++++++++-------
+ 4 files changed, 30 insertions(+), 15 deletions(-)
+
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index c655b3f..1fc94c7 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -90,6 +90,7 @@ const sortedFavTags = computed<TagChip[]>(() => {
+     <button
+         ref="button"
+         class="btn-quick-tags btn-primary"
++        aria-label="Quick tags"
+         @click="open = !open"
+     >
+         <IconCaretUpFill v-if="open" class="bi" />
+diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
+index 7956c23..d858e51 100644
+--- a/client/src/components/search/SearchFooterButtons.vue
++++ b/client/src/components/search/SearchFooterButtons.vue
+@@ -33,14 +33,14 @@ function unsaveSearch() {
+ 
+ <template>
+     <div class="footer-btns">
+-        <button title="clear tags" @click="clearTags()">
++        <button title="clear tags" aria-label="Clear search" @click="clearTags()">
+             <IconEraserFill class="bi" />
+         </button>
+         <template v-if="store.canSaveSearches">
+-            <button v-if="!isSaved" title="save search" @click="saveSearch()">
++            <button v-if="!isSaved" title="save search" aria-label="Save search" @click="saveSearch()">
+                 <IconBookmark class="bi" />
+             </button>
+-            <button v-else title="unsave search" @click="unsaveSearch()">
++            <button v-else title="unsave search" aria-label="Unsave search" @click="unsaveSearch()">
+                 <IconBookmarkFill class="bi" />
+             </button>
+         </template>
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index ac347d7..2a69c21 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+@@ -7,6 +7,7 @@ import store from "@/store";
+ import IconTrash3 from "~icons/bi/trash3";
+ 
+ const history = store.searchHistory();
++const listRef = useTemplateRef("recentList");
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -23,16 +24,22 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSearchHistory([history.value[index].query.toJSONSimple()]);
++async function onDelete(index: number) {
++    const entry = history.value[index];
++    if (!entry) return;
++    store.removeFromSearchHistory([entry.query.toJSONSimple()]);
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
++    else listRef.value?.focus();
+ }
+ </script>
+ 
+ <template>
+-    <p v-if="history.length === 0">
++    <p v-if="history.length === 0" ref="recentList" tabindex="-1">
+         Your recent search history will appear here.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="recentList" class="recent-list" tabindex="-1">
+         <div
+             class="history-entry"
+             v-for="(entry, i) of history"
+@@ -44,6 +51,7 @@ function onDelete(index: number) {
+             <div class="entry-footer">
+                 <button
+                     class="btn-delete"
++                    aria-label="Remove search from history"
+                     title="remove from history"
+                     @click="onDelete(i)"
+                 >
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index b57e241..8bcba1c 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+@@ -9,6 +9,7 @@ import IconBookmarkFill from "~icons/bi/bookmark-fill";
+ import IconTrash3 from "~icons/bi/trash3";
+ 
+ const savedSearches = store.savedSearches();
++const listRef = useTemplateRef("savedList");
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -25,10 +26,14 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSavedSearches([
+-        savedSearches.value[index].query.toJSONSimple(),
+-    ]);
++async function onDelete(index: number) {
++    const entry = savedSearches.value[index];
++    if (!entry) return;
++    store.removeFromSavedSearches([entry.query.toJSONSimple()]);
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
++    else listRef.value?.focus();
+ }
+ 
+ function tip() {
+@@ -37,11 +42,11 @@ function tip() {
+ </script>
+ 
+ <template>
+-    <p v-if="savedSearches.length === 0">
++    <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
+         Your saved searches will appear here. Searches can be saved with the
+         <IconBookmark class="bi" @click="tip" /> button.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="savedList" class="recent-list" tabindex="-1">
+         <div
+             class="saved-search-entry"
+             v-for="(entry, i) of savedSearches"
+@@ -55,6 +60,7 @@ function tip() {
+             <div class="entry-footer">
+                 <button
+                     class="btn-delete"
++                    aria-label="Remove saved search"
+                     title="remove from saved searches"
+                     @click="onDelete(i)"
+                 >
+-- 
+2.47.3
+

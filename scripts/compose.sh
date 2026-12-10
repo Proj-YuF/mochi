@@ -42,7 +42,7 @@ apply_patches() {
         return
     fi
     echo "compose: applying ${#patches[@]} patch(es) to $dir"
-    git -C "$dir" am "${patches[@]}"
+    git -C "$dir" am --keep-non-patch "${patches[@]}"
 }
 
 clone_at_pin "$booruview_url" "$booruview_pin" "$dest/booruview"
