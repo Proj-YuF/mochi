@@ -1,0 +1,36 @@
+From 264d4cd0342999175713bd2a2e13049fce43f334 Mon Sep 17 00:00:00 2001
+From: Mochi <mochi@localhost>
+Date: Wed, 9 Dec 2026 20:38:39 -0500
+Subject: [PATCH] [Upstream] Initialize swipe gestures in production
+
+---
+ client/src/PageSwipeArrow.vue | 6 +++++-
+ 1 file changed, 5 insertions(+), 1 deletion(-)
+
+diff --git a/client/src/PageSwipeArrow.vue b/client/src/PageSwipeArrow.vue
+index 5865ef3..3e83f2a 100644
+--- a/client/src/PageSwipeArrow.vue
++++ b/client/src/PageSwipeArrow.vue
+@@ -18,6 +18,10 @@ const minDistanceForSwipe = 50; // pixels
+ const maxAngleForSwipe = 30; // degrees
+ 
+ let swipe: VanillaSwipe;
++const SwipeConstructor =
++    typeof VanillaSwipe === "function"
++        ? VanillaSwipe
++        : (VanillaSwipe as unknown as { default: typeof VanillaSwipe }).default;
+ 
+ function isHorizontalSwipe({ absY, absX }: EventData): boolean {
+     const angle = Math.atan2(absY, absX) * (180 / Math.PI);
+@@ -29,7 +33,7 @@ watch(swipeDirection, () => {
+ });
+ 
+ onMounted(() => {
+-    swipe = new VanillaSwipe({
++    swipe = new SwipeConstructor({
+         element: props.scrollContainer,
+         delta: minDistanceForSwipe,
+         directionDelta: 10,
+-- 
+2.47.3
+

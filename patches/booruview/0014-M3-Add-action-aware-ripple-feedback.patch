@@ -1,0 +1,786 @@
+From 64fa231555c353618c5f91fbf4ed22a12f93146f Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Wed, 9 Dec 2026 20:44:50 -0500
+Subject: [PATCH] [M3] Add action-aware ripple feedback
+
+---
+ client/src/components/PostContent.vue |   1 +
+ client/src/main.ts                    |   3 +
+ client/src/ripple/ripple.scss         | 108 ++++++++
+ client/src/ripple/ripple.test.ts      | 367 ++++++++++++++++++++++++++
+ client/src/ripple/ripple.ts           | 239 +++++++++++++++++
+ 5 files changed, 718 insertions(+)
+ create mode 100644 client/src/ripple/ripple.scss
+ create mode 100644 client/src/ripple/ripple.test.ts
+ create mode 100644 client/src/ripple/ripple.ts
+
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 0c3ddfe..aef60a7 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -90,6 +90,7 @@ onUnmounted(() => {
+ <template>
+     <div
+         class="post"
++        data-ripple-action
+         :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
+         @click="store.fullscreenPostIndex = index"
+         ref="container"
+diff --git a/client/src/main.ts b/client/src/main.ts
+index ac944a1..fc2f717 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -1,8 +1,10 @@
+ import "@fontsource-variable/roboto-flex";
+ import "virtual:mochi-theme.css";
++import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
+ import { patchFetch } from "./fetch";
++import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+ import store, { APP_VERSION_TTL_MS } from "./store";
+ import { initTheme } from "./theme/store";
+@@ -42,6 +44,7 @@ if (buildId) {
+ }
+ 
+ initTheme();
++initRipple();
+ store.loadSettings();
+ store.fetchAccountData();
+ 
+diff --git a/client/src/ripple/ripple.scss b/client/src/ripple/ripple.scss
+new file mode 100644
+index 0000000..3d8f816
+--- /dev/null
++++ b/client/src/ripple/ripple.scss
+@@ -0,0 +1,108 @@
++/*!
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++// Copied from material-web's labs/gb ripple styles
++// (labs/gb/components/ripple/ripple.scss). The `.ripple-host` selectors are
++// kept verbatim; this app has no shadow-DOM hosts, so they simply never
++// match.
++
++@layer md.sys;
++@layer md.comp.ripple {
++  @property --ripple-scale {
++    syntax: '<percentage>';
++    inherits: false;
++    initial-value: 0%;
++  }
++  @property --ripple-hover-opacity {
++    syntax: '<percentage>';
++    inherits: false;
++    initial-value: 0%;
++  }
++  @property --ripple-press-opacity {
++    syntax: '<percentage>';
++    inherits: false;
++    initial-value: 0%;
++  }
++  @property --ripple-x {
++    syntax: '<percentage>';
++    inherits: false;
++    initial-value: 50%;
++  }
++  @property --ripple-y {
++    syntax: '<percentage>';
++    inherits: false;
++    initial-value: 50%;
++  }
++
++  .ripple {
++    --ripple-color: currentColor;
++    --ripple-press-transition: --ripple-press-opacity 375ms linear;
++    --ripple-transition: --ripple-hover-opacity 15ms linear,
++      var(--ripple-press-transition);
++    --ripple-animation: ripple-release 375ms linear;
++    --ripple: radial-gradient(
++        hsl(from var(--ripple-color) h s l / var(--ripple-hover-opacity))
++      ),
++      radial-gradient(
++        circle at var(--ripple-x) var(--ripple-y),
++        hsl(from var(--ripple-color) h s l / var(--ripple-press-opacity))
++          var(--ripple-scale),
++        transparent calc(var(--ripple-scale) * 1.35)
++      );
++
++    background-image: var(--ripple);
++    transition: var(--ripple-transition);
++    animation: var(--ripple-animation), var(--focus-ring-animation, none);
++
++    // Ripples support the following DOM use cases:
++    // 1. `.ripple` and interactive element are the same.
++    // 2. `.ripple` is a parent of a child interactive `.ripple-target`.
++    // 3. `.ripple` is a child of a parent interactive `.ripple-target`.
++    // 4. `.ripple.ripple-host` is a within an interactive shadow DOM host.
++    //
++    // Pseudo class emulation is only needed for the `.ripple` element, not for
++    // the target or host elements.
++
++    &:is(:hover, .hover),
++    &:has(.ripple-target:hover),
++    .ripple-target:hover &,
++    :host(:hover) &.ripple-host {
++      --ripple-hover-opacity: 8%;
++    }
++
++    &:is(:active, .mochi-md-active),
++    &:has(.ripple-target:active),
++    .ripple-target:active &,
++    :host(:active) &.ripple-host {
++      --ripple-press-opacity: 10%;
++      --ripple-press-transition: --ripple-press-opacity 100ms linear;
++      --ripple-animation: ripple-press forwards 450ms cubic-bezier(0.2, 0, 0, 1);
++    }
++
++    &:is(:disabled, .disabled) {
++      --ripple: none;
++    }
++  }
++
++  @keyframes ripple-press {
++    from {
++      --ripple-scale: 20%;
++    }
++    to {
++      --ripple-scale: 100%;
++      --ripple-x: 50%;
++      --ripple-y: 50%;
++    }
++  }
++
++  @keyframes ripple-release {
++    from {
++      --ripple-scale: 100%;
++    }
++    to {
++      --ripple-scale: 100%;
++    }
++  }
++}
+diff --git a/client/src/ripple/ripple.test.ts b/client/src/ripple/ripple.test.ts
+new file mode 100644
+index 0000000..ada4509
+--- /dev/null
++++ b/client/src/ripple/ripple.test.ts
+@@ -0,0 +1,367 @@
++import {
++    afterEach,
++    beforeAll,
++    beforeEach,
++    describe,
++    expect,
++    it,
++    vi,
++} from "vitest";
++import { initRipple } from "./ripple";
++
++// The minimum press duration from the labs/gb ripple spec. Duplicated here
++// on purpose: the tests assert against the spec value, not the code.
++const MINIMUM_PRESS_MS = 225;
++
++// Every element below is stubbed with this rect: 200x100 at (100, 50).
++// A pointer at (150, 75) is therefore at 25% / 25% of the element, a
++// pointer at (200, 100) is at 50% / 50%, and so on.
++function stubRect(el: HTMLElement) {
++    vi.spyOn(el, "getBoundingClientRect").mockReturnValue({
++        x: 100,
++        y: 50,
++        width: 200,
++        height: 100,
++        top: 50,
++        left: 100,
++        right: 300,
++        bottom: 150,
++        toJSON: () => {},
++    } as DOMRect);
++}
++
++function mount<T extends HTMLElement>(el: T): T {
++    stubRect(el);
++    document.body.appendChild(el);
++    return el;
++}
++
++function pointerDown(el: Element, clientX = 150, clientY = 75) {
++    el.dispatchEvent(
++        new PointerEvent("pointerdown", { bubbles: true, clientX, clientY }),
++    );
++}
++
++describe("global ripple handler", () => {
++    beforeAll(() => {
++        initRipple();
++    });
++
++    beforeEach(() => {
++        vi.useFakeTimers();
++        document.body.innerHTML = "";
++    });
++
++    afterEach(() => {
++        vi.useRealTimers();
++    });
++
++    it("does not ripple a static opt-in element", () => {
++        const chip = mount(document.createElement("span"));
++        chip.className = "ripple";
++        pointerDown(chip);
++        expect(chip.style.getPropertyValue("--ripple-x")).toBe("");
++    });
++
++    it("ripples an actionable image container", () => {
++        const container = mount(document.createElement("div"));
++        container.dataset.rippleAction = "";
++        const image = document.createElement("img");
++        container.appendChild(image);
++        pointerDown(image);
++        expect(container.classList.contains("mochi-md-active")).toBe(true);
++    });
++
++    it("uses a distinct press class without claiming selected state", () => {
++        const button = mount(document.createElement("button"));
++        pointerDown(button);
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++        expect(button.classList.contains("active")).toBe(false);
++    });
++
++    it("adds the ripple and active classes on pointerdown", () => {
++        const button = mount(document.createElement("button"));
++
++        pointerDown(button);
++
++        expect(button.classList.contains("ripple")).toBe(true);
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++    });
++
++    it.each([
++        { clientX: 100, clientY: 50, x: "0%", y: "0%" },
++        { clientX: 150, clientY: 75, x: "25%", y: "25%" },
++        { clientX: 200, clientY: 100, x: "50%", y: "50%" },
++        { clientX: 300, clientY: 150, x: "100%", y: "100%" },
++    ])(
++        "positions the ripple at $x / $y for a pointer at $clientX, $clientY",
++        ({ clientX, clientY, x, y }) => {
++            const button = mount(document.createElement("button"));
++
++            pointerDown(button, clientX, clientY);
++
++            expect(button.style.getPropertyValue("--ripple-x")).toBe(x);
++            expect(button.style.getPropertyValue("--ripple-y")).toBe(y);
++        },
++    );
++
++    it("applies the ripple to the interactive element when a child is pressed", () => {
++        const button = mount(document.createElement("button"));
++        const icon = document.createElement("span");
++        button.appendChild(icon);
++
++        pointerDown(icon);
++
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++        expect(button.style.getPropertyValue("--ripple-x")).toBe("25%");
++        expect(icon.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("keeps the press state for the minimum press duration after pointerup", () => {
++        const button = mount(document.createElement("button"));
++
++        pointerDown(button);
++        button.dispatchEvent(new PointerEvent("pointerup", { bubbles: true }));
++
++        vi.advanceTimersByTime(MINIMUM_PRESS_MS - 1);
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++
++        vi.advanceTimersByTime(1);
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("restarts the minimum press duration when pressed again while active", () => {
++        const button = mount(document.createElement("button"));
++
++        pointerDown(button);
++        vi.advanceTimersByTime(200);
++        pointerDown(button);
++
++        vi.advanceTimersByTime(MINIMUM_PRESS_MS - 1);
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++
++        vi.advanceTimersByTime(1);
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("preserves an existing active selection class", () => {
++        const button = mount(document.createElement("button"));
++        button.className = "tab-btn active";
++        pointerDown(button);
++        vi.advanceTimersByTime(MINIMUM_PRESS_MS);
++        expect(button.classList.contains("active")).toBe(true);
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("restarts the press animation when pressed again while active", () => {
++        const button = mount(document.createElement("button"));
++        const pressAnimation = {
++            animationName: "ripple-press",
++            cancel: vi.fn(),
++            play: vi.fn(),
++        };
++        button.getAnimations = () =>
++            [pressAnimation] as unknown as Animation[];
++
++        pointerDown(button);
++        expect(pressAnimation.cancel).not.toHaveBeenCalled();
++        expect(pressAnimation.play).not.toHaveBeenCalled();
++
++        pointerDown(button);
++        expect(pressAnimation.cancel).toHaveBeenCalledTimes(1);
++        expect(pressAnimation.play).toHaveBeenCalledTimes(1);
++    });
++
++    it("does not ripple non-interactive elements", () => {
++        const div = mount(document.createElement("div"));
++
++        pointerDown(div);
++
++        expect(div.classList.contains("ripple")).toBe(false);
++        expect(div.classList.contains("mochi-md-active")).toBe(false);
++        expect(div.style.getPropertyValue("--ripple-x")).toBe("");
++    });
++
++    it("does not ripple disabled buttons", () => {
++        const button = mount(document.createElement("button"));
++        button.disabled = true;
++
++        pointerDown(button);
++
++        expect(button.classList.contains("ripple")).toBe(false);
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("does not ripple elements with aria-disabled", () => {
++        const tab = mount(document.createElement("div"));
++        tab.setAttribute("role", "tab");
++        tab.setAttribute("aria-disabled", "true");
++
++        pointerDown(tab);
++
++        expect(tab.classList.contains("ripple")).toBe(false);
++        expect(tab.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it.each([
++        {
++            name: "a button",
++            create: () => document.createElement("button"),
++        },
++        {
++            name: "a link",
++            create: () => {
++                const a = document.createElement("a");
++                a.href = "/posts";
++                return a;
++            },
++        },
++        {
++            name: "a tab",
++            create: () => {
++                const tab = document.createElement("div");
++                tab.setAttribute("role", "tab");
++                return tab;
++            },
++        },
++        {
++            name: "a select",
++            create: () => document.createElement("select"),
++        },
++        {
++            name: "a checkbox",
++            create: () => {
++                const input = document.createElement("input");
++                input.type = "checkbox";
++                return input;
++            },
++        },
++    ])("ripples $name on pointerdown", ({ create }) => {
++        const el = mount(create());
++
++        pointerDown(el);
++
++        expect(el.classList.contains("mochi-md-active")).toBe(true);
++    });
++
++    it("does not ripple text inputs", () => {
++        const input = mount(document.createElement("input"));
++        input.type = "text";
++
++        pointerDown(input);
++
++        expect(input.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("ripples a label's checkbox control instead of the label", () => {
++        const label = mount(document.createElement("label"));
++        const input = document.createElement("input");
++        input.type = "checkbox";
++        label.appendChild(input);
++        stubRect(input);
++
++        pointerDown(label);
++
++        expect(input.classList.contains("ripple")).toBe(true);
++        expect(input.classList.contains("mochi-md-active")).toBe(true);
++        expect(label.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("does not ripple a label whose control is disabled", () => {
++        const label = mount(document.createElement("label"));
++        const input = document.createElement("input");
++        input.type = "checkbox";
++        input.disabled = true;
++        label.appendChild(input);
++        stubRect(input);
++
++        pointerDown(label);
++
++        expect(input.classList.contains("mochi-md-active")).toBe(false);
++        expect(label.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("does not ripple a label when its control is not a ripple target", () => {
++        const label = mount(document.createElement("label"));
++        const input = document.createElement("input");
++        input.type = "text";
++        label.appendChild(input);
++        stubRect(input);
++
++        pointerDown(label);
++
++        expect(label.classList.contains("mochi-md-active")).toBe(false);
++        expect(input.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("clamps the ripple position to the control for a redirected press", () => {
++        const label = mount(document.createElement("label"));
++        const input = document.createElement("input");
++        input.type = "checkbox";
++        label.appendChild(input);
++        // The control is a 40px-wide switch at the label's left edge;
++        // the press lands on the label's text, far to its right.
++        vi.spyOn(input, "getBoundingClientRect").mockReturnValue({
++            x: 100,
++            y: 50,
++            width: 40,
++            height: 32,
++            top: 50,
++            left: 100,
++            right: 140,
++            bottom: 82,
++            toJSON: () => {},
++        } as DOMRect);
++
++        pointerDown(label, 280, 75);
++
++        expect(input.style.getPropertyValue("--ripple-x")).toBe("100%");
++    });
++
++    it("adds the ripple class on hover without pressing", () => {
++        const button = mount(document.createElement("button"));
++
++        button.dispatchEvent(
++            new PointerEvent("pointerover", { bubbles: true }),
++        );
++
++        expect(button.classList.contains("ripple")).toBe(true);
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("shows the ripple for keyboard clicks", () => {
++        const button = mount(document.createElement("button"));
++
++        button.dispatchEvent(
++            new MouseEvent("click", { bubbles: true, detail: 0 }),
++        );
++
++        expect(button.classList.contains("mochi-md-active")).toBe(true);
++        expect(button.style.getPropertyValue("--ripple-x")).toBe("");
++    });
++
++    it("does not show the ripple for pointer clicks on their own", () => {
++        const button = mount(document.createElement("button"));
++
++        button.dispatchEvent(
++            new MouseEvent("click", { bubbles: true, detail: 1 }),
++        );
++
++        expect(button.classList.contains("mochi-md-active")).toBe(false);
++    });
++
++    it("resets the ripple position when a key is pressed", () => {
++        const button = mount(document.createElement("button"));
++
++        pointerDown(button);
++        expect(button.style.getPropertyValue("--ripple-x")).toBe("25%");
++        expect(button.style.getPropertyValue("--ripple-y")).toBe("25%");
++
++        button.dispatchEvent(
++            new KeyboardEvent("keydown", { bubbles: true, key: "Enter" }),
++        );
++
++        expect(button.style.getPropertyValue("--ripple-x")).toBe("");
++        expect(button.style.getPropertyValue("--ripple-y")).toBe("");
++    });
++});
+diff --git a/client/src/ripple/ripple.ts b/client/src/ripple/ripple.ts
+new file mode 100644
+index 0000000..3d8981c
+--- /dev/null
++++ b/client/src/ripple/ripple.ts
+@@ -0,0 +1,239 @@
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ *
++ * Adapted from material-web's labs/gb ripple (components/ripple/ripple.ts).
++ * The original sets up one element at a time through a Lit directive; this
++ * port installs a single delegated handler on the document so the ripple
++ * drives the app's existing DOM. The matching styles live in ripple.scss,
++ * copied from labs/gb.
++ */
++
++const MINIMUM_PRESS_MS = 225;
++
++/** Classes from labs/gb's ripple. */
++const RIPPLE_CLASS = "ripple";
++const ACTIVE_CLASS = "mochi-md-active";
++
++/**
++ * Interactive elements the global handler ripples: the app's native
++ * controls (its tabs are plain <button class="tab-btn">), links, form
++ * labels, and ARIA widgets. `.ripple` opts any other element in, as in
++ * labs/gb.
++ */
++export const RIPPLE_TARGET_SELECTOR = [
++    "[data-ripple-action]",
++    "button",
++    "a[href]",
++    "label",
++    "select",
++    "input[type=checkbox]",
++    "input[type=radio]",
++    "input[type=range]",
++    '[role="button"]',
++    '[role="tab"]',
++].join(", ");
++
++// Same check as labs/gb's isDisabled (labs/aria/pseudo-classes.ts).
++const DISABLED_SELECTOR =
++    ".disabled,:disabled,:state(disabled),[disabled],[aria-disabled=true]";
++
++function isDisabled(element: Element): boolean {
++    return element.matches(DISABLED_SELECTOR);
++}
++
++let ripplePropertiesRegistered = false;
++
++function registerRippleProperties(): void {
++    if (ripplePropertiesRegistered) {
++        return;
++    }
++
++    const properties: Array<[string, string]> = [
++        ["--ripple-scale", "0%"],
++        ["--ripple-hover-opacity", "0%"],
++        ["--ripple-press-opacity", "0%"],
++        ["--ripple-x", "50%"],
++        ["--ripple-y", "50%"],
++    ];
++
++    try {
++        for (const [name, initialValue] of properties) {
++            CSS.registerProperty({
++                name,
++                syntax: "<percentage>",
++                inherits: false,
++                initialValue,
++            });
++        }
++    } catch {
++        // Ignore errors if the properties are already registered.
++    } finally {
++        ripplePropertiesRegistered = true;
++    }
++}
++
++// One pending press per rippled element. The two fields record
++// whether the active class is the handler's own: the app marks
++// selected tabs with the same class, and a press must not remove
++// the app's class when it ends.
++interface Press {
++    timeout: ReturnType<typeof setTimeout>;
++    addedActiveClass: boolean;
++    classNameAfterPress: string;
++}
++
++const presses = new WeakMap<HTMLElement, Press>();
++
++function activateRipple(ripple: HTMLElement): void {
++    // If the ripple is already active, restart the current press animation.
++    if (
++        ripple.classList.contains(ACTIVE_CLASS) &&
++        typeof ripple.getAnimations === "function"
++    ) {
++        const pressAnimation = ripple
++            .getAnimations()
++            .find(
++                (animation) =>
++                    (animation as Partial<CSSAnimation>).animationName ===
++                    "ripple-press",
++            );
++        pressAnimation?.cancel();
++        pressAnimation?.play();
++    }
++
++    // The first activation of a press cycle decides ownership.
++    const addedActiveClass =
++        presses.get(ripple)?.addedActiveClass ??
++        !ripple.classList.contains(ACTIVE_CLASS);
++
++    // Emulate the `:active` class for a minimum press duration to show the
++    // ripple effect on short clicks.
++    ripple.classList.add(ACTIVE_CLASS);
++    const classNameAfterPress = ripple.className;
++    clearTimeout(presses.get(ripple)?.timeout);
++    presses.set(ripple, {
++        addedActiveClass,
++        classNameAfterPress,
++        timeout: setTimeout(() => {
++            presses.delete(ripple);
++            if (!addedActiveClass) {
++                return;
++            }
++            // The app rewrote the class list and kept the class.
++            if (
++                ripple.className !== classNameAfterPress &&
++                ripple.classList.contains(ACTIVE_CLASS)
++            ) {
++                return;
++            }
++            ripple.classList.remove(ACTIVE_CLASS);
++        }, MINIMUM_PRESS_MS),
++    });
++}
++
++function rippleTarget(event: Event): HTMLElement | null {
++    if (!(event.target instanceof Element)) {
++        return null;
++    }
++    let target = event.target.closest<HTMLElement>(RIPPLE_TARGET_SELECTOR);
++    // A press on a <label> activates its control, so ripple the control
++    // when it is itself a ripple target: a press on a switch row's text
++    // must ripple the switch, not wash the label's whole row with the
++    // press gradient.
++    if (event.target.closest("md-gb-button, md-gb-button-group, md-gb-icon-button")) {
++        return null;
++    }
++    if (target instanceof HTMLLabelElement) {
++        const control = target.control;
++        target = control?.matches(RIPPLE_TARGET_SELECTOR) ? control as HTMLElement : null;
++    }
++    if (target?.matches("a[data-static-chip]")) return null;
++    const chip = target?.querySelector<HTMLElement>(".chip[data-actionable-chip]");
++    if (chip && chip.contains(event.target)) target = chip;
++
++    // A disabled element does not ripple. This also drops the ripple when
++    // the element stops matching, mirroring labs/gb's isRippleDisabled.
++    if (!target || isDisabled(target)) {
++        return null;
++    }
++    return target;
++}
++
++let installed = false;
++
++/** Installs the global ripple handler. Safe to call more than once. */
++export function initRipple(): void {
++    if (installed) {
++        return;
++    }
++    installed = true;
++
++    registerRippleProperties();
++
++    // Add the ripple class ahead of any press so the CSS hover state
++    // (labs/gb styles `.ripple:hover`) applies from the first hover, the
++    // way it does on components that always carry the class.
++    document.addEventListener("pointerover", (event) => {
++        rippleTarget(event)?.classList.add(RIPPLE_CLASS);
++    });
++
++    document.addEventListener("pointerdown", (event) => {
++        const target = rippleTarget(event);
++        if (!target) {
++            return;
++        }
++
++        target.classList.add(RIPPLE_CLASS);
++
++        // Set ripple position to the pointer position. A press that was
++        // redirected from a label can land outside the control's rect;
++        // clamp it to the element so the disc starts on the control.
++        const rect = target.getBoundingClientRect();
++        const x = Math.min(
++            1,
++            Math.max(0, (event.clientX - rect.x) / rect.width),
++        );
++        const y = Math.min(
++            1,
++            Math.max(0, (event.clientY - rect.y) / rect.height),
++        );
++        target.style.setProperty("--ripple-x", `${x * 100}%`);
++        target.style.setProperty("--ripple-y", `${y * 100}%`);
++
++        activateRipple(target);
++    });
++
++    document.addEventListener("keydown", (event) => {
++        if (!(event.target instanceof Element)) {
++            return;
++        }
++        const target = event.target.closest<HTMLElement>(
++            RIPPLE_TARGET_SELECTOR,
++        );
++        if (!target) {
++            return;
++        }
++
++        // Reset ripple pointer position when a key is pressed.
++        target.style.removeProperty("--ripple-x");
++        target.style.removeProperty("--ripple-y");
++    });
++
++    document.addEventListener("click", (event) => {
++        // A UIEvent.detail click count of 0 indicates the click was not
++        // triggered by a pointer. Show the ripple press effect for these
++        // clicks as well.
++        if (event.detail !== 0) {
++            return;
++        }
++        const target = rippleTarget(event);
++        if (!target) {
++            return;
++        }
++
++        target.classList.add(RIPPLE_CLASS);
++        activateRipple(target);
++    });
++}
+-- 
+2.47.3
+

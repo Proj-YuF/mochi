@@ -1,0 +1,73 @@
+From d7e78ec8a1fc3309bfd4e937e0a96e0937e87ed5 Mon Sep 17 00:00:00 2001
+From: Mochi <mochi@localhost>
+Date: Wed, 9 Dec 2026 20:40:10 -0500
+Subject: [PATCH] [Upstream] Support keyboard navigation in the viewer toolbar
+
+---
+ .../fullscreen-view/FullscreenView.test.ts    | 12 ++++++++++++
+ .../fullscreen-view/FullscreenView.vue        | 19 +++++++++++++++++++
+ 2 files changed, 31 insertions(+)
+
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 67b84cb..d2ce2e4 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -116,6 +116,18 @@ describe("FullscreenView", () => {
+         vi.useRealTimers();
+     });
+ 
++    it("moves focus through enabled toolbar actions without navigating posts", async () => {
++        await setupPosts(3);
++        const view = mountView(0, false);
++        document.body.appendChild(view.element);
++        const content = view.get<HTMLButtonElement>('button[title="view content"]').element;
++        const tags = view.get<HTMLButtonElement>('button[title="view tags"]').element;
++        content.focus();
++        content.dispatchEvent(new KeyboardEvent("keydown", { key: "ArrowRight", bubbles: true }));
++        expect(document.activeElement).toBe(tags);
++        expect(store.fullscreenPostIndex).toBe(0);
++    });
++
+     it("renders content tab by default and switches to info tab on button click", async () => {
+         await setupPosts(3);
+         const wrapper = mountView(0);
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index b929849..e1089ea 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -94,6 +94,22 @@ function close() {
+ }
+ 
+ function onKeyDown(e: KeyboardEvent) {
++    const target = e.target instanceof HTMLElement ? e.target : null;
++    const toolbar = target?.closest<HTMLElement>(".tab-menu");
++    if (toolbar && e.key.startsWith("Arrow")) {
++        const vertical = store.settings.fullscreenViewMenuRotate;
++        const step = vertical
++            ? e.key === "ArrowUp" ? 1 : e.key === "ArrowDown" ? -1 : 0
++            : e.key === "ArrowRight" ? 1 : e.key === "ArrowLeft" ? -1 : 0;
++        if (step) {
++            const controls = Array.from(toolbar.querySelectorAll<HTMLElement>("button:not(:disabled), a[href]"));
++            const index = controls.indexOf(target as HTMLElement);
++            controls[index + step]?.focus();
++        }
++        e.preventDefault();
++        e.stopPropagation();
++        return;
++    }
+     let caught = false;
+ 
+     if (e.key === "Escape") {
+@@ -240,6 +256,9 @@ onUnmounted(() => {
+ 
+             <footer
+                 class="tab-menu"
++                role="toolbar"
++                aria-label="Post actions"
++                :aria-orientation="store.settings.fullscreenViewMenuRotate ? 'vertical' : 'horizontal'"
+                 :class="{ flipped: store.settings.fullscreenViewMenuRotate }"
+                 :style="
+                     menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
+-- 
+2.47.3
+

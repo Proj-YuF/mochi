@@ -1,0 +1,391 @@
+From fff859af9c69fc999a5df57a1d6e285b86e67b0a Mon Sep 17 00:00:00 2001
+From: Mochi <mochi@localhost>
+Date: Wed, 9 Dec 2026 20:44:06 -0500
+Subject: [PATCH] [Mochi] Persist local content preferences
+
+---
+ client/src/App.vue              | 107 +++++++++++++-------------------
+ client/src/router.test.ts       |   7 ++-
+ client/src/searchable-route.ts  |   5 +-
+ client/src/store-policy.test.ts |  61 ++++++++++++++++++
+ client/src/store.ts             |  83 +++++++++++++++++++++++++
+ 5 files changed, 193 insertions(+), 70 deletions(-)
+ create mode 100644 client/src/store-policy.test.ts
+
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 082f109..60472a0 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -1,6 +1,5 @@
+ <script setup lang="ts">
+ import {
+-    computed,
+     onMounted,
+     onUnmounted,
+     provide,
+@@ -13,7 +12,6 @@ import { RouterView, useRoute } from "vue-router";
+ import Sidebar from "@/components/sidebar/Sidebar.vue";
+ import store from "@/store";
+ import Banner from "./components/Banner.vue";
+-import ContentWarning from "./components/ContentWarning.vue";
+ import FeedbackModal from "./components/FeedbackModal.vue";
+ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+ import LoadingResults from "./components/LoadingResults.vue";
+@@ -39,17 +37,6 @@ watch(
+     { flush: "post" },
+ );
+ 
+-const hasConsented = computed(() => {
+-    if (store.settings.consented) {
+-        return true;
+-    }
+-
+-    // Don't show consent modal for search engine crawlers
+-    const crawlers = /Googlebot|Bingbot|DuckDuckbot/;
+-    const isCrawler = crawlers.exec(navigator.userAgent) !== null;
+-    return isCrawler;
+-});
+-
+ const route = useRoute();
+ 
+ watch(
+@@ -90,60 +77,54 @@ onUnmounted(() =>
+ 
+ <template>
+     <div class="app-outer">
+-        <Transition v-if="!hasConsented" name="transition">
+-            <ContentWarning />
+-        </Transition>
+-
+-        <template v-else>
+-            <!-- banners go here -->
+-
+-            <div
+-                class="app"
++        <!-- banners go here -->
++
++        <div
++            class="app"
++            :class="{
++                'sidebar-closed': store.settings.sidebarClosed,
++                'sidebar-open': !store.settings.sidebarClosed,
++            }"
++        >
++            <Transition>
++                <Toast
++                    v-if="store.toast.msg.length > 0"
++                    :kind="store.toast.type"
++                    @dismiss="store.toast.msg = ''"
++                    >{{ store.toast.msg }}</Toast
++                >
++            </Transition>
++
++            <FullscreenView
++                v-if="store.fullscreenPostIndex !== null"
++                :postIndex="store.fullscreenPostIndex"
++                :pushExtraRoute="!store.viewingSinglePost"
++            />
++            <Sidebar />
++            <ChipMenu />
++            <main
++                id="scroll-container"
++                ref="main"
++                tabindex="-1"
+                 :class="{
+-                    'sidebar-closed': store.settings.sidebarClosed,
+-                    'sidebar-open': !store.settings.sidebarClosed,
++                    'prevent-pull-to-refresh':
++                        store.userIsSwipingToChangePage,
++                    'hide-overflow':
++                        store.fetchingPosts ||
++                        store.userIsSwipingToChangePage,
+                 }"
+             >
+-                <Transition>
+-                    <Toast
+-                        v-if="store.toast.msg.length > 0"
+-                        :kind="store.toast.type"
+-                        @dismiss="store.toast.msg = ''"
+-                        >{{ store.toast.msg }}</Toast
+-                    >
+-                </Transition>
+-
+-                <FullscreenView
+-                    v-if="store.fullscreenPostIndex !== null"
+-                    :postIndex="store.fullscreenPostIndex"
+-                    :pushExtraRoute="!store.viewingSinglePost"
++                <LoadingResults v-if="store.fetchingPosts" />
++                <RouterView />
++            </main>
++
++            <Teleport to="body">
++                <FeedbackModal
++                    v-if="showFeedbackModal"
++                    @close="showFeedbackModal = false"
+                 />
+-                <Sidebar />
+-                <ChipMenu />
+-                <main
+-                    id="scroll-container"
+-                    ref="main"
+-                    tabindex="-1"
+-                    :class="{
+-                        'prevent-pull-to-refresh':
+-                            store.userIsSwipingToChangePage,
+-                        'hide-overflow':
+-                            store.fetchingPosts ||
+-                            store.userIsSwipingToChangePage,
+-                    }"
+-                >
+-                    <LoadingResults v-if="store.fetchingPosts" />
+-                    <RouterView />
+-                </main>
+-
+-                <Teleport to="body">
+-                    <FeedbackModal
+-                        v-if="showFeedbackModal"
+-                        @close="showFeedbackModal = false"
+-                    />
+-                </Teleport>
+-            </div>
+-        </template>
++            </Teleport>
++        </div>
+     </div>
+ </template>
+ 
+diff --git a/client/src/router.test.ts b/client/src/router.test.ts
+index 296674f..262f203 100644
+--- a/client/src/router.test.ts
++++ b/client/src/router.test.ts
+@@ -74,8 +74,9 @@ describe("router", () => {
+         expect(postUrl).toContain("q=-cat");
+     });
+ 
+-    it("skips the search when settings.consented is false", async () => {
++    it("searches even when the legacy consent setting is false", async () => {
+         store.settings.consented = false;
++        fetchMock.mockImplementation(async (url: string) => respFor(url));
+ 
+         await router.push({
+             name: "search",
+@@ -83,8 +84,8 @@ describe("router", () => {
+         });
+ 
+         expect(router.currentRoute.value.name).toBe("search");
+-        expect(fetchMock).not.toHaveBeenCalled();
+-        expect(store.hasSearched).toBe(false);
++        expect(fetchMock).toHaveBeenCalled();
++        expect(store.hasSearched).toBe(true);
+     });
+ 
+     it("overwrites the stored query only when the URL query changed", async () => {
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index 928b694..76d8e13 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -259,10 +259,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         to: RouteLocationNormalized,
+         from: RouteLocationNormalized,
+     ): Promise<RouteLocationRaw | undefined> {
+-        if (!ctx.settings().consented) {
+-            return;
+-        }
+-
+         const page = parseInt(to.params.page as string, 10);
+         let rawQuery: string[];
+ 
+@@ -300,6 +296,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         } finally {
+             ctx.setJustClickedSearchButton(false);
+         }
++        return undefined;
+     }
+ 
+     return Object.assign(state, {
+diff --git a/client/src/store-policy.test.ts b/client/src/store-policy.test.ts
+new file mode 100644
+index 0000000..65cf81c
+--- /dev/null
++++ b/client/src/store-policy.test.ts
+@@ -0,0 +1,61 @@
++import { beforeEach, describe, expect, it } from "vitest";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++
++describe("local content preferences", () => {
++    beforeEach(() => resetStore());
++
++    it("defaults to general with controversial exclusions enabled", () => {
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++    });
++
++    it("migrates a recorded legacy guest choice without widening it", () => {
++        localStorage.setItem("consented", "true");
++        localStorage.setItem(
++            "blacklist",
++            JSON.stringify([makeTag("rating:questionable")]),
++        );
++        store.loadSettings();
++        expect(store.contentPolicy.rating).toBe("sensitive");
++        expect(store.contentPolicy.controversial).toBe(true);
++    });
++
++    it("does not infer a choice from an unrecorded or malformed legacy blacklist", () => {
++        localStorage.setItem("consented", "true");
++        localStorage.setItem("blacklist", JSON.stringify([null]));
++        store.loadContentPolicy();
++        expect(store.contentPolicy.rating).toBe("general");
++    });
++
++    it("treats a legacy empty blacklist as ambiguous", () => {
++        localStorage.setItem("consented", "true");
++        localStorage.setItem("blacklist", "[]");
++        store.loadContentPolicy();
++        expect(store.contentPolicy.rating).toBe("general");
++    });
++
++    it("saves and reloads a local choice independently of account data", () => {
++        store.saveContentPolicy({ rating: "explicit", controversial: false });
++        store.contentPolicy = { rating: "general", controversial: true };
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "explicit",
++            controversial: false,
++        });
++    });
++
++    it("resolves guest exclusions while account data is absent and denies malformed exclusions", () => {
++        store.loadContentPolicy();
++        store.settings.blacklist = [makeTag("cat")];
++        store.account = { username: "a" };
++        expect(store.contentExclusions()?.map((tag) => tag.name)).toContain(
++            "cat",
++        );
++        store.settings.blacklist = null as unknown as Tag[];
++        expect(store.contentExclusions()).toBeNull();
++    });
++});
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 42a965f..73d8195 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1,6 +1,7 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+ import type { RouteLocation } from "vue-router";
+ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
++import { effectiveExclusions, legacyRating, ratings } from "./content-policy";
+ import { router } from "./router";
+ import {
+     SearchQuery,
+@@ -107,7 +108,15 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+ 
+ export type ColumnSizing = "fixed" | "dynamic";
+ 
++export type ContentPolicy = { rating: Rating; controversial: boolean };
++
++const CONTENT_POLICY_KEY = "contentPolicy";
++
+ type Store = {
++    contentPolicy: ContentPolicy;
++    loadContentPolicy(): void;
++    saveContentPolicy(policy: ContentPolicy): void;
++    contentExclusions(): Tag[] | null;
+     account: {
+         username: string;
+         data?: AccountData;
+@@ -276,6 +285,79 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+ const store = reactive<Store>({
+     account: JSON.parse(localStorage.getItem("account") || "null"),
+     fetchingAccountData: false,
++    contentPolicy: { rating: "general", controversial: true },
++    loadContentPolicy() {
++        let policy: ContentPolicy = { rating: "general", controversial: true };
++        try {
++            const raw = localStorage.getItem(CONTENT_POLICY_KEY);
++            if (raw !== null) {
++                const saved = JSON.parse(raw);
++                if (
++                    saved &&
++                    ratings.includes(saved.rating) &&
++                    typeof saved.controversial === "boolean"
++                ) {
++                    policy = {
++                        rating: saved.rating,
++                        controversial: saved.controversial,
++                    };
++                }
++            } else if (
++                !this.account &&
++                localStorage.getItem("consented") === "true"
++            ) {
++                const legacy = JSON.parse(
++                    localStorage.getItem("blacklist") || "null",
++                );
++                if (
++                    Array.isArray(legacy) &&
++                    legacy.every(
++                        (tag) => tag && typeof tag.name === "string",
++                    ) &&
++                    legacy.some((tag) =>
++                        ratings.some(
++                            (rating) => tag.name === `rating:${rating}`,
++                        ),
++                    )
++                ) {
++                    policy.rating = legacyRating(true, legacy);
++                }
++            }
++        } catch {
++            // Invalid or inaccessible data retains the restrictive defaults.
++        }
++        this.contentPolicy = policy;
++        try {
++            localStorage.setItem(CONTENT_POLICY_KEY, JSON.stringify(policy));
++        } catch {
++            // The defaults still apply for this session.
++        }
++    },
++    saveContentPolicy(policy) {
++        if (
++            !ratings.includes(policy.rating) ||
++            typeof policy.controversial !== "boolean"
++        ) {
++            throw new Error("Invalid content preferences");
++        }
++        localStorage.setItem(CONTENT_POLICY_KEY, JSON.stringify(policy));
++        this.contentPolicy = { ...policy };
++    },
++    contentExclusions() {
++        const manual = this.account?.data
++            ? this.account.data.blacklist
++            : this.settings.blacklist;
++        if (
++            !Array.isArray(manual) ||
++            !manual.every((tag) => tag && typeof tag.name === "string")
++        )
++            return null;
++        return effectiveExclusions(
++            this.contentPolicy.rating,
++            this.contentPolicy.controversial,
++            manual,
++        );
++    },
+     missingUrls: new Set(),
+ 
+     async login(username: string, password: string): Promise<void> {
+@@ -666,6 +748,7 @@ const store = reactive<Store>({
+     },
+ 
+     loadSettings() {
++        this.loadContentPolicy();
+         for (const _k in this.settings) {
+             const k = _k as keyof typeof this.settings as string;
+ 
+-- 
+2.47.3
+

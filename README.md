@@ -7,6 +7,14 @@ full commit SHA, cloned at build time into an ephemeral tree, and the
 theme is carried entirely as an ordered series of patches under
 `patches/`, grouped by the upstream they apply to.
 
+Patch subjects use one of three prefixes.
+
+- `[Upstream]` — Fixes and accessibility improvements that apply directly to Booruview.
+- `[Mochi]` — Mochi-specific changes that work independently of Material 3.
+- `[M3]` — Material 3 foundations, styling, and features that rely on them.
+
+Fold a follow-up correction into the patch that introduced the change. Keep each patch focused on a change that can be reviewed and built on its own place in the queue.
+
 ## Build
 
 Requires `git`, `just`, and `pnpm`.

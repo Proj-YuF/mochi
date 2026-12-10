@@ -1,0 +1,439 @@
+From 8848d31e449f9c7bfbfa6af0ec65bb4e42ce6b2e Mon Sep 17 00:00:00 2001
+From: Mochi <mochi@localhost>
+Date: Wed, 9 Dec 2026 20:43:01 -0500
+Subject: [PATCH] [Upstream] Improve search and sidebar accessibility
+
+---
+ client/src/components/Collapsable.vue         |  4 +-
+ .../src/components/search/QuickTagsButton.vue |  2 +
+ .../components/search/SearchFooterButtons.vue | 15 ++++---
+ .../src/components/search/SearchForm.test.ts  |  8 ++++
+ client/src/components/search/SearchForm.vue   | 24 ++++++++---
+ client/src/components/sidebar/Sidebar.vue     | 42 ++++++++-----------
+ .../components/sidebar/footer/SettingsTab.vue | 26 ++++++------
+ .../sidebar/footer/SidebarFooter.vue          |  1 +
+ .../src/components/sidebar/main/RecentTab.vue | 15 ++++---
+ .../src/components/sidebar/main/SavedTab.vue  | 15 ++++---
+ 10 files changed, 91 insertions(+), 61 deletions(-)
+
+diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
+index d4dbf21..81b448e 100644
+--- a/client/src/components/Collapsable.vue
++++ b/client/src/components/Collapsable.vue
+@@ -17,13 +17,13 @@ const show = ref(defaultOpen);
+ </script>
+ 
+ <template>
+-    <button v-if="button" class="btn-primary btn-rounded" @click="show = !show">
++    <button v-if="button" class="btn-primary btn-rounded" :aria-expanded="show" @click="show = !show">
+         <IconCaretUpFill v-if="show" class="bi" />
+         <IconCaretDownFill v-else class="bi" />
+ 
+         {{ text }}
+     </button>
+-    <button v-else class="btn-unstyled" @click="show = !show">
++    <button v-else class="btn-unstyled" :aria-expanded="show" @click="show = !show">
+         <IconCaretDownFill v-if="show" class="bi" />
+         <IconCaretRightFill v-else class="bi" />
+ 
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index c655b3f..99737c2 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -90,6 +90,8 @@ const sortedFavTags = computed<TagChip[]>(() => {
+     <button
+         ref="button"
+         class="btn-quick-tags btn-primary"
++        aria-label="Quick tags"
++        :aria-expanded="open"
+         @click="open = !open"
+     >
+         <IconCaretUpFill v-if="open" class="bi" />
+diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
+index 7956c23..1be5cb5 100644
+--- a/client/src/components/search/SearchFooterButtons.vue
++++ b/client/src/components/search/SearchFooterButtons.vue
+@@ -15,6 +15,7 @@ const isSaved = computed(() => {
+ 
+ function clearTags() {
+     store.query.clear();
++    store.onFocusSearchInput.dispatchEvent(new Event("focus_search_input"));
+ }
+ 
+ function saveSearch() {
+@@ -36,14 +37,12 @@ function unsaveSearch() {
+         <button title="clear tags" @click="clearTags()">
+             <IconEraserFill class="bi" />
+         </button>
+-        <template v-if="store.canSaveSearches">
+-            <button v-if="!isSaved" title="save search" @click="saveSearch()">
+-                <IconBookmark class="bi" />
+-            </button>
+-            <button v-else title="unsave search" @click="unsaveSearch()">
+-                <IconBookmarkFill class="bi" />
+-            </button>
+-        </template>
++        <button v-if="store.canSaveSearches"
++            :title="isSaved ? 'unsave search' : 'save search'"
++            @click="isSaved ? unsaveSearch() : saveSearch()">
++            <IconBookmarkFill v-if="isSaved" class="bi" />
++            <IconBookmark v-else class="bi" />
++        </button>
+     </div>
+ </template>
+ 
+diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
+index e688e11..7762cac 100644
+--- a/client/src/components/search/SearchForm.test.ts
++++ b/client/src/components/search/SearchForm.test.ts
+@@ -242,6 +242,14 @@ describe("SearchForm keyboard navigation", () => {
+         ).toBe(1);
+     });
+ 
++    it("allows Tab to leave the search input", async () => {
++        const wrapper = mountForm();
++        const input = wrapper.get("input").element;
++        const event = new KeyboardEvent("keydown", { key: "Tab", bubbles: true, cancelable: true });
++        input.dispatchEvent(event);
++        expect(event.defaultPrevented).toBe(false);
++    });
++
+     it("tab autocompletes the selected suggestion into the input", async () => {
+         const wrapper = mountForm();
+         await loadSuggestions(wrapper);
+diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
+index ca8d737..2601540 100644
+--- a/client/src/components/search/SearchForm.vue
++++ b/client/src/components/search/SearchForm.vue
+@@ -158,6 +158,15 @@ const smartSuggestionValue = computed(() => {
+     return inputVal.value.slice(start, end);
+ });
+ 
++function onSuggestionKey(e: KeyboardEvent) {
++    if (!(e.target instanceof HTMLElement) || !e.target.closest(".suggestions")) return;
++    e.preventDefault();
++    if (e.key === "Enter") onSubmit();
++    else if (e.key === "ArrowUp") changeSelection(-1);
++    else if (e.key === "ArrowDown") changeSelection(1);
++    else if (e.key === "Escape") showSuggestions.value = false;
++}
++
+ function autoComplete() {
+     if (suggestions.value.length === 0 || inputRef.value === null) {
+         return;
+@@ -302,11 +311,10 @@ onUnmounted(() => {
+ <template>
+     <div
+         class="container"
+-        @keydown.enter.prevent="onSubmit()"
+-        @keydown.tab.prevent="autoComplete()"
+-        @keydown.up.prevent="changeSelection(-1)"
+-        @keydown.down.prevent="changeSelection(1)"
+-        @keydown.esc.prevent="showSuggestions = false"
++        @keydown.enter="onSuggestionKey"
++        @keydown.up="onSuggestionKey"
++        @keydown.down="onSuggestionKey"
++        @keydown.esc="onSuggestionKey"
+         ref="container"
+     >
+         <div class="input-container">
+@@ -314,8 +322,14 @@ onUnmounted(() => {
+                 class="text-input remove-border rounded-start"
+                 type="text"
+                 ref="input"
++                aria-label="Search tags"
+                 placeholder="e.g: blue sky"
+                 :value="inputVal"
++                @keydown.enter.prevent="onSubmit()"
++                @keydown.tab="!$event.shiftKey && autoComplete()"
++                @keydown.up.prevent="changeSelection(-1)"
++                @keydown.down.prevent="changeSelection(1)"
++                @keydown.esc.prevent="showSuggestions = false"
+                 @input="onInput"
+                 @focus="
+                     selectedIndex = -1;
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 3a9be0f..948e836 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -21,36 +21,33 @@ import SidebarMain from "./main/SidebarMain.vue";
+                     store.saveSettings();
+                 "
+                 title="toggle sidebar"
++                :aria-expanded="!store.settings.sidebarClosed"
++                aria-controls="sidebar-content"
+             >
+                 <IconList class="bi" />
+             </button>
+ 
+             <div class="spacing"></div>
+ 
+-            <RouterLink :to="store.lastSearchRoute || { name: 'landing' }">
+-                <button class="btn-sidebar btn-nav" title="view search results">
+-                    <IconSearch class="bi" />
+-                </button>
++            <RouterLink
++                class="btn-sidebar btn-nav"
++                title="view search results"
++                aria-label="view search results"
++                :to="store.lastSearchRoute || { name: 'landing' }"
++            >
++                <IconSearch class="bi" />
+             </RouterLink>
+             <RouterLink
+-                :to="
+-                    store.routes.favorites.lastRoute || {
+-                        name: 'favorites',
+-                        params: { page: '1' },
+-                    }
+-                "
++                class="btn-sidebar btn-nav"
++                title="view favorites"
++                aria-label="view favorites"
++                :to="store.routes.favorites.lastRoute || { name: 'favorites', params: { page: '1' } }"
+             >
+-                <button
+-                    class="btn-sidebar btn-nav"
+-                    title="view favorites"
+-                    ref="favorites-btn"
+-                >
+-                    <IconHeart class="bi" />
+-                </button>
++                <IconHeart class="bi" />
+             </RouterLink>
+         </div>
+ 
+-        <div class="content" v-show="!store.settings.sidebarClosed">
++        <div id="sidebar-content" class="content" v-show="!store.settings.sidebarClosed">
+             <SidebarMain />
+             <SidebarFooter />
+         </div>
+@@ -114,12 +111,8 @@ $sidebar-btn-width: 60px;
+     }
+ 
+     .router-link-active {
+-        .btn-sidebar {
+-            color: $color-primary-light;
+-            filter: drop-shadow(
+-                0 0 5px transparentize($color-primary-light, 0.6)
+-            );
+-        }
++        color: $color-primary-light;
++        filter: drop-shadow(0 0 5px transparentize($color-primary-light, 0.6));
+     }
+ }
+ 
+@@ -127,6 +120,7 @@ $sidebar-btn-width: 60px;
+     background: none;
+     border: none;
+     cursor: pointer;
++    display: inline-block;
+     font-size: 0;
+     width: 60px;
+     height: 60px;
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index 4fded15..75da027 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -320,9 +320,9 @@ function importData() {
+         <h2>layout</h2>
+ 
+         <div class="input-group">
+-            <label># of columns</label>
++            <label for="columns"># of columns</label>
+             <div class="input-container">
+-                <select
++                <select id="columns"
+                     :value="store.settings.columnSizing"
+                     @change="onChangeColSizing"
+                 >
+@@ -337,9 +337,9 @@ function importData() {
+         </div>
+ 
+         <div class="input-group" v-if="store.settings.columnSizing === 'fixed'">
+-            <label>column count</label>
++            <label for="column-count">column count</label>
+             <div class="input-container">
+-                <input
++                <input id="column-count"
+                     type="range"
+                     min="1"
+                     max="20"
+@@ -355,9 +355,9 @@ function importData() {
+             class="input-group"
+             v-if="store.settings.columnSizing === 'dynamic'"
+         >
+-            <label>max column width</label>
++            <label for="column-width">max column width</label>
+             <div class="input-container">
+-                <input
++                <input id="column-width"
+                     type="range"
+                     min="100"
+                     max="1000"
+@@ -370,9 +370,9 @@ function importData() {
+         </div>
+ 
+         <div class="input-group">
+-            <label>max post height </label>
++            <label for="post-height">max post height </label>
+             <div class="input-container">
+-                <input
++                <input id="post-height"
+                     type="range"
+                     min="100"
+                     :max="MAX_POST_HEIGHT"
+@@ -389,9 +389,9 @@ function importData() {
+         </div>
+ 
+         <div class="input-group">
+-            <label>fullscreen view menu position</label>
++            <label for="menu-position">fullscreen view menu position</label>
+             <div class="input-container">
+-                <select
++                <select id="menu-position"
+                     :value="store.settings.fullscreenViewMenuAnchor"
+                     @change="onChangeFullscreenViewMenuAnchor"
+                 >
+@@ -500,13 +500,14 @@ function importData() {
+         </p>
+ 
+         <div class="input-group">
+-            <label
++            <label for="export-code"
+                 >1. Export your data and generate a code. The code will expire
+                 after 15 minutes.</label
+             >
+             <div class="input-container text-btn-combo">
+                 <input
+                     class="text-input rounded-start"
++                    id="export-code"
+                     ref="export-code"
+                     type="text"
+                     placeholder="export to generate code"
+@@ -525,7 +526,7 @@ function importData() {
+         </div>
+ 
+         <div class="input-group">
+-            <label
++            <label for="import-code"
+                 >2. Import your data onto another device using the code
+                 generated above.</label
+             >
+@@ -533,6 +534,7 @@ function importData() {
+                 <input
+                     class="text-input rounded-start"
+                     type="text"
++                    id="import-code"
+                     placeholder="xxxx-xxxx-xxxx"
+                     v-model="importCode"
+                 />
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index c9c5cad..07f00c2 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -68,6 +68,7 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+             <button
+                 v-if="isOpen"
+                 class="tab-btn close-btn"
++                aria-label="Close sidebar panel"
+                 @click="switchTab(null)"
+             >
+                 <IconChevronDown class="bi" />
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index ac347d7..36b6ed9 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+@@ -7,6 +7,7 @@ import store from "@/store";
+ import IconTrash3 from "~icons/bi/trash3";
+ 
+ const history = store.searchHistory();
++const listRef = useTemplateRef<HTMLElement>("list");
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -23,16 +24,20 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSearchHistory([history.value[index].query.toJSONSimple()]);
++async function onDelete(index: number) {
++    await store.removeFromSearchHistory([history.value[index].query.toJSONSimple()]);
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)].focus();
++    else listRef.value?.focus();
+ }
+ </script>
+ 
+ <template>
+-    <p v-if="history.length === 0">
++    <p v-if="history.length === 0" ref="list" tabindex="-1">
+         Your recent search history will appear here.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="list" class="recent-list" tabindex="-1">
+         <div
+             class="history-entry"
+             v-for="(entry, i) of history"
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index b57e241..615643a 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, nextTick, useTemplateRef } from "vue";
+ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+@@ -9,6 +9,7 @@ import IconBookmarkFill from "~icons/bi/bookmark-fill";
+ import IconTrash3 from "~icons/bi/trash3";
+ 
+ const savedSearches = store.savedSearches();
++const listRef = useTemplateRef<HTMLElement>("list");
+ 
+ function styledTags(query: SearchQuery) {
+     return computed(() => {
+@@ -25,10 +26,14 @@ function styledTags(query: SearchQuery) {
+     });
+ }
+ 
+-function onDelete(index: number) {
+-    store.removeFromSavedSearches([
++async function onDelete(index: number) {
++    await store.removeFromSavedSearches([
+         savedSearches.value[index].query.toJSONSimple(),
+     ]);
++    await nextTick();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)].focus();
++    else listRef.value?.focus();
+ }
+ 
+ function tip() {
+@@ -37,11 +42,11 @@ function tip() {
+ </script>
+ 
+ <template>
+-    <p v-if="savedSearches.length === 0">
++    <p v-if="savedSearches.length === 0" ref="list" tabindex="-1">
+         Your saved searches will appear here. Searches can be saved with the
+         <IconBookmark class="bi" @click="tip" /> button.
+     </p>
+-    <div v-else class="recent-list">
++    <div v-else ref="list" class="recent-list" tabindex="-1">
+         <div
+             class="saved-search-entry"
+             v-for="(entry, i) of savedSearches"
+-- 
+2.47.3
+
