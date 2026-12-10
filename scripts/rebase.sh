@@ -52,7 +52,7 @@ if [ "${#patches[@]}" -eq 0 ]; then
     exit 1
 fi
 echo "rebase: applying ${#patches[@]} patch(es)"
-if ! git -C "$tree" am "${patches[@]}"; then
+if ! git -C "$tree" am --keep-non-patch "${patches[@]}"; then
     echo "rebase: the series does not apply cleanly to $new_sha" >&2
     echo "rebase: resolve the conflict in $tree, then run" >&2
     echo "rebase:   just export-patches $component $tree" >&2

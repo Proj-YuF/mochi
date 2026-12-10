@@ -32,7 +32,7 @@ Mochi is distributed as an ordered patch queue in `patches/booruview/`:
 ### Material Web requirements
 
 - **Source of truth.** Every `[M3]` patch, component, and shared style must derive its Material 3 design and interaction behavior from the project's pinned `@material/web` source, including `labs/gb`. Use the corresponding component and variant as the reference.
-- **New controls.** Use the applicable Material Web components directly, including `labs/gb` controls and the Material Web dialog for the theme picker and content preferences. Use their public APIs, slots, and supported tokens. Leave component internals intact and retain their built-in layouts, states, and micro-interactions.
+- **New controls.** Use the applicable Material Web components directly, including `labs/gb` controls and the Material Web dialog for the theme picker and content preferences. Use their public APIs, slots, and supported tokens. Leave component internals intact and retain their built-in layouts, states, and micro-interactions. The existing internal change required by the freeform hue slider is the sole exception.
 - **Existing Booruview controls.** When the spec calls for retaining a native control, port the relevant declarations and state styling from the matching Material Web SCSS into shared Mochi SCSS. Keep the upstream markup and behavior wherever styling alone is sufficient. The native viewer toolbar uses this approach.
 - **Tokens and interaction states.** Use Material Web component and system tokens for color, typography, shape, spacing, elevation, state layers, and motion wherever defined. Preserve the reference variant's applicable hover, focus, press, selected, and disabled states, plus ripple ownership, motion duration and easing, and reduced-motion behavior.
 - **Unclear details.** Read the pinned `labs/gb` implementation and its SCSS first. If a detail is still unclear, search the [official Material 3 guidelines](https://m3.material.io/) for the corresponding component or behavior. Ask the user for clarification before implementing an unresolved design choice.
@@ -47,17 +47,18 @@ Mochi is distributed as an ordered patch queue in `patches/booruview/`:
   - Default theme: **Paper / Soft** (`paper` / `soft` / `system`).
   - Persist via `localStorage` keys `mochi.seed` (`data-md-seed`), `mochi.style` (`data-md-style`, omitted for single-style/two-color presets), and `mochi.theme` (`data-theme`), applied in an inline `<head>` script before first paint to avoid FOUC.
   - Theme picker uses `md-dialog`, `md-gb-button`, `md-gb-button-group`, and `md-gb-icon-button`.
-  - No freeform hue UI/generation/recomputation and no theme-switch view transitions.
+  - Preserve the freeform hue picker and saved selections, including recomputation when mode or style changes. Do not use theme-switch view transitions.
 - **Ripple:**
   - Transient active class: `.mochi-md-active`.
   - Visuals & timing: 8% hover wash, 10% press opacity; press enters over 100 ms, releases over 375 ms; radial expansion runs for 450 ms with `cubic-bezier(0.2, 0, 0, 1)`; minimum press duration 225 ms (repeat presses restart animation and timer). Pointer presses originate at pointer position and move toward center; keyboard-originated clicks originate at center. Respect `prefers-reduced-motion`.
   - Apply only to real interactive actions: buttons, tabs, inline links, actionable images, and actionable chips.
   - Skip static chips, disabled controls, non-interactive containers/labels, and images with no tap action.
   - Retarget associated `<label>`s to their actual control; avoid duplicate ripples on nested targets or GB controls that own their own ripple.
+- **Icons:** Preserve the existing Material Symbols icon replacement.
 - **Tag chips & favorites:**
   - Semantic text/icons use `--mochi-sys-color-<type>`; outline is an OKLab mix of 20% semantic color and 80% `--md-sys-color-outline-variant`. Selected chips use semantic `-container` and `on-…-container` roles (or secondary-container roles when no semantic override applies).
   - Default corner is the small corner token (`full` corner when selected); icon gap is `--md-sys-space-100`; leading padding is `--md-sys-space-200` (`--md-sys-space-100` with a leading icon), with centered labels when no icon is present.
-  - Preserve upstream chip actions, visibility, and order (no custom grouped menu layout or reflow animations).
+  - Preserve chip actions, visibility, order, and the grouped menu layout. Do not animate chip width or reflow.
   - Favorite heart indicators use `--md-sys-color-tertiary` (and tertiary-container / on-tertiary-container roles when selected in the toolbar).
 
 ---
@@ -77,7 +78,7 @@ Mochi is distributed as an ordered patch queue in `patches/booruview/`:
   - Preserve viewer-level shortcuts outside the toolbar.
 
 ### Search
-- Preserve upstream behavior for search, reset, save, recent/saved deletion, quick tags, and suggestions.
+- Preserve upstream behavior for search, reset, save, recent/saved deletion, quick tags, and suggestions. Use a GB control for the search submit button; retain upstream markup for other controls with style-only retrofits.
 - Accessible labels: `Quick tags`, `Clear search`, `Save search` / `Unsave search`, `Remove search from history`, and `Remove saved search`.
 - Focus restoration: after deleting a recent/saved search item, move focus to the control at the removed item's index (clamped to remaining controls, or to the list if none remain).
 
@@ -101,13 +102,13 @@ Mochi is distributed as an ordered patch queue in `patches/booruview/`:
 - **Mandatory exclusion:** `real_life` (always enforced, not user-toggleable).
 - **Optional controversial preset** (managed only in the Content preferences dialog):
   - `all_the_way_through`, `guro`, `loli`, `rape`, `scat`, `shota`, `torture`, `vomit`.
-- **General-only automatic exclusions:** `guro` and `scat` (dropped at `Sensitive` or above unless the controversial preset is enabled).
-- Hide policy-managed tags from manual exclusion editing; keep manual exclusions in force.
+- The preset applies independently of normal manual exclusions. When enabled, all eight tags are enforced by the preset and individual editing is unavailable for them; when disabled, they can be excluded individually through the normal upstream interface. Preserve existing manual exclusions without extra migration UI.
+- The mandatory `real_life` exclusion is not user-editable. Legacy rating exclusions are mapped to the local cap and no longer override it locally.
 
 ### Storage & Enforcement
 - Store rating cap and controversial preset toggle locally in the browser (`localStorage`).
 - Keep normal account/guest exclusions using upstream's resolution and editing interface (no Mochi-only account API fields or prompt-version state).
-- If effective preferences genuinely cannot be resolved, deny all post display.
+- Resolve account and guest exclusions using upstream behavior.
 - Enforce across search results, cached pages, favorites, direct posts, thumbnails, and the open viewer:
   - Close an open viewer immediately if its post becomes excluded.
   - Keep favorites stored so they can reappear if preferences change.

@@ -1,0 +1,1048 @@
+From eb30312cd607e78beca9e5212f415d271e6b4c29 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 12:55:46 -0500
+Subject: [PATCH] [Mochi] Enforce locally stored content preferences
+
+Assisted-By: OpenAI, Meta
+---
+ client/src/App.test.ts                        |   1 -
+ client/src/App.vue                            |  18 --
+ client/src/blacklist.ts                       |  12 +
+ client/src/components/ContentWarning.test.ts  | 133 -----------
+ client/src/components/ContentWarning.vue      | 220 ------------------
+ .../fullscreen-view/FullscreenView.vue        |  22 +-
+ client/src/components/search/SearchForm.vue   |  20 +-
+ client/src/content-policy.ts                  | 125 ++++++++++
+ client/src/router.test.ts                     |   7 +-
+ client/src/searchable-route.ts                |  81 +++++--
+ client/src/store.ts                           | 125 +++++++++-
+ 11 files changed, 360 insertions(+), 404 deletions(-)
+ delete mode 100644 client/src/components/ContentWarning.test.ts
+ delete mode 100644 client/src/components/ContentWarning.vue
+ create mode 100644 client/src/content-policy.ts
+
+diff --git a/client/src/App.test.ts b/client/src/App.test.ts
+index 6e50755..239543b 100644
+--- a/client/src/App.test.ts
++++ b/client/src/App.test.ts
+@@ -25,7 +25,6 @@ function mountApp() {
+     return mount(App, {
+         global: {
+             stubs: {
+-                ContentWarning: true,
+                 Sidebar: true,
+                 ChipMenu: true,
+                 FullscreenView: true,
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 72a7702..d09e815 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -13,7 +13,6 @@ import { RouterView, useRoute } from "vue-router";
+ import Sidebar from "@/components/sidebar/Sidebar.vue";
+ import store from "@/store";
+ import Banner from "./components/Banner.vue";
+-import ContentWarning from "./components/ContentWarning.vue";
+ import FeedbackModal from "./components/FeedbackModal.vue";
+ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+ import LoadingResults from "./components/LoadingResults.vue";
+@@ -39,17 +38,6 @@ watch(
+     { flush: "post" },
+ );
+ 
+-const hasConsented = computed(() => {
+-    if (store.settings.consented) {
+-        return true;
+-    }
+-
+-    // Don't show consent modal for search engine crawlers
+-    const crawlers = /Googlebot|Bingbot|DuckDuckbot/;
+-    const isCrawler = crawlers.exec(navigator.userAgent) !== null;
+-    return isCrawler;
+-});
+-
+ const route = useRoute();
+ 
+ watch(
+@@ -90,11 +78,6 @@ onUnmounted(() =>
+ 
+ <template>
+     <div class="app-outer">
+-        <Transition v-if="!hasConsented" name="transition">
+-            <ContentWarning />
+-        </Transition>
+-
+-        <template v-else>
+             <!-- banners go here -->
+ 
+             <div
+@@ -143,7 +126,6 @@ onUnmounted(() =>
+                     />
+                 </Teleport>
+             </div>
+-        </template>
+     </div>
+ </template>
+ 
+diff --git a/client/src/blacklist.ts b/client/src/blacklist.ts
+index 287c549..6f2d9df 100644
+--- a/client/src/blacklist.ts
++++ b/client/src/blacklist.ts
+@@ -1,3 +1,15 @@
++export const contentRatings = [
++    "general",
++    "sensitive",
++    "questionable",
++    "explicit",
++] as const;
++export type ContentRating = (typeof contentRatings)[number];
++
++export function ratingTag(rating: ContentRating): string {
++    return `rating:${rating}`;
++}
++
+ export function defaultSFWBlacklist(): Tag[] {
+     return [
+         { name: "rating:explicit", type: "unknown", count: 0 },
+diff --git a/client/src/components/ContentWarning.test.ts b/client/src/components/ContentWarning.test.ts
+deleted file mode 100644
+index 519b8db..0000000
+--- a/client/src/components/ContentWarning.test.ts
++++ /dev/null
+@@ -1,133 +0,0 @@
+-import { mount } from "@vue/test-utils";
+-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+-import { defaultNSFWBlacklist, defaultSFWBlacklist } from "@/blacklist";
+-import ContentWarning from "@/components/ContentWarning.vue";
+-import store from "@/store";
+-
+-const push = vi.fn();
+-const route = { name: "landing", params: {} };
+-const WAIT_MS = 1800;
+-
+-vi.mock("vue-router", async (importOriginal) => {
+-    const actual = await importOriginal<typeof import("vue-router")>();
+-    return {
+-        ...actual,
+-        useRoute: () => route,
+-        useRouter: () => ({ push }),
+-    };
+-});
+-
+-describe("ContentWarning", () => {
+-    beforeEach(() => {
+-        vi.useFakeTimers();
+-        vi.setSystemTime(new Date("2024-01-15T12:00:00.000Z"));
+-        store.settings.consented = false;
+-        store.settings.blacklist = [];
+-        store.account = null;
+-        push.mockClear();
+-        route.name = "landing";
+-        route.params = {};
+-    });
+-
+-    afterEach(() => {
+-        vi.useRealTimers();
+-    });
+-
+-    it("renders initial view with both consent buttons disabled on mount", () => {
+-        const wrapper = mount(ContentWarning);
+-        const buttons = wrapper.findAll("button");
+-        expect(buttons).toHaveLength(2);
+-        for (const b of buttons) {
+-            expect((b.element as HTMLButtonElement).disabled).toBe(true);
+-        }
+-        expect(wrapper.text()).toContain("Safe For Work");
+-    });
+-
+-    it("enables buttons after the wait timer", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-        for (const b of wrapper.findAll("button")) {
+-            expect((b.element as HTMLButtonElement).disabled).toBe(false);
+-        }
+-    });
+-
+-    it("SFW flow adds default SFW blacklist, sets consented, pushes search route", async () => {
+-        route.name = "landing";
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual(defaultSFWBlacklist());
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-        expect(push).toHaveBeenCalledWith({
+-            name: "search",
+-            params: { page: 1, query: "" },
+-            force: true,
+-            replace: true,
+-        });
+-    });
+-
+-    it("NSFW flow shows blacklist step then adds default NSFW blacklist", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-red").trigger("click");
+-        await wrapper.vm.$nextTick();
+-        expect(wrapper.text()).toContain("controversial or extreme");
+-
+-        // Re-wait for the second makeUserWait timer
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual(defaultNSFWBlacklist());
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-    });
+-
+-    it("'no, don't filter anything' calls consent without adding to blacklist", async () => {
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        // Enter blacklist step
+-        await wrapper.find(".btn-red").trigger("click");
+-        await wrapper.vm.$nextTick();
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        const redBtn = wrapper.find(".btn-red");
+-        await redBtn.trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(store.settings.blacklist).toEqual([]);
+-        expect(store.settings.consented).toBe(true);
+-        expect(push).toHaveBeenCalledTimes(1);
+-    });
+-
+-    it("on search route, consent reuses route params", async () => {
+-        route.name = "search";
+-        route.params = { page: "3", query: "dog" };
+-        const wrapper = mount(ContentWarning);
+-        vi.advanceTimersByTime(WAIT_MS);
+-        await wrapper.vm.$nextTick();
+-
+-        await wrapper.find(".btn-green").trigger("click");
+-        await vi.dynamicImportSettled();
+-
+-        expect(push).toHaveBeenCalledWith({
+-            name: "search",
+-            params: { page: "3", query: "dog" },
+-            force: true,
+-            replace: true,
+-        });
+-    });
+-});
+diff --git a/client/src/components/ContentWarning.vue b/client/src/components/ContentWarning.vue
+deleted file mode 100644
+index d0b8d22..0000000
+--- a/client/src/components/ContentWarning.vue
++++ /dev/null
+@@ -1,220 +0,0 @@
+-<script setup lang="ts">
+-import { onMounted, ref } from "vue";
+-import { type RouteParamsRawGeneric, useRoute, useRouter } from "vue-router";
+-import { defaultNSFWBlacklist, defaultSFWBlacklist } from "@/blacklist";
+-import store from "@/store";
+-import ScreenCover from "./ScreenCover.vue";
+-
+-const view = ref<"initial" | "nsfw-blacklist">("initial");
+-
+-const WAIT_TIME_MS = 1800;
+-const needsToWait = ref(true);
+-const router = useRouter();
+-const route = useRoute();
+-
+-// Add an artificial delay until the buttons are clickable to prevent users from
+-// accidentally clicking past the consent or accidentally double click.
+-function makeUserWait() {
+-    needsToWait.value = true;
+-    setTimeout(() => {
+-        needsToWait.value = false;
+-    }, WAIT_TIME_MS);
+-}
+-
+-onMounted(makeUserWait);
+-
+-function consent() {
+-    store.settings.consented = true;
+-    store.saveSettings();
+-
+-    // Auto search doesn't trigger on page load if the user hasn't consented.
+-    // Trigger it once they consent
+-    let params: RouteParamsRawGeneric;
+-
+-    if (route.name === "search") {
+-        params = route.params;
+-    } else {
+-        params = { page: 1, query: "" };
+-    }
+-
+-    router.push({
+-        name: "search",
+-        params,
+-        force: true,
+-        replace: true,
+-    });
+-}
+-
+-function showBlacklistOptions() {
+-    view.value = "nsfw-blacklist";
+-    makeUserWait();
+-}
+-
+-function consentSFW() {
+-    store.addToBlacklist(defaultSFWBlacklist());
+-    consent();
+-}
+-
+-function consentNSFWWithBlacklist() {
+-    store.addToBlacklist(defaultNSFWBlacklist());
+-    consent();
+-}
+-</script>
+-
+-<template>
+-    <div class="cw-container">
+-        <ScreenCover blackout />
+-        <div v-if="view === 'initial'" class="content-warning appear">
+-            <p>
+-                Booruview is an image browser for Gelbooru, an image board that
+-                hosts
+-                <span class="nsfw-warning">Not Safe For Work</span> content.
+-            </p>
+-            <p>
+-                Do you wish to only view
+-                <span class="sfw">Safe For Work</span> content?
+-            </p>
+-            <p class="btn-container">
+-                <button
+-                    class="btn-consent btn-green"
+-                    :disabled="needsToWait"
+-                    @click="consentSFW"
+-                >
+-                    only view SFW content
+-                </button>
+-                <button
+-                    class="btn-consent btn-red"
+-                    :disabled="needsToWait"
+-                    @click="showBlacklistOptions"
+-                >
+-                    view all content (18+)
+-                </button>
+-            </p>
+-        </div>
+-
+-        <div
+-            v-else-if="view === 'nsfw-blacklist'"
+-            class="content-warning appear"
+-        >
+-            <p>Some content is considered controversial or extreme.</p>
+-            <p>
+-                Do you want to use the default blacklist? You can always edit
+-                your blacklist later.
+-            </p>
+-            <p class="btn-container">
+-                <button
+-                    class="btn-consent btn-green"
+-                    :disabled="needsToWait"
+-                    @click="consentNSFWWithBlacklist"
+-                >
+-                    yes, use default blacklist
+-                </button>
+-                <button
+-                    class="btn-consent btn-red"
+-                    :disabled="needsToWait"
+-                    @click="consent"
+-                >
+-                    no, don't filter anything
+-                </button>
+-            </p>
+-        </div>
+-    </div>
+-</template>
+-
+-<style lang="scss" scoped>
+-@import "@/assets/buttons";
+-
+-@keyframes fade-out-anim {
+-    from {
+-        opacity: 1;
+-    }
+-    to {
+-        opacity: 0;
+-    }
+-}
+-
+-.transition-leave-active {
+-    animation: 400ms ease fade-out-anim;
+-}
+-
+-.btn-green {
+-    background-color: #70e570;
+-    color: black;
+-}
+-
+-.btn-red {
+-    background-color: #830b0b;
+-    color: white;
+-}
+-
+-.cw-container {
+-    position: fixed;
+-    top: 0;
+-    left: 0;
+-    right: 0;
+-    bottom: 0;
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    z-index: 1;
+-}
+-
+-.content-warning {
+-    padding: 0.8rem;
+-    max-width: 500px;
+-    z-index: 10;
+-}
+-
+-.nsfw-warning {
+-    font-weight: bold;
+-    color: #c00;
+-}
+-
+-.sfw {
+-    font-weight: bold;
+-    color: #0c0;
+-}
+-
+-.btn-consent {
+-    border-radius: 10px;
+-    border: none;
+-    padding: 1rem;
+-    cursor: pointer;
+-
+-    transition: opacity ease 900ms;
+-
+-    &:disabled {
+-        opacity: 0.5;
+-        cursor: not-allowed;
+-    }
+-}
+-
+-@keyframes appear-anim {
+-    from {
+-        /* HACK: fixes a ~500ms delay on page load in chrome browsers due to "paint holding". */
+-        opacity: 0.001;
+-        transform: translateY(12px);
+-    }
+-    to {
+-        opacity: 1;
+-        transform: translateY(0px);
+-    }
+-}
+-.appear {
+-    animation: 700ms ease appear-anim;
+-}
+-
+-.btn-container {
+-    display: flex;
+-    flex-direction: column;
+-    gap: 1rem;
+-    justify-content: center;
+-    max-width: 300px;
+-    margin: auto;
+-    margin-top: 3rem;
+-}
+-
+-p {
+-    text-align: center;
+-}
+-</style>
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index dbea9a5..3341518 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -1,5 +1,5 @@
+ <script setup lang="ts">
+-import { type CSSProperties, computed, onMounted, onUnmounted, ref } from "vue";
++import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
+ import { useRouter } from "vue-router";
+ import {
+     useDownloadURL,
+@@ -8,6 +8,7 @@ import {
+     usePostList,
+     useStationaryClick,
+ } from "@/composable";
++import { postAllowed } from "@/content-policy";
+ import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
+ import IconArrowLeft from "~icons/bi/arrow-left";
+ import IconArrowRight from "~icons/bi/arrow-right";
+@@ -93,6 +94,14 @@ function close() {
+     store.fullscreenPostIndex = null;
+ }
+ 
++watch(
++    () => store.contentExclusions(),
++    (exclusions) => {
++        if (!postAllowed(post.value, exclusions)) close();
++    },
++    { immediate: true, flush: "sync" },
++);
++
+ function onKeyDown(e: KeyboardEvent) {
+     let caught = false;
+ 
+@@ -141,8 +150,12 @@ async function showNextPost() {
+         await store.nextPage();
+     }
+ 
+-    // Sync; also picks up the freshly loaded page after a boundary crossing
++    if (store.fullscreenPostIndex === null) return;
+     viewPosts.value = posts.value;
++    if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
++        close();
++        return;
++    }
+     store.fullscreenPostIndex = nav.index;
+ }
+ 
+@@ -156,7 +169,12 @@ async function showPrevPost() {
+         await store.prevPage();
+     }
+ 
++    if (store.fullscreenPostIndex === null) return;
+     viewPosts.value = posts.value;
++    if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
++        close();
++        return;
++    }
+     store.fullscreenPostIndex = nav.index;
+ }
+ 
+diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
+index ca8d737..df520e5 100644
+--- a/client/src/components/search/SearchForm.vue
++++ b/client/src/components/search/SearchForm.vue
+@@ -53,17 +53,21 @@ useDismiss(
+     },
+ );
+ 
+-const blacklist = store.blacklist();
+ function setSuggestions(tags: Tag[]) {
+-    // Filter out blacklist/already in search
+-    suggestions.value = tags.filter(
+-        (t) =>
+-            !store.query.isIncluded(t.name) &&
+-            !store.query.isExcluded(t.name) &&
+-            blacklist.value.findIndex((bl) => t.name === bl.name) === -1,
+-    );
++    const exclusions = store.contentExclusions();
++    suggestions.value = exclusions
++        ? tags.filter(
++              (tag) =>
++                  !store.query.isIncluded(tag.name) &&
++                  !store.query.isExcluded(tag.name) &&
++                  !exclusions.some((excluded) => tag.name === excluded.name),
++          )
++        : [];
++    if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
+ }
+ 
++watch(() => store.contentExclusions(), () => setSuggestions(suggestions.value));
++
+ function doTagSearch(query: string) {
+     if (smartSuggestionValue.value.length === 0) {
+         return;
+diff --git a/client/src/content-policy.ts b/client/src/content-policy.ts
+new file mode 100644
+index 0000000..ecfab41
+--- /dev/null
++++ b/client/src/content-policy.ts
+@@ -0,0 +1,125 @@
++import { contentRatings, defaultNSFWBlacklist, ratingTag } from "./blacklist";
++
++export const ratings: Rating[] = [...contentRatings];
++
++export type ContentPreferences = {
++    rating: Rating;
++    controversial: boolean;
++};
++
++export const mandatoryExcludedTag = "real_life";
++
++export const controversialExclusions: string[] = defaultNSFWBlacklist().map(
++    (tag) => tag.name,
++);
++
++export function isRatingTagName(name: string): boolean {
++    return contentRatings.some((rating) => name === ratingTag(rating));
++}
++
++export function isControversialTagName(name: string): boolean {
++    return controversialExclusions.includes(name);
++}
++
++// Tags the content preferences own: ratings are decided by the local
++// maximum rating, `real_life` is always excluded, and the controversial
++// preset tags are managed while the preset is enabled. Manual entries
++// for preset tags stay editable while the preset is disabled.
++export function isPolicyManaged(
++    name: string,
++    controversialEnabled: boolean,
++): boolean {
++    return (
++        isRatingTagName(name) ||
++        name === mandatoryExcludedTag ||
++        (controversialEnabled && isControversialTagName(name))
++    );
++}
++
++function validTagNames(manual: unknown): string[] | null {
++    if (!Array.isArray(manual)) {
++        return null;
++    }
++    if (
++        !manual.every(
++            (tag) => tag != null && typeof (tag as Tag).name === "string",
++        )
++    ) {
++        return null;
++    }
++    return manual.map((tag) => (tag as Tag).name);
++}
++
++// Map a legacy blacklist (which stored one `rating:<rating>` tag per
++// disallowed rating) to a maximum rating. The result never newly
++// includes a rating the legacy list excluded: it is the rating just
++// below the lowest excluded one. Unrecorded, malformed, or ambiguous
++// legacy choices (no rating tags at all) start at General.
++export function legacyRating(recorded: boolean, manual: unknown): Rating {
++    const names = validTagNames(manual);
++    if (!recorded || names == null) {
++        return "general";
++    }
++    const excluded = new Set(names);
++    if (!contentRatings.some((rating) => excluded.has(ratingTag(rating)))) {
++        return "general";
++    }
++    for (let i = 0; i < contentRatings.length; i++) {
++        if (excluded.has(ratingTag(contentRatings[i]))) {
++            return contentRatings[i - 1] ?? "general";
++        }
++    }
++    return "general";
++}
++
++// The exclusions in force: manual exclusions (with legacy rating tags
++// dropped, since the local maximum rating replaces them), the always
++// enforced `real_life`, every rating above the maximum, and the
++// controversial preset while it is enabled.
++export function effectiveExclusions(
++    cap: Rating,
++    controversialEnabled: boolean,
++    manual: readonly Tag[],
++): Tag[] {
++    const names = new Set(
++        manual.map((tag) => tag.name).filter((name) => !isRatingTagName(name)),
++    );
++    names.add(mandatoryExcludedTag);
++
++    const capIndex = ratings.indexOf(cap);
++    for (const rating of ratings.slice(capIndex < 0 ? 0 : capIndex + 1)) {
++        names.add(ratingTag(rating));
++    }
++
++    if (controversialEnabled) {
++        for (const name of controversialExclusions) {
++            names.add(name);
++        }
++    }
++
++    return Array.from(names, (name) => ({
++        name,
++        type: "unknown" as TagType,
++        count: 0,
++    }));
++}
++
++// A post may be displayed only when its rating is at or below the
++// maximum and none of its tags are excluded. Malformed posts and
++// unresolvable exclusions are denied.
++export function postAllowed(
++    post: Post | null | undefined,
++    exclusions: Tag[] | null,
++): boolean {
++    if (!exclusions || post == null) {
++        return false;
++    }
++    if (!ratings.includes(post.rating) || !Array.isArray(post.tags)) {
++        return false;
++    }
++    const names = new Set(exclusions.map((tag) => tag.name));
++    return (
++        !names.has(ratingTag(post.rating)) &&
++        !post.tags.some((tag) => names.has(tag))
++    );
++}
+diff --git a/client/src/router.test.ts b/client/src/router.test.ts
+index 296674f..c2b6dc5 100644
+--- a/client/src/router.test.ts
++++ b/client/src/router.test.ts
+@@ -74,8 +74,9 @@ describe("router", () => {
+         expect(postUrl).toContain("q=-cat");
+     });
+ 
+-    it("skips the search when settings.consented is false", async () => {
++    it("runs the search when settings.consented is false", async () => {
+         store.settings.consented = false;
++        fetchMock.mockImplementation(async (url: string) => respFor(url));
+ 
+         await router.push({
+             name: "search",
+@@ -83,8 +84,8 @@ describe("router", () => {
+         });
+ 
+         expect(router.currentRoute.value.name).toBe("search");
+-        expect(fetchMock).not.toHaveBeenCalled();
+-        expect(store.hasSearched).toBe(false);
++        expect(fetchMock).toHaveBeenCalled();
++        expect(store.hasSearched).toBe(true);
+     });
+ 
+     it("overwrites the stored query only when the URL query changed", async () => {
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index 928b694..59a3db6 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -7,6 +7,7 @@ import type {
+ } from "vue-router";
+ import { useIsMobile } from "./composable";
+ import { POSTS_PER_PAGE } from "./config";
++import { postAllowed } from "./content-policy";
+ import {
+     applySearchFilter,
+     type PostSearchFilter,
+@@ -57,7 +58,9 @@ type SearchRouteContext = {
+         sidebarClosed: boolean;
+         consented: boolean;
+     };
+-    blacklist: () => Tag[];
++    // Effective exclusions in force (manual plus content policy), or
++    // null when they genuinely cannot be resolved.
++    blacklist: () => Tag[] | null;
+     searchPosts: (
+         tags: SimpleSerializedSearchQuery,
+         page: number,
+@@ -101,8 +104,27 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         ]);
+     }
+ 
++    let cachedPolicyKey: string | null = null;
++
++    function policyKeyOf(exclusions: Tag[]): string {
++        return exclusions
++            .map((tag) => tag.name)
++            .slice()
++            .sort()
++            .join("\n");
++    }
++
+     function postsForCurrentPage(): Post[] | undefined {
+-        return ctx.cache.posts.get(state.page);
++        const posts = ctx.cache.posts.get(state.page);
++        if (!posts) {
++            return posts;
++        }
++        // Filtering on every read enforces the current exclusions on
++        // pages cached before they changed.
++        const exclusions = ctx.blacklist();
++        return exclusions
++            ? posts.filter((post) => postAllowed(post, exclusions))
++            : [];
+     }
+ 
+     function maxPage(): number {
+@@ -138,19 +160,36 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         const targetPage = page ?? state.page;
+         const sameQuery = query.equals(state.lastQuery);
+ 
+-        // Don't refetch posts we already have
+-        if (!force && sameQuery && ctx.cache.posts.has(targetPage)) {
+-            state.isFetching = false;
+-            state.page = targetPage;
+-            return;
+-        }
++        const doSearch = async () => {
++            const exclusions = ctx.blacklist();
++            if (!exclusions) {
++                // Exclusions cannot be resolved: deny all post display
++                // without fetching.
++                state.isFetching = false;
++                state.didSearch = true;
++                state.page = targetPage;
++                state.totalPostCount = 0;
++                return;
++            }
+ 
+-        const queryTags = query.toJSONSimple();
+-        queryTags.exclude = queryTags.exclude.concat(
+-            ctx.blacklist().map((t) => t.name),
+-        );
++            const policyKey = policyKeyOf(exclusions);
++            if (cachedPolicyKey === null) {
++                cachedPolicyKey = policyKey;
++            } else if (policyKey !== cachedPolicyKey) {
++                ctx.cache.posts = new Map();
++                cachedPolicyKey = policyKey;
++            }
+ 
+-        const doSearch = async () => {
++            if (!force && sameQuery && ctx.cache.posts.has(targetPage)) {
++                state.isFetching = false;
++                state.page = targetPage;
++                return;
++            }
++
++            const queryTags = query.toJSONSimple();
++            queryTags.exclude = queryTags.exclude.concat(
++                exclusions.map((tag) => tag.name),
++            );
+             let posts: PostListResponse;
+ 
+             try {
+@@ -164,6 +203,17 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+                 return;
+             }
+ 
++            // Discard the response if the exclusions changed while the
++            // request was in flight; the next search uses the new ones.
++            const currentExclusions = ctx.blacklist();
++            if (
++                !currentExclusions ||
++                policyKeyOf(currentExclusions) !== policyKey
++            ) {
++                state.isFetching = false;
++                return;
++            }
++
+             state.didSearch = true;
+             state.isFetching = false;
+ 
+@@ -259,10 +309,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         to: RouteLocationNormalized,
+         from: RouteLocationNormalized,
+     ): Promise<RouteLocationRaw | undefined> {
+-        if (!ctx.settings().consented) {
+-            return;
+-        }
+-
+         const page = parseInt(to.params.page as string, 10);
+         let rawQuery: string[];
+ 
+@@ -300,6 +346,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         } finally {
+             ctx.setJustClickedSearchButton(false);
+         }
++        return undefined;
+     }
+ 
+     return Object.assign(state, {
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 42a965f..f7ba79e 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1,6 +1,13 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+ import type { RouteLocation } from "vue-router";
+ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
++import {
++    type ContentPreferences,
++    effectiveExclusions,
++    legacyRating,
++    postAllowed,
++    ratings,
++} from "./content-policy";
+ import { router } from "./router";
+ import {
+     SearchQuery,
+@@ -107,7 +114,16 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+ 
+ export type ColumnSizing = "fixed" | "dynamic";
+ 
++export type { ContentPreferences };
++
++const CONTENT_POLICY_KEY = "contentPolicy";
++
+ type Store = {
++    contentPolicy: ContentPreferences;
++    loadContentPolicy(): void;
++    saveContentPolicy(policy: ContentPreferences): void;
++    contentExclusions(): Tag[] | null;
++
+     account: {
+         username: string;
+         data?: AccountData;
+@@ -274,6 +290,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+ }
+ 
+ const store = reactive<Store>({
++    contentPolicy: { rating: "general", controversial: true },
++
++    loadContentPolicy() {
++        const fallback: ContentPreferences = {
++            rating: "general",
++            controversial: true,
++        };
++        let policy: ContentPreferences = { ...fallback };
++
++        try {
++            const raw = localStorage.getItem(CONTENT_POLICY_KEY);
++            if (raw != null) {
++                const saved = JSON.parse(raw);
++                if (
++                    saved &&
++                    ratings.includes(saved.rating) &&
++                    typeof saved.controversial === "boolean"
++                ) {
++                    policy = {
++                        rating: saved.rating,
++                        controversial: saved.controversial,
++                    };
++                }
++            } else {
++                // Seed the local maximum rating from a clearly recorded
++                // legacy choice, without touching stored exclusions.
++                // Guest exclusions are available synchronously; an
++                // account whose data has not loaded yet keeps the
++                // restrictive default rather than guessing.
++                const recorded = localStorage.getItem("consented") === "true";
++                const manual = this.account?.data
++                    ? this.account.data.blacklist
++                    : !this.account
++                      ? this.settings.blacklist
++                      : null;
++                if (manual == null) {
++                    this.contentPolicy = policy;
++                    return;
++                }
++                policy.rating = legacyRating(recorded, manual);
++            }
++        } catch {
++            policy = { ...fallback };
++        }
++
++        this.contentPolicy = policy;
++        try {
++            localStorage.setItem(CONTENT_POLICY_KEY, JSON.stringify(policy));
++        } catch {
++            // The resolved preferences still apply for this session.
++        }
++    },
++
++    saveContentPolicy(policy: ContentPreferences) {
++        if (
++            policy == null ||
++            !ratings.includes(policy.rating) ||
++            typeof policy.controversial !== "boolean"
++        ) {
++            throw new Error("Invalid content preferences");
++        }
++        localStorage.setItem(
++            CONTENT_POLICY_KEY,
++            JSON.stringify({
++                rating: policy.rating,
++                controversial: policy.controversial,
++            }),
++        );
++        this.contentPolicy = {
++            rating: policy.rating,
++            controversial: policy.controversial,
++        };
++    },
++
++    contentExclusions(): Tag[] | null {
++        // Manual exclusions resolve exactly as upstream resolves the
++        // blacklist: account data when present, guest settings
++        // otherwise (including while account data is still loading).
++        const manual = this.blacklist().value;
++        if (
++            !Array.isArray(manual) ||
++            !manual.every((tag) => tag != null && typeof tag.name === "string")
++        ) {
++            return null;
++        }
++        return effectiveExclusions(
++            this.contentPolicy.rating,
++            this.contentPolicy.controversial,
++            manual,
++        );
++    },
++
+     account: JSON.parse(localStorage.getItem("account") || "null"),
+     fetchingAccountData: false,
+     missingUrls: new Set(),
+@@ -467,6 +575,7 @@ const store = reactive<Store>({
+                 saved_searches: [],
+                 ...this.parseAccountDataFromAPI(preloadedData),
+             };
++            this.loadContentPolicy();
+             return;
+         }
+ 
+@@ -503,6 +612,7 @@ const store = reactive<Store>({
+                     (await resp.json()) as AccountDataResponse,
+                 ),
+             };
++            this.loadContentPolicy();
+         } catch (e) {
+             console.error(e);
+             this.toast = {
+@@ -721,6 +831,10 @@ const store = reactive<Store>({
+             this.parseAccountDataFromAPI({
+                 favorite_posts: this.settings.favorites,
+             }).favorite_posts ?? [];
++
++        // After the settings loop so the guest blacklist it loaded is
++        // available for the one-time legacy rating mapping.
++        this.loadContentPolicy();
+     },
+ 
+     saveSettings() {
+@@ -1205,7 +1319,7 @@ function getRoutes(): Store["routes"] {
+             router,
+             cache: searchCache,
+             settings: () => store.settings,
+-            blacklist: () => store.blacklist().value,
++            blacklist: () => store.contentExclusions(),
+             searchPosts: (tags, page) => store.searchPosts(tags, page),
+             addToSearchHistory: (entries) => store.addToSearchHistory(entries),
+             setToast: (msg, type) => {
+@@ -1226,7 +1340,14 @@ function getRoutes(): Store["routes"] {
+         }),
+         favorites: createFavoritesRoute({
+             router,
+-            favoritePosts: () => store.favoritePosts().value,
++            favoritePosts: () => {
++                // Display filtering only: stored favorites are kept so
++                // they reappear when the preferences change.
++                const exclusions = store.contentExclusions();
++                return store
++                    .favoritePosts()
++                    .value.filter((post) => postAllowed(post, exclusions));
++            },
+             tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
+             saveSettings: () => store.saveSettings(),
+             settings: () => store.settings,
+-- 
+2.47.3
+
