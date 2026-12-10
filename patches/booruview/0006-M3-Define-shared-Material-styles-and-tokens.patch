@@ -1,0 +1,2644 @@
+From b659e1bc4a5932a007020651eddb443e3c2caf65 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:28:13 -0500
+Subject: [PATCH] [M3] Define shared Material styles and tokens
+
+Provide reusable component styles and system tokens for the interface.
+
+Assisted-By: OpenAI, DeepSeek, Xiaomi
+---
+ client/src/assets/_buttons.scss          |  34 +--
+ client/src/assets/_document.scss         |  58 +++-
+ client/src/assets/_form.scss             |   8 +-
+ client/src/assets/_md-app-bar.scss       |  28 ++
+ client/src/assets/_md-button.scss        | 299 ++++++++++++++++++++
+ client/src/assets/_md-card.scss          |  71 +++++
+ client/src/assets/_md-chip.scss          | 128 +++++++++
+ client/src/assets/_md-dialog.scss        |  62 ++++
+ client/src/assets/_md-form.scss          | 346 +++++++++++++++++++++++
+ client/src/assets/_md-icon-button.scss   |  64 +++++
+ client/src/assets/_md-list.scss          |  86 ++++++
+ client/src/assets/_md-menu.scss          | 158 +++++++++++
+ client/src/assets/_md-snackbar.scss      |  59 ++++
+ client/src/assets/_md-sys-tokens.scss    | 260 +++++++++++++++++
+ client/src/assets/_md-tabs.scss          | 151 ++++++++++
+ client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
+ client/src/assets/_md-toolbar.scss       |  96 +++++++
+ client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
+ 18 files changed, 2208 insertions(+), 37 deletions(-)
+ create mode 100644 client/src/assets/_md-app-bar.scss
+ create mode 100644 client/src/assets/_md-button.scss
+ create mode 100644 client/src/assets/_md-card.scss
+ create mode 100644 client/src/assets/_md-chip.scss
+ create mode 100644 client/src/assets/_md-dialog.scss
+ create mode 100644 client/src/assets/_md-form.scss
+ create mode 100644 client/src/assets/_md-icon-button.scss
+ create mode 100644 client/src/assets/_md-list.scss
+ create mode 100644 client/src/assets/_md-menu.scss
+ create mode 100644 client/src/assets/_md-snackbar.scss
+ create mode 100644 client/src/assets/_md-sys-tokens.scss
+ create mode 100644 client/src/assets/_md-tabs.scss
+ create mode 100644 client/src/assets/_md-theme.scss
+ create mode 100644 client/src/assets/_md-toolbar.scss
+ create mode 100644 client/src/assets/material-symbols.woff2
+
+diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
+index 5986587..a846e77 100644
+--- a/client/src/assets/_buttons.scss
++++ b/client/src/assets/_buttons.scss
+@@ -1,5 +1,8 @@
+ @import "./colors";
+ 
++// The hover rules used lighten() on the palette variables; the
++// variables are var() bindings now, and the Material 3 styles below
++// carry the hover state, so the lighten() rules are gone.
+ .btn-primary {
+     $bg: $color-primary;
+     $border: $color-primary-lighter;
+@@ -9,11 +12,6 @@
+     color: $color-primary-light;
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75) grayscale(0.2);
+@@ -29,11 +27,6 @@
+     color: $color-primary-light;
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75) grayscale(0.2);
+@@ -46,14 +39,9 @@
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #bbb;
++    color: var(--md-sys-color-on-surface);
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75);
+@@ -61,19 +49,14 @@
+ }
+ 
+ .btn-danger {
+-    $bg: #600;
+-    $border: #900;
++    $bg: var(--md-sys-color-error-container);
++    $border: var(--md-sys-color-error);
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #FFF;
++    color: var(--md-sys-color-on-error-container);
+     cursor: pointer;
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+-
+     &:disabled {
+         cursor: default;
+         filter: contrast(0.5) brightness(0.5);
+@@ -89,3 +72,6 @@
+     width: 100%;
+     margin: 1em 0;
+ }
++
++// Material 3 button styles; they override the classes above.
++@import "./md-button";
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 4384b70..88193ff 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -3,10 +3,15 @@
+ 
+ @import "./breakpoints.scss";
+ @import "./colors";
++@import "./md-sys-tokens";
+ 
+ * {
+     box-sizing: border-box;
+-    font-family: Arial, Helvetica, sans-serif;
++    -webkit-tap-highlight-color: transparent;
++}
++
++:where(:not(md-gb-icon)) {
++    font-family: "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
+ }
+ 
+ html,
+@@ -16,8 +21,8 @@ body {
+ }
+ 
+ body {
+-    background-color: $color-bg;
+-    color: #ccc;
++    background-color: var(--md-sys-color-surface);
++    color: var(--md-sys-color-on-surface);
+     margin: 0;
+ }
+ 
+@@ -45,7 +50,7 @@ h3,
+ h4,
+ h5 {
+     margin: 1rem 0;
+-    color: #ccc;
++    color: var(--md-sys-color-on-surface);
+ 
+     &:first-child {
+         margin-top: 0;
+@@ -69,12 +74,31 @@ li {
+     margin-bottom: 0.2rem;
+ }
+ 
++// Outlined select colors, from material-web's outlined select
++// tokens (tokens/versions/latest/sass/_md-comp-outlined-select.scss).
+ select {
+-    background-color: #333;
+-    border: 1px solid #555;
++    background-color: var(--md-sys-color-surface-container-highest);
++    border: 1px solid var(--md-sys-color-outline);
+     padding: 0.6rem;
+-    border-radius: 0.4rem;
+-    color: #aaa;
++    border-radius: var(--md-sys-shape-corner-xs);
++    caret-color: var(--md-sys-color-primary);
++    color: var(--md-sys-color-on-surface);
++
++    &:hover {
++        border-color: var(--md-sys-color-on-surface);
++    }
++
++    &:focus {
++        border-color: var(--md-sys-color-primary);
++        // Paint-only focus ring, as on .text-input: the border
++        // keeps its resting width so focus never moves content.
++        box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
++    }
++
++    &:disabled {
++        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
++        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    }
+ }
+ 
+ .mobile-noscroll {
+@@ -84,12 +108,25 @@ select {
+     }
+ }
+ 
+-.bi {
++.ui-icon {
++    --md-icon-fill: 0;
++    font-size: inherit;
++    line-height: 1;
++    min-width: 0;
++    max-width: none;
+     width: 1em;
+     height: 1em;
+     vertical-align: middle;
+ }
+ 
++md-gb-icon.icon-filled {
++    --md-icon-fill: 1;
++}
++
++md-gb-icon-button > .ui-icon {
++    font-size: var(--md-icon-size);
++}
++
+ .noscript {
+     display: flex;
+     justify-content: center;
+@@ -99,13 +136,14 @@ select {
+ }
+ 
+ .text-pink {
+-    color: #ff9ff0;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ /* styles a button to look like a regular <a> link */
+ .btn-link {
+     background: none;
+     border: none;
++    color: var(--md-sys-color-primary);
+     text-decoration: underline;
+     cursor: pointer;
+     padding: 0;
+diff --git a/client/src/assets/_form.scss b/client/src/assets/_form.scss
+index fa8a476..b7fa8f1 100644
+--- a/client/src/assets/_form.scss
++++ b/client/src/assets/_form.scss
+@@ -3,7 +3,7 @@
+ .text-input {
+     background-color: $color-darkgray;
+     border: 1px solid $color-lightgray;
+-    color: #ddd;
++    color: var(--md-sys-color-on-surface);
+     display: block;
+     padding-left: 0.5rem;
+     padding-right: 0.5rem;
+@@ -11,8 +11,8 @@
+ }
+ 
+ .touched:invalid {
+-    border: 1px solid #A00;
+-    color: #A00;
++    border: 1px solid var(--md-sys-color-error);
++    color: var(--md-sys-color-error);
+ }
+ 
+ .rounded {
+@@ -34,3 +34,5 @@
+     width: 100%;
+     margin: 1em 0;
+ }
++
++@import "./md-form";
+diff --git a/client/src/assets/_md-app-bar.scss b/client/src/assets/_md-app-bar.scss
+new file mode 100644
+index 0000000..cb5519e
+--- /dev/null
++++ b/client/src/assets/_md-app-bar.scss
+@@ -0,0 +1,28 @@
++// Material 3 app bar, ported from labs/gb in material-web
++// (components/appbar/app-bar.scss and _app-bar-tokens.scss):
++// the sidebar's top bar (Sidebar.vue .buttons) is the small
++// app bar — a leading icon, no title, trailing icons. The
++// medium/large and search variants are not ported: the top
++// bar is a single fixed row.
++
++@mixin md-app-bar-root {
++    --container-color: var(--md-sys-color-surface);
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --container-height: 64px;
++    --container-shape: var(--md-sys-shape-corner-none);
++    --icon-button-space: var(--md-sys-space-0);
++    --icon-size: 24px;
++    --leading-icon-color: var(--md-sys-color-on-surface);
++    --leading-space: var(--md-sys-space-50);
++    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
++    --trailing-space: var(--md-sys-space-50);
++}
++
++@mixin md-app-bar-base {
++    box-sizing: border-box;
++    min-height: var(--container-height);
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    padding-inline: var(--leading-space) var(--trailing-space);
++}
+diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
+new file mode 100644
+index 0000000..4fad14b
+--- /dev/null
++++ b/client/src/assets/_md-button.scss
+@@ -0,0 +1,299 @@
++// Material 3 buttons, ported from labs/gb in material-web
++// (components/button/button.scss and _button-tokens.scss):
++//   .btn-primary -> filled, .btn-primary-darker -> tonal,
++//   .btn-gray -> outlined, .btn-danger -> filled with error colours,
++//   .btn-quick-tags -> tonal (overrides the filled colours).
++// The shared classes use the xs size; the content warning consent
++// buttons (ContentWarning.vue) use md. System token references have
++// no fallbacks: the variables always exist (_md-sys-tokens.scss and
++// the theme generator).
++
++@import "./colors";
++
++// Token mixins, from _button-tokens.scss.
++
++@mixin md-btn-root {
++    --container-color: transparent;
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --container-height: auto;
++    --container-shape: calc(var(--container-height) / 2);
++    --icon-color: currentColor;
++    --icon-label-space: 8px;
++    --icon-size: 20px;
++    --label-text: var(--md-sys-typescale-label-lg);
++    --label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --label-text-color: currentColor;
++    --label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --leading-space: 0;
++    --md-icon-fill: 1;
++    --outline-color: transparent;
++    --outline-width: 0;
++    --state-layer-color: transparent;
++    --trailing-space: 0;
++}
++
++@mixin md-btn-unselected {
++    --md-icon-fill: 0;
++}
++
++@mixin md-btn-selected {
++    --container-shape: var(--md-sys-shape-corner-md);
++    --md-icon-fill: 1;
++}
++
++@mixin md-btn-xs {
++    --container-height: 32px;
++    --leading-space: 12px;
++    --outline-width: 1px;
++    --trailing-space: 12px;
++}
++
++@mixin md-btn-sm {
++    --container-height: 40px;
++    --leading-space: 16px;
++    --outline-width: 1px;
++    --trailing-space: 16px;
++}
++
++@mixin md-btn-md {
++    --container-height: 56px;
++    --icon-size: 24px;
++    --label-text: var(--md-sys-typescale-title-md);
++    --label-text-axes: var(--md-sys-typescale-title-md-axes);
++    --label-text-tracking: var(--md-sys-typescale-title-md-tracking);
++    --leading-space: 24px;
++    --outline-width: 1px;
++    --trailing-space: 24px;
++}
++
++@mixin md-btn-md-selected {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-lg {
++    --container-height: 96px;
++    --icon-label-space: 12px;
++    --icon-size: 32px;
++    --label-text: var(--md-sys-typescale-headline-sm);
++    --label-text-axes: var(--md-sys-typescale-headline-sm-axes);
++    --label-text-tracking: var(--md-sys-typescale-headline-sm-tracking);
++    --leading-space: 48px;
++    --outline-width: 2px;
++    --trailing-space: 48px;
++}
++
++@mixin md-btn-lg-selected {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-xl {
++    --container-height: 136px;
++    --icon-label-space: 16px;
++    --icon-size: 40px;
++    --label-text: var(--md-sys-typescale-headline-lg);
++    --label-text-axes: var(--md-sys-typescale-headline-lg-axes);
++    --label-text-tracking: var(--md-sys-typescale-headline-lg-tracking);
++    --leading-space: 64px;
++    --outline-width: 3px;
++    --trailing-space: 64px;
++}
++
++@mixin md-btn-xl-selected {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square {
++    --container-shape: var(--md-sys-shape-corner-md);
++}
++
++@mixin md-btn-square-md {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-square-lg {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square-xl {
++    --container-shape: var(--md-sys-shape-corner-xl);
++}
++
++@mixin md-btn-square-selected {
++    --container-shape: calc(var(--container-height) / 2);
++}
++
++@mixin md-btn-pressed {
++    --container-shape: var(--md-sys-shape-corner-sm);
++}
++
++@mixin md-btn-pressed-md {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-pressed-lg {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-pressed-xl {
++    --container-shape: var(--md-sys-shape-corner-lg);
++}
++
++@mixin md-btn-disabled {
++    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 10%);
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --label-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++}
++
++// Base element styles, from button.scss. padding-block is 0 because
++// _document.scss gives every <button> vertical padding, which would
++// break the container heights.
++
++@mixin md-btn-base {
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    min-height: var(--container-height);
++    gap: var(--icon-label-space);
++    padding-block: 0;
++    padding-inline: var(--leading-space) var(--trailing-space);
++    border: var(--outline-width) solid var(--outline-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    background-color: var(--container-color);
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    font-variation-settings: var(--label-text-axes);
++    -webkit-font-smoothing: antialiased;
++    transition:
++        border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9),
++        var(--ripple-transition, 0s);
++    --md-icon-color: var(--icon-color);
++    --md-icon-size: var(--icon-size);
++
++    &:not(:disabled, .disabled, [aria-disabled='true']) {
++        cursor: pointer;
++    }
++
++    &:has(.fx-playing) {
++        --outline-color: transparent;
++        --container-elevation: none;
++    }
++}
++
++// labs/gb buttons have no hover colours (hover feedback is the
++// ripple), so hover is pinned to the resting colours to override the
++// lightened hover backgrounds in _buttons.scss.
++
++.btn-primary,
++.btn-primary-darker,
++.btn-gray,
++.btn-danger {
++    @include md-btn-root;
++    @include md-btn-base;
++
++    &:where(.btn-unselected, [aria-pressed='false']) {
++        @include md-btn-unselected;
++    }
++
++    &:is(.btn-selected, [aria-pressed='true']) {
++        @include md-btn-selected;
++    }
++
++    &:not(:disabled):hover {
++        background-color: var(--container-color);
++        border-color: var(--outline-color);
++    }
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled='true'])
++        ) {
++        @include md-btn-pressed;
++    }
++
++    &:is(:disabled, .disabled, [aria-disabled='true']) {
++        @include md-btn-disabled;
++        filter: none;
++
++        &:where(.btn-gray:not(.btn-selected, [aria-pressed='true'])) {
++            // outlined-disabled
++            --container-color: transparent;
++        }
++    }
++}
++
++.btn-primary {
++    // filled
++    --container-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-primary);
++    --label-text-color: var(--md-sys-color-on-primary);
++    @include md-btn-xs;
++
++    &:where(.btn-unselected, [aria-pressed='false']) {
++        // filled-unselected
++        --container-color: var(--md-sys-color-surface-container);
++        --icon-color: var(--md-sys-color-on-surface-variant);
++        --label-text-color: var(--md-sys-color-on-surface-variant);
++    }
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // filled-selected
++        --container-color: var(--md-sys-color-primary);
++        --icon-color: var(--md-sys-color-on-primary);
++        --label-text-color: var(--md-sys-color-on-primary);
++    }
++}
++
++.btn-primary-darker {
++    // tonal
++    --container-color: var(--md-sys-color-secondary-container);
++    --icon-color: var(--md-sys-color-on-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++    @include md-btn-xs;
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // tonal-selected
++        --container-color: var(--md-sys-color-secondary);
++        --icon-color: var(--md-sys-color-on-secondary);
++        --label-text-color: var(--md-sys-color-on-secondary);
++    }
++}
++
++.btn-quick-tags {
++    // tonal; it also carries .btn-primary, so these colours override
++    // the filled ones. QuickTagsButton.vue keeps the geometry.
++    --container-color: var(--md-sys-color-secondary-container);
++    --icon-color: var(--md-sys-color-on-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++}
++
++.btn-gray {
++    // outlined
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --outline-color: var(--md-sys-color-outline-variant);
++    @include md-btn-xs;
++
++    &:where(.btn-selected, [aria-pressed='true']) {
++        // outlined-selected
++        --container-color: var(--md-sys-color-inverse-surface);
++        --icon-color: var(--md-sys-color-inverse-on-surface);
++        --label-text-color: var(--md-sys-color-inverse-on-surface);
++        --outline-color: transparent;
++    }
++}
++
++.btn-danger {
++    // filled with the error pair (labs/gb has no error variant)
++    --container-color: var(--md-sys-color-error);
++    --icon-color: var(--md-sys-color-on-error);
++    --label-text-color: var(--md-sys-color-on-error);
++    @include md-btn-xs;
++}
++
++// .btn-block sets display: block in _buttons.scss; ported buttons are
++// flex containers, so keep the full-width sizing with flex layout.
++.btn-block {
++    display: flex;
++}
+diff --git a/client/src/assets/_md-card.scss b/client/src/assets/_md-card.scss
+new file mode 100644
+index 0000000..a3a5dc3
+--- /dev/null
++++ b/client/src/assets/_md-card.scss
+@@ -0,0 +1,71 @@
++// Material 3 cards, ported from labs/gb in material-web
++// (components/card/card.scss and _card-tokens.scss). Filled:
++// the settings/news/saved panels (see the components importing this
++// partial). The two modals use the dialog partial instead. The
++// base mixin ports only the paint properties; the components
++// keep their own layout. The hover, elevated, and disabled
++// mixins are ported but unused (no card here is interactive
++// as a whole or disabled).
++
++@import "./colors";
++
++// Token mixins, from _card-tokens.scss.
++
++@mixin md-card-root {
++    --container-color: transparent;
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --container-shape: var(--md-sys-shape-corner-md);
++    --outline-color: transparent;
++    --outline-width: 0;
++    --state-layer-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-card-hover {
++    --container-elevation: var(--md-sys-elevation-shadow-1);
++}
++
++@mixin md-card-filled {
++    --container-color: var(--md-sys-color-surface-container-highest);
++}
++
++@mixin md-card-filled-disabled {
++    --container-color: hsl(
++        from var(--md-sys-color-surface-container-highest) h s l / 38%
++    );
++}
++
++@mixin md-card-outlined {
++    --container-color: var(--md-sys-color-surface);
++    --outline-color: var(--md-sys-color-outline-variant);
++    --outline-width: 1px;
++}
++
++@mixin md-card-outlined-focus {
++    --outline-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-card-outlined-disabled {
++    --outline-color: hsl(from var(--md-sys-color-outline) h s l / 12%);
++}
++
++@mixin md-card-elevated {
++    --container-color: var(--md-sys-color-surface-container-low);
++    --container-elevation: var(--md-sys-elevation-shadow-1);
++}
++
++@mixin md-card-elevated-hover {
++    --container-elevation: var(--md-sys-elevation-shadow-2);
++}
++
++@mixin md-card-elevated-disabled {
++    --container-color: hsl(from var(--md-sys-color-surface) h s l / 38%);
++}
++
++// Base styles, from card.scss (paint properties only).
++
++@mixin md-card-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    border: var(--outline-width) solid var(--outline-color);
++}
+diff --git a/client/src/assets/_md-chip.scss b/client/src/assets/_md-chip.scss
+new file mode 100644
+index 0000000..c17a5ba
+--- /dev/null
++++ b/client/src/assets/_md-chip.scss
+@@ -0,0 +1,128 @@
++// Material 3 chips, ported from labs/gb in material-web
++// (components/chip/chip.scss and _chip-tokens.scss): the tag
++// chips (tag-chip/Chip.vue) are filter chips — the checkmark
++// style is the selected state. System token references have no
++// fallbacks: the variables always exist (_md-sys-tokens.scss and
++// the theme generator). The dragged, with-avatar, and
++// with-trailing-icon mixins are not ported: chips here are never
++// dragged and have no avatar or trailing icon. The base omits
++// labs/gb's white-space: nowrap: long tag names wrap, as before.
++// The root container colour is transparent, not unset: menus,
++// cards, and list items set --container-color on ancestors and
++// unset would inherit it. The shape and the gap follow the
++// published chip spec (8dp corner, 8dp between elements),
++// where labs/gb's generated tokens differ (corner-md shape,
++// space-50 gap); selected chips take the full corner, as in
++// labs/gb's selected shape token.
++
++@import "./colors";
++
++// Token mixins, from _chip-tokens.scss.
++
++@mixin md-chip-root {
++    --avatar-opacity: unset;
++    --avatar-shape: var(--md-sys-shape-corner-full);
++    --avatar-size: 24px;
++    --container-color: transparent;
++    --container-elevation: var(--md-sys-elevation-shadow-0);
++    --gap-horizontal: var(--md-sys-space-100);
++    --height: 32px;
++    --label-text: var(--md-sys-typescale-label-lg);
++    --label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --leading-icon-color: var(--md-sys-color-on-surface-variant);
++    --leading-icon-size: 18px;
++    --outline-color: var(--md-sys-color-outline-variant);
++    --outline-width: 1px;
++    --padding-bottom: var(--md-sys-space-75);
++    --padding-leading: var(--md-sys-space-200);
++    --padding-top: var(--md-sys-space-75);
++    --padding-trailing: var(--md-sys-space-200);
++    --shape: var(--md-sys-shape-corner-sm);
++    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
++    --trailing-icon-size: 18px;
++}
++
++@mixin md-chip-pressed {
++    --shape: var(--md-sys-shape-corner-sm);
++}
++
++@mixin md-chip-selected {
++    --container-color: var(--md-sys-color-secondary-container);
++    --label-text-color: var(--md-sys-color-on-secondary-container);
++    --leading-icon-color: var(--md-sys-color-on-secondary-container);
++    --outline-width: 0px;
++    --shape: var(--md-sys-shape-corner-full);
++    --trailing-icon-color: var(--md-sys-color-on-secondary-container);
++}
++
++// Semantic tag types: the type's custom-color roles
++// (--mochi-sys-color-*, emitted per scheme by the theme
++// generator) take the place of the secondary roles. The
++// outline blends the type color with the outline variant.
++
++@mixin md-chip-semantic($type) {
++    --label-text-color: var(--mochi-sys-color-#{$type});
++    --leading-icon-color: var(--mochi-sys-color-#{$type});
++    --outline-color: color-mix(
++        in oklab,
++        var(--mochi-sys-color-#{$type}) 20%,
++        var(--md-sys-color-outline-variant) 80%
++    );
++    --trailing-icon-color: var(--mochi-sys-color-#{$type});
++}
++
++@mixin md-chip-semantic-selected($type) {
++    --container-color: var(--mochi-sys-color-#{$type}-container);
++    --label-text-color: var(--mochi-sys-color-on-#{$type}-container);
++    --leading-icon-color: var(--mochi-sys-color-on-#{$type}-container);
++    --trailing-icon-color: var(--mochi-sys-color-on-#{$type}-container);
++}
++
++@mixin md-chip-with-leading-icon {
++    --padding-leading: var(--md-sys-space-100);
++}
++
++@mixin md-chip-disabled {
++    --avatar-opacity: 0.38;
++    --label-text-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 0.38
++    );
++    --leading-icon-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 0.38
++    );
++    --outline-color: hsl(from var(--md-sys-color-on-surface) h s l / 0.1);
++    --trailing-icon-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 0.38
++    );
++}
++
++@mixin md-chip-disabled-selected {
++    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 0.12);
++}
++
++// Base styles, from chip.scss.
++
++@mixin md-chip-base {
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    min-height: var(--height);
++    gap: var(--gap-horizontal);
++    padding-inline: var(--padding-leading) var(--padding-trailing);
++    padding-block: var(--padding-top) var(--padding-bottom);
++    border: var(--outline-width) solid var(--outline-color);
++    border-radius: var(--shape);
++    box-shadow: var(--container-elevation);
++    background-color: var(--container-color);
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    font-variation-settings: var(--label-text-axes);
++    -webkit-font-smoothing: antialiased;
++    box-sizing: border-box;
++    user-select: none;
++    --md-icon-color: var(--leading-icon-color);
++    --md-icon-size: var(--leading-icon-size);
++}
+diff --git a/client/src/assets/_md-dialog.scss b/client/src/assets/_md-dialog.scss
+new file mode 100644
+index 0000000..8324459
+--- /dev/null
++++ b/client/src/assets/_md-dialog.scss
+@@ -0,0 +1,62 @@
++// Material 3 dialogs, from material-web's dialog tokens
++// (tokens/versions/latest/sass/_md-comp-dialog.scss; labs/gb
++// has no dialog component at this pin). Used by the two modals
++// (FeedbackModal, ImportGelbooruFavs): the container, headline,
++// supporting text, and the ScreenCover scrim inside their
++// .modal-container. The theme dialogs in _md-theme.scss are
++// native <dialog> elements that use the same token values in
++// their own rules; they are not refactored here.
++
++@import "./colors";
++
++// Token mixins, from _md-comp-dialog.scss.
++
++@mixin md-dialog-root {
++    --container-color: var(--md-sys-color-surface-container-high);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-shape: var(--md-sys-shape-corner-xl);
++    --headline-color: var(--md-sys-color-on-surface);
++    --headline-text: var(--md-sys-typescale-headline-sm);
++    --headline-text-axes: var(--md-sys-typescale-headline-sm-axes);
++    --headline-text-tracking: var(--md-sys-typescale-headline-sm-tracking);
++    --supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --icon-color: var(--md-sys-color-secondary);
++    --icon-size: 24px;
++    --scrim-color: var(--md-sys-color-scrim);
++    --scrim-opacity: 32%;
++}
++
++// Base styles (paint and typescale only; the components keep
++// their own layout).
++
++@mixin md-dialog-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++}
++
++@mixin md-dialog-headline {
++    color: var(--headline-color);
++    font: var(--headline-text);
++    letter-spacing: var(--headline-text-tracking);
++    font-variation-settings: var(--headline-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++@mixin md-dialog-supporting-text {
++    color: var(--supporting-text-color);
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++// The scrim: material-web's dialog paints the sys scrim colour
++// and sets the scrim element's opacity to 32% when open.
++@mixin md-dialog-scrim {
++    background-color: var(--scrim-color);
++    opacity: var(--scrim-opacity);
++}
+diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
+new file mode 100644
+index 0000000..b13381c
+--- /dev/null
++++ b/client/src/assets/_md-form.scss
+@@ -0,0 +1,346 @@
++// Material 3 form controls: .text-input -> outlined text field,
++// the settings checkboxes -> switch, the settings ranges -> slider.
++// labs/gb has no text field or select, so the field values come from
++// the token files it is generated from
++// (tokens/versions/latest/sass/_md-comp-outlined-text-field.scss and
++// _md-comp-filled-text-field.scss); the switch and slider mixins are
++// ported from labs/gb/components/switch and .../slider. The native
++// <select> treatment is in _document.scss (outlined select tokens).
++// The field container takes the filled field's container colour
++// (the client's fields are solid-filled; their outlines follow the
++// outlined tokens) and keeps its 40px height.
++
++@import "./colors";
++
++// Token mixins, from _md-comp-outlined-text-field.scss.
++
++@mixin md-field-root {
++    --container-color: var(--md-sys-color-surface-container-highest);
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --input-text-color: var(--md-sys-color-on-surface);
++    --input-text: var(--md-sys-typescale-body-lg);
++    --input-text-tracking: var(--md-sys-typescale-body-lg-tracking);
++    --outline-color: var(--md-sys-color-outline);
++    --outline-width: 1px;
++    --placeholder-color: var(--md-sys-color-on-surface-variant);
++    --caret-color: var(--md-sys-color-primary);
++}
++
++@mixin md-field-hover {
++    --outline-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-field-focus {
++    --outline-color: var(--md-sys-color-primary);
++}
++
++@mixin md-field-error {
++    --outline-color: var(--md-sys-color-error);
++    --input-text-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-field-disabled {
++    --outline-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
++    --input-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++}
++
++// Token mixins, from labs/gb/components/switch/_switch-tokens.scss.
++
++@mixin md-switch-root {
++    --handle-color: var(--md-sys-color-outline);
++    --handle-size: 16px;
++    --with-icon-handle-size: 24px;
++    --icon-color: var(--md-sys-color-surface-container-highest);
++    --icon-size: 18px;
++    --state-layer-color: var(--md-sys-color-on-surface);
++    --state-layer-size: 40px;
++    --track-color: var(--md-sys-color-surface-container-highest);
++    --track-height: 32px;
++    --track-outline-color: var(--md-sys-color-outline);
++    --track-outline-width: 2px;
++    --track-width: 52px;
++}
++
++@mixin md-switch-hovered {
++    --handle-color: var(--md-sys-color-on-surface-variant);
++}
++
++@mixin md-switch-selected {
++    --track-color: var(--md-sys-color-primary);
++    --track-outline-color: transparent;
++    --handle-color: var(--md-sys-color-on-primary);
++    --handle-size: 24px;
++    --icon-color: var(--md-sys-color-on-primary-container);
++    --state-layer-color: var(--md-sys-color-primary);
++}
++
++@mixin md-switch-selected-hovered {
++    --handle-color: var(--md-sys-color-primary-container);
++}
++
++@mixin md-switch-pressed {
++    --handle-size: 28px;
++}
++
++@mixin md-switch-disabled {
++    --handle-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --track-color: hsl(
++        from var(--md-sys-color-surface-container-highest) h s l / 12%
++    );
++    --track-outline-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
++}
++
++@mixin md-switch-disabled-selected {
++    --handle-color: var(--md-sys-color-surface);
++    --icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --track-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
++}
++
++// Switch base styles, from labs/gb/components/switch/switch.scss,
++// adapted to a bare checkbox input: gb's no-icon variant (the icon
++// font is not loaded), vertical-align for sitting inside a <label>,
++// and the element's own ripple painting suppressed (the ::after
++// state layer paints the same disc).
++
++@mixin md-switch {
++    @include md-switch-root;
++
++    &:is(:hover, .hover) {
++        @include md-switch-hovered;
++    }
++
++    &:is(:checked, .checked, [aria-checked="true"]) {
++        @include md-switch-selected;
++
++        &:where(:hover, .hover) {
++            @include md-switch-selected-hovered;
++        }
++    }
++
++    &:is(:active, .active):where(:not(:disabled, .disabled)) {
++        @include md-switch-pressed;
++    }
++
++    &:is(:disabled, .disabled) {
++        @include md-switch-disabled;
++
++        &:where(:checked, .checked, [aria-checked="true"]) {
++            @include md-switch-disabled-selected;
++        }
++    }
++
++    & {
++        display: inline-grid;
++        grid-template: ". handle ." 1fr / 0fr min-content 1fr;
++        place-items: center;
++        appearance: none;
++        background-color: var(--track-color);
++        border: var(--track-outline-width) solid var(--track-outline-color);
++        border-radius: calc(var(--track-height) / 2);
++        width: var(--track-width);
++        height: var(--track-height);
++        margin: 0;
++        padding: 0;
++        vertical-align: middle;
++        transition: grid-template-columns 75ms cubic-bezier(0.4, 0, 0.2, 1);
++        isolation: isolate;
++        position: relative;
++        color: var(--icon-color);
++        --md-icon-size: var(--icon-size);
++
++        &.ripple {
++            background-image: none;
++        }
++
++        &:is(:checked, .checked, [aria-checked="true"]) {
++            grid-template-columns: 1fr min-content 0fr;
++        }
++
++        &::before {
++            content: "";
++            display: grid;
++            place-items: center;
++            z-index: -1;
++            grid-area: handle;
++            aspect-ratio: 1;
++            height: 100%;
++            clip-path: circle(calc(var(--handle-size) / 2));
++            transition: clip-path 75ms cubic-bezier(0.4, 0, 0.2, 1);
++            border-radius: 50%;
++            background: var(--handle-color);
++        }
++
++        &::after {
++            content: "";
++            position: absolute;
++            grid-area: handle;
++            background-image: var(--ripple);
++            aspect-ratio: 1;
++            width: var(--state-layer-size);
++            border-radius: 50%;
++            color: var(--state-layer-color);
++            transition: var(--ripple-transition);
++            animation: var(--ripple-animation);
++        }
++    }
++
++    &:not(:disabled, .disabled, [aria-disabled="true"]) {
++        cursor: pointer;
++    }
++}
++
++// Token mixins, from labs/gb/components/slider/_slider-tokens.scss.
++
++@mixin md-slider-root {
++    --active-track-color: var(--md-sys-color-primary);
++    --inactive-track-color: var(--md-sys-color-secondary-container);
++    --handle-color: var(--md-sys-color-primary);
++    --handle-shape: var(--md-sys-shape-corner-full);
++    --handle-width: 4px;
++    --focus-handle-width: 2px;
++    --handle-height: 44px;
++    --active-handle-leading-space: 6px;
++    --track-height: 16px;
++    --track-shape: 8px;
++}
++
++@mixin md-slider-disabled {
++    --handle-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --active-track-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --inactive-track-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 12%
++    );
++}
++
++// Slider base styles for a native range input. labs/gb's slider
++// splits its track at the handle: the active track runs from the
++// start to the handle, stops --active-handle-leading-space short
++// of it, and the inactive track resumes the same distance past
++// it, so the handle reads as part of the track instead of a bar
++// laid over a uniform rail. A native range cannot express the
++// split in either engine, so the component supplies the filled
++// proportion as --slider-fill (a percentage) and both engines
++// paint the same three-stop gradient with it.
++
++@mixin md-slider-native {
++    @include md-slider-root;
++
++    & {
++        appearance: none;
++        background: transparent;
++        height: var(--handle-height);
++        margin: 0;
++        cursor: pointer;
++
++        --_active-track-end: calc(
++            var(--slider-fill, 50%) - var(--handle-width) / 2 -
++                var(--active-handle-leading-space)
++        );
++        --_inactive-track-start: calc(
++            var(--slider-fill, 50%) + var(--handle-width) / 2 +
++                var(--active-handle-leading-space)
++        );
++        --_split-track: linear-gradient(
++            to right,
++            var(--active-track-color) 0,
++            var(--active-track-color) var(--_active-track-end),
++            transparent var(--_active-track-end),
++            transparent var(--_inactive-track-start),
++            var(--inactive-track-color) var(--_inactive-track-start),
++            var(--inactive-track-color) 100%
++        );
++
++        &::-webkit-slider-runnable-track {
++            height: var(--track-height);
++            border-radius: var(--track-shape);
++            background: var(--_split-track);
++        }
++
++        &::-webkit-slider-thumb {
++            appearance: none;
++            width: var(--handle-width);
++            height: var(--handle-height);
++            margin-top: calc((var(--track-height) - var(--handle-height)) / 2);
++            border: none;
++            border-radius: var(--handle-shape);
++            background: var(--handle-color);
++        }
++
++        &:focus-visible::-webkit-slider-thumb {
++            width: var(--focus-handle-width);
++        }
++
++        &::-moz-range-track {
++            height: var(--track-height);
++            border-radius: var(--track-shape);
++            background: var(--_split-track);
++        }
++
++        // The gradient on the track already paints the active
++        // portion (with the handle gap); the progress element
++        // would repaint it solid up to the handle.
++        &::-moz-range-progress {
++            height: var(--track-height);
++            border-radius: var(--track-shape);
++            background: transparent;
++        }
++
++        &::-moz-range-thumb {
++            width: var(--handle-width);
++            height: var(--handle-height);
++            border: none;
++            border-radius: var(--handle-shape);
++            background: var(--handle-color);
++        }
++
++        &:focus-visible::-moz-range-thumb {
++            width: var(--focus-handle-width);
++        }
++    }
++
++    &:disabled {
++        @include md-slider-disabled;
++        cursor: default;
++    }
++}
++
++// Text field base styles. _form.scss imports this partial last, so
++// these rules override the .text-input declarations there; the
++// layout declarations stay with _form.scss.
++
++.text-input {
++    @include md-field-root;
++    background-color: var(--container-color);
++    border: var(--outline-width) solid var(--outline-color);
++    caret-color: var(--caret-color);
++    color: var(--input-text-color);
++    font: var(--input-text);
++    letter-spacing: var(--input-text-tracking);
++
++    &::placeholder {
++        color: var(--placeholder-color);
++    }
++
++    &:hover {
++        @include md-field-hover;
++    }
++
++    &:focus {
++        @include md-field-focus;
++        // The wider focus ring is paint only, drawn inside the
++        // border: the border keeps its resting width in every
++        // state, so focusing never resizes the field's content
++        // box (a width change made the text jump on focus).
++        box-shadow: inset 0 0 0 2px var(--outline-color);
++    }
++
++    &:disabled {
++        @include md-field-disabled;
++    }
++}
++
++.touched:invalid {
++    @include md-field-error;
++    border: var(--outline-width) solid var(--outline-color);
++    color: var(--input-text-color);
++}
+diff --git a/client/src/assets/_md-icon-button.scss b/client/src/assets/_md-icon-button.scss
+new file mode 100644
+index 0000000..83c55f9
+--- /dev/null
++++ b/client/src/assets/_md-icon-button.scss
+@@ -0,0 +1,64 @@
++// Material 3 icon button styles, ported from labs/gb in
++// material-web (components/iconbutton/icon-button.scss and
++// _icon-button-tokens.scss). Applied in SidebarFooter.vue to the
++// footer tab bar's close button, which is an icon button, not a
++// tab, and in Sidebar.vue to the app bar's buttons at md size.
++
++@mixin md-icon-btn-root {
++    --container-color: transparent;
++    --container-height: auto;
++    --container-shape: calc(var(--container-height) / 2);
++    --icon-color: currentColor;
++    --icon-size: 24px;
++    --leading-space: 0;
++    --md-icon-fill: 1;
++    --outline-color: transparent;
++    --outline-width: 0;
++    --trailing-space: 0;
++}
++
++@mixin md-icon-btn-standard {
++    --icon-color: var(--md-sys-color-on-surface-variant);
++}
++
++@mixin md-icon-btn-sm {
++    --container-height: 40px;
++    --leading-space: 8px;
++    --outline-width: 1px;
++    --trailing-space: 8px;
++}
++
++@mixin md-icon-btn-pressed {
++    --container-shape: var(--md-sys-shape-corner-sm);
++}
++
++@mixin md-icon-btn-md {
++    --container-height: 56px;
++    --leading-space: 16px;
++    --outline-width: 1px;
++    --trailing-space: 16px;
++}
++
++@mixin md-icon-btn-pressed-md {
++    --container-shape: var(--md-sys-shape-corner-md);
++}
++
++@mixin md-icon-btn-base {
++    display: inline-grid;
++    place-items: center;
++    aspect-ratio: 1;
++    height: var(--container-height);
++    background-color: var(--container-color);
++    border: var(--outline-width) solid var(--outline-color);
++    border-radius: var(--container-shape);
++    color: var(--icon-color);
++    transition:
++        border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9),
++        var(--ripple-transition, 0s);
++    --md-icon-color: var(--icon-color);
++    --md-icon-size: var(--icon-size);
++
++    &:not(:disabled, .disabled, [aria-disabled="true"]) {
++        cursor: pointer;
++    }
++}
+diff --git a/client/src/assets/_md-list.scss b/client/src/assets/_md-list.scss
+new file mode 100644
+index 0000000..f1341ed
+--- /dev/null
++++ b/client/src/assets/_md-list.scss
+@@ -0,0 +1,86 @@
++// Material 3 lists, ported from labs/gb in material-web
++// (components/list/list.scss and _list-tokens.scss): the settings
++// panel's .settings-group is the segmented list, its .input-group
++// rows the items, and .theme-settings a single-item group. The
++// segmented list is separate items with a 2px gap and no dividers;
++// the group's shape shows on the outer corners of the first and
++// last items. Item container colour: labs/gb's item-segmented mixin
++// names surface; the owner ruled surface-container for this client.
++// The settings rows keep their own internal layout, so the base
++// mixin takes the item's paint, spacing, and typescale only.
++
++@import "./colors";
++
++// Token mixins, from _list-tokens.scss.
++
++@mixin md-list-root {
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --gap: 0;
++}
++
++@mixin md-list-segmented {
++    --gap: 2px;
++}
++
++@mixin md-list-item {
++    --container-height: 56px;
++    --container-color: transparent;
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --label-text-color: var(--md-sys-color-on-surface);
++    --label-text: var(--md-sys-typescale-body-lg);
++    --label-text-tracking: var(--md-sys-typescale-body-lg-tracking);
++    --leading-space: 16px;
++    --trailing-space: 16px;
++    --between-space: 12px;
++    --top-space: 10px;
++    --bottom-space: 10px;
++    --supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --trailing-supporting-text: var(--md-sys-typescale-label-sm);
++    --trailing-supporting-text-tracking: var(
++        --md-sys-typescale-label-sm-tracking
++    );
++    --trailing-supporting-text-color: var(--md-sys-color-on-surface-variant);
++}
++
++@mixin md-list-item-segmented {
++    --container-color: var(--md-sys-color-surface-container);
++}
++
++// Base styles, from list.scss (container and item paint, spacing,
++// and corner rules only).
++
++@mixin md-list-group-base {
++    display: flex;
++    flex-direction: column;
++    gap: var(--gap);
++    border-radius: var(--container-shape);
++    margin: unset;
++    padding: unset;
++    list-style: none;
++}
++
++@mixin md-list-item-base {
++    display: flex;
++    flex-direction: column;
++    justify-content: center;
++    box-sizing: border-box;
++    min-height: var(--container-height);
++    border-radius: var(--container-shape);
++    background-color: var(--container-color);
++    padding-inline: var(--leading-space) var(--trailing-space);
++    padding-block: var(--top-space) var(--bottom-space);
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    -webkit-font-smoothing: antialiased;
++
++    &:first-child {
++        border-start-start-radius: inherit;
++        border-start-end-radius: inherit;
++    }
++
++    &:last-child {
++        border-end-start-radius: inherit;
++        border-end-end-radius: inherit;
++    }
++}
+diff --git a/client/src/assets/_md-menu.scss b/client/src/assets/_md-menu.scss
+new file mode 100644
+index 0000000..7e7ae63
+--- /dev/null
++++ b/client/src/assets/_md-menu.scss
+@@ -0,0 +1,158 @@
++// Material 3 menus, ported from labs/gb in material-web
++// (components/menu/menu.scss and _menu-tokens.scss): the
++// DropdownMenu container and its .dropdown-option items (the chip
++// context menu, the fullscreen source menu). The QuickTagsButton
++// panel uses the same container; its content is not menu items.
++// Item state feedback is the ripple, as in labs/gb. The vibrant
++// variants are not ported: no menu here uses them. The selected
++// and disabled item mixins are ported but unused: no menu item
++// here is ever selected or disabled. Grouped menus use the
++// vertical menu with gap layout from the M3 menus spec: each
++// group is a distinct container and the stack is separated
++// by the gap token, with no dividers.
++
++@import "./colors";
++
++// Token mixins, from _menu-tokens.scss.
++
++@mixin md-menu-root {
++    --container-color: var(--md-sys-color-surface-container-low);
++    --container-elevation: var(--md-sys-elevation-shadow-2);
++    --container-shape: var(--md-sys-shape-corner-lg);
++    --gap: 2px;
++    --group-padding: 2px;
++    --group-shape: var(--md-sys-shape-corner-sm);
++    --section-label-text-color: var(--md-sys-color-on-surface-variant);
++}
++
++@mixin md-menu-item {
++    --between-space: 12px;
++    --bottom-space: 8px;
++    --container-color: transparent;
++    --height: 44px;
++    --inner-corner-corner-size: none;
++    --label-text-color: var(--md-sys-color-on-surface);
++    --label-text: var(--md-sys-typescale-label-lg);
++    --label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --leading-icon-color: var(--md-sys-color-on-surface-variant);
++    --leading-icon-size: 20px;
++    --leading-space: 16px;
++    --shape: var(--md-sys-shape-corner-xs);
++    --supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --supporting-text: var(--md-sys-typescale-body-sm);
++    --supporting-text-axes: var(--md-sys-typescale-body-sm-axes);
++    --supporting-text-tracking: var(--md-sys-typescale-body-sm-tracking);
++    --top-space: 8px;
++    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
++    --trailing-icon-size: 20px;
++    --trailing-space: 16px;
++    --trailing-supporting-text: var(--md-sys-typescale-label-lg);
++    --trailing-supporting-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --trailing-supporting-text-color: var(--md-sys-color-on-surface-variant);
++    --trailing-supporting-text-tracking: var(
++        --md-sys-typescale-label-lg-tracking
++    );
++}
++
++@mixin md-menu-item-first-child {
++    --inner-corner-corner-size: var(--md-sys-shape-corner-xs);
++    --shape: var(--md-sys-shape-corner-md);
++}
++
++@mixin md-menu-item-last-child {
++    --inner-corner-corner-size: var(--md-sys-shape-corner-xs);
++    --shape: var(--md-sys-shape-corner-md);
++}
++
++@mixin md-menu-item-selected {
++    --container-color: var(--md-sys-color-tertiary-container);
++    --label-text-color: var(--md-sys-color-on-tertiary-container);
++    --leading-icon-color: var(--md-sys-color-on-tertiary-container);
++    --shape: var(--md-sys-shape-corner-md);
++    --supporting-text-color: var(--md-sys-color-on-tertiary-container);
++    --trailing-icon-color: var(--md-sys-color-on-tertiary-container);
++    --trailing-supporting-text-color: var(--md-sys-color-on-tertiary-container);
++}
++
++@mixin md-menu-item-disabled {
++    --label-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --leading-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --supporting-text-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 38%
++    );
++    --trailing-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    --trailing-supporting-text-color: hsl(
++        from var(--md-sys-color-on-surface) h s l / 38%
++    );
++}
++
++// Base styles, from menu.scss. The item base sets only what the
++// button base does not already paint from the same token names
++// (label colour, typescale, inline padding).
++
++@mixin md-menu-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    padding-block: var(--group-padding);
++}
++
++@mixin md-menu-item-base {
++    position: relative;
++    isolation: isolate;
++    min-height: calc(var(--height) + 4px);
++    padding-block: var(--top-space) var(--bottom-space);
++    border-radius: var(--shape);
++    background-color: transparent;
++    background-image: none;
++    --icon-label-space: var(--between-space);
++    --md-icon-color: var(--leading-icon-color);
++    --md-icon-size: var(--leading-icon-size);
++
++    // The item's surface paints on ::before, as in labs/gb:
++    // inset 2px block and 4px inline from the item's box,
++    // inside the container's group padding. That inset is
++    // the menu's outer padding. The ripple paints there too,
++    // from the handler's custom properties.
++    &::before {
++        display: flex;
++        content: "";
++        position: absolute;
++        inset: 2px 4px;
++        z-index: -1;
++        border-radius: inherit;
++        background-color: var(--container-color);
++        background-image: var(--ripple);
++        animation: var(--ripple-animation);
++        transition: var(--ripple-transition);
++    }
++}
++
++// Item groups, from the menu tokens: a group is its own
++// container (the menu colour, elevation, and group padding).
++// Its outer corners take the container shape and its inner
++// corners the group shape, as in the segmented lists; a
++// middle group takes the group shape all round, and a lone
++// group the container shape.
++
++@mixin md-menu-group-base {
++    background-color: var(--container-color);
++    border-radius: var(--group-shape);
++    box-shadow: var(--container-elevation);
++    padding-block: var(--group-padding);
++}
++
++@mixin md-menu-group-first {
++    border-radius: var(--container-shape) var(--container-shape)
++        var(--group-shape) var(--group-shape);
++}
++
++@mixin md-menu-group-last {
++    border-radius: var(--group-shape) var(--group-shape)
++        var(--container-shape) var(--container-shape);
++}
++
++@mixin md-menu-group-only {
++    border-radius: var(--container-shape);
++}
+diff --git a/client/src/assets/_md-snackbar.scss b/client/src/assets/_md-snackbar.scss
+new file mode 100644
+index 0000000..2851106
+--- /dev/null
++++ b/client/src/assets/_md-snackbar.scss
+@@ -0,0 +1,59 @@
++// Material 3 snackbars, ported from labs/gb in material-web
++// (components/snackbar/snackbar.scss and _snackbar-tokens.scss):
++// the Toast component, the client's only snackbar. The whole bar
++// dismisses on click, so there is no action button or close icon;
++// the action and icon tokens are ported but unused. The base
++// mixin ports only the paint and typescale properties; Toast
++// keeps its own layout and enter/leave animation.
++
++@import "./colors";
++
++// Token mixins, from _snackbar-tokens.scss.
++
++@mixin md-snackbar-root {
++    --action-label-text-color: var(--md-sys-color-inverse-primary);
++    --action-label-text: var(--md-sys-typescale-label-lg);
++    --action-label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --action-label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --container-color: var(--md-sys-color-inverse-surface);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --icon-color: var(--md-sys-color-inverse-on-surface);
++    --icon-size: 24px;
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-color: var(--md-sys-color-inverse-on-surface);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --min-width: 344px;
++    --max-width: 672px;
++    --min-height: 48px;
++    --bottom-offset: 16px;
++    --position: absolute;
++    --z-index: 1000;
++}
++
++// Base styles, from snackbar.scss.
++
++@mixin md-snackbar-base {
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    box-sizing: border-box;
++    min-height: var(--min-height);
++}
++
++@mixin md-snackbar-label {
++    color: var(--supporting-text-color);
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    -webkit-font-smoothing: antialiased;
++}
++
++// The error kind: labs/gb has no error variant, so it overrides
++// the container and label with the sys error pair, as the filled
++// error button does in _md-button.scss.
++@mixin md-snackbar-error {
++    --container-color: var(--md-sys-color-error);
++    --supporting-text-color: var(--md-sys-color-on-error);
++}
+diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
+new file mode 100644
+index 0000000..dfe23fa
+--- /dev/null
++++ b/client/src/assets/_md-sys-tokens.scss
+@@ -0,0 +1,260 @@
++// Material 3 system tokens (shape, space, motion, elevation,
++// typescale, typeface, icon), from labs/gb/styles at the pinned
++// material-web revision; colour tokens are generated per scheme.
++// Unlayered: this client's CSS has no cascade layers.
++
++@font-face {
++    font-family: "Material Symbols";
++    font-style: normal;
++    font-weight: 400;
++    font-display: block;
++    src: url("./material-symbols.woff2?no-inline") format("woff2");
++}
++
++@property --md-icon-font {
++    syntax: "<string>#";
++    inherits: true;
++    initial-value: "Material Symbols";
++}
++@property --md-icon-color {
++    syntax: "<color>";
++    inherits: true;
++    initial-value: currentColor;
++}
++@property --md-icon-size {
++    syntax: "<length-percentage>";
++    inherits: true;
++    initial-value: 24px;
++}
++@property --md-icon-opsz {
++    syntax: "<number>";
++    inherits: true;
++    initial-value: 24;
++}
++@property --md-icon-wght {
++    syntax: "<number>";
++    inherits: true;
++    initial-value: 400;
++}
++@property --md-icon-fill {
++    syntax: "<number>";
++    inherits: true;
++    initial-value: 0;
++}
++@property --md-icon-grad {
++    syntax: "<number>";
++    inherits: true;
++    initial-value: 0;
++}
++
++:root {
++    // Shape (labs/gb/styles/shape/md-shape-tokens.scss).
++    --md-sys-shape-corner-none: 0px;
++    --md-sys-shape-corner-xs: 4px;
++    --md-sys-shape-corner-sm: 8px;
++    --md-sys-shape-corner-md: 12px;
++    --md-sys-shape-corner-lg: 16px;
++    --md-sys-shape-corner-lg-increased: 20px;
++    --md-sys-shape-corner-xl: 28px;
++    --md-sys-shape-corner-xl-increased: 32px;
++    --md-sys-shape-corner-xxl: 48px;
++    --md-sys-shape-corner-full: 50cqmin;
++
++    // Space (labs/gb/styles/space/md-space-tokens.scss).
++    --md-sys-space-unit: 8px;
++    --md-sys-space-0: calc(var(--md-sys-space-unit) * 0);
++    --md-sys-space-25: calc(var(--md-sys-space-unit) * 0.25);
++    --md-sys-space-50: calc(var(--md-sys-space-unit) * 0.5);
++    --md-sys-space-75: calc(var(--md-sys-space-unit) * 0.75);
++    --md-sys-space-100: var(--md-sys-space-unit);
++    --md-sys-space-125: calc(var(--md-sys-space-unit) * 1.25);
++    --md-sys-space-150: calc(var(--md-sys-space-unit) * 1.5);
++    --md-sys-space-175: calc(var(--md-sys-space-unit) * 1.75);
++    --md-sys-space-200: calc(var(--md-sys-space-unit) * 2);
++    --md-sys-space-250: calc(var(--md-sys-space-unit) * 2.5);
++    --md-sys-space-300: calc(var(--md-sys-space-unit) * 3);
++    --md-sys-space-400: calc(var(--md-sys-space-unit) * 4);
++    --md-sys-space-450: calc(var(--md-sys-space-unit) * 4.5);
++    --md-sys-space-500: calc(var(--md-sys-space-unit) * 5);
++    --md-sys-space-600: calc(var(--md-sys-space-unit) * 6);
++    --md-sys-space-700: calc(var(--md-sys-space-unit) * 7);
++    --md-sys-space-800: calc(var(--md-sys-space-unit) * 8);
++    --md-sys-space-900: calc(var(--md-sys-space-unit) * 9);
++
++    // Material 3 Expressive default spatial spring, web conversion.
++    // https://m3.material.io/styles/motion/overview/specs
++    --md-sys-motion-spring-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
++    --md-sys-motion-spring-default-spatial-duration: 500ms;
++    --md-sys-motion-spring-slow-spatial: cubic-bezier(0.39, 1.29, 0.35, 0.98);
++    --md-sys-motion-spring-slow-spatial-duration: 650ms;
++
++    // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
++    --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
++    --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
++    --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
++    --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
++    --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(
++        0.3,
++        0,
++        0.8,
++        0.15
++    );
++    --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(
++        0.05,
++        0.7,
++        0.1,
++        1
++    );
++    --md-sys-motion-duration-short1: 50ms;
++    --md-sys-motion-duration-short2: 100ms;
++    --md-sys-motion-duration-short3: 150ms;
++    --md-sys-motion-duration-short4: 200ms;
++    --md-sys-motion-duration-medium1: 250ms;
++    --md-sys-motion-duration-medium2: 300ms;
++    --md-sys-motion-duration-medium3: 350ms;
++    --md-sys-motion-duration-medium4: 400ms;
++    --md-sys-motion-duration-long1: 450ms;
++    --md-sys-motion-duration-long2: 500ms;
++    --md-sys-motion-duration-long3: 550ms;
++    --md-sys-motion-duration-long4: 600ms;
++    --md-sys-motion-duration-extra-long1: 700ms;
++    --md-sys-motion-duration-extra-long2: 800ms;
++    --md-sys-motion-duration-extra-long3: 900ms;
++    --md-sys-motion-duration-extra-long4: 1000ms;
++
++    // Elevation (labs/gb/styles/elevation/md-elevation-tokens.scss).
++    --md-sys-elevation-shadow-0: none;
++    --md-sys-elevation-shadow-1:
++        0 1px 2px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
++        0 1px 3px 1px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
++    --md-sys-elevation-shadow-2:
++        0 1px 2px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
++        0 2px 6px 2px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
++    --md-sys-elevation-shadow-3:
++        0 1px 3px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
++        0 4px 8px 3px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
++    --md-sys-elevation-shadow-4:
++        0 2px 3px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
++        0 6px 10px 4px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
++    --md-sys-elevation-shadow-5:
++        0 4px 4px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
++        0 8px 12px 6px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
++
++    // Typeface (labs/gb/styles/typography, which overrides the plain
++    // stack in-file; the stack here is this client's, as registered
++    // by the Fontsource package and used in _document.scss).
++    --md-ref-typeface-brand: var(--md-ref-typeface-plain);
++    --md-ref-typeface-plain:
++        "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
++    --md-ref-typeface-weight-regular: 400;
++    --md-ref-typeface-weight-medium: 500;
++    --md-ref-typeface-weight-bold: 700;
++
++    // Typescale (same source; axes are 'ROND' 100 for emphasized,
++    // normal otherwise, per the source's emission functions).
++    --md-sys-typescale-label-sm: 500 0.6875rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-label-sm-tracking: 0.03125rem;
++    --md-sys-typescale-label-sm-axes: normal;
++    --md-sys-typescale-emphasized-label-sm: 600 0.6875rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-label-sm-axes: "ROND" 100;
++    --md-sys-typescale-label-md: 500 0.75rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-label-md-tracking: 0.03125rem;
++    --md-sys-typescale-label-md-axes: normal;
++    --md-sys-typescale-emphasized-label-md: 600 0.75rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-label-md-axes: "ROND" 100;
++    --md-sys-typescale-label-lg: 500 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-label-lg-tracking: 0.00625rem;
++    --md-sys-typescale-label-lg-axes: normal;
++    --md-sys-typescale-emphasized-label-lg: 600 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-label-lg-axes: "ROND" 100;
++    --md-sys-typescale-body-sm: 400 0.75rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-body-sm-tracking: 0.025rem;
++    --md-sys-typescale-body-sm-axes: normal;
++    --md-sys-typescale-emphasized-body-sm: 500 0.75rem / 1rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-body-sm-axes: "ROND" 100;
++    --md-sys-typescale-body-md: 400 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-body-md-tracking: 0.015625rem;
++    --md-sys-typescale-body-md-axes: normal;
++    --md-sys-typescale-emphasized-body-md: 500 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-body-md-axes: "ROND" 100;
++    --md-sys-typescale-body-lg: 400 1rem / 1.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-body-lg-tracking: 0.03125rem;
++    --md-sys-typescale-body-lg-axes: normal;
++    --md-sys-typescale-emphasized-body-lg: 500 1rem / 1.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-body-lg-axes: "ROND" 100;
++    --md-sys-typescale-title-sm: 500 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-title-sm-tracking: 0.00625rem;
++    --md-sys-typescale-title-sm-axes: normal;
++    --md-sys-typescale-emphasized-title-sm: 600 0.875rem / 1.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-title-sm-axes: "ROND" 100;
++    --md-sys-typescale-title-md: 500 1rem / 1.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-title-md-tracking: 0.009375rem;
++    --md-sys-typescale-title-md-axes: normal;
++    --md-sys-typescale-emphasized-title-md: 600 1rem / 1.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-title-md-axes: "ROND" 100;
++    --md-sys-typescale-title-lg: 400 1.375rem / 1.75rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-title-lg-tracking: 0rem;
++    --md-sys-typescale-title-lg-axes: normal;
++    --md-sys-typescale-emphasized-title-lg: 500 1.375rem / 1.75rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-title-lg-axes: "ROND" 100;
++    --md-sys-typescale-headline-sm: 400 1.5rem / 2rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-headline-sm-tracking: 0rem;
++    --md-sys-typescale-headline-sm-axes: normal;
++    --md-sys-typescale-emphasized-headline-sm: 500 1.5rem / 2rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-headline-sm-axes: "ROND" 100;
++    --md-sys-typescale-headline-md: 400 1.75rem / 2.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-headline-md-tracking: 0rem;
++    --md-sys-typescale-headline-md-axes: normal;
++    --md-sys-typescale-emphasized-headline-md: 500 1.75rem / 2.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-headline-md-axes: "ROND" 100;
++    --md-sys-typescale-headline-lg: 400 2rem / 2.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-headline-lg-tracking: 0rem;
++    --md-sys-typescale-headline-lg-axes: normal;
++    --md-sys-typescale-emphasized-headline-lg: 500 2rem / 2.5rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-headline-lg-axes: "ROND" 100;
++    --md-sys-typescale-display-sm: 400 2.25rem / 2.75rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-display-sm-tracking: 0rem;
++    --md-sys-typescale-display-sm-axes: normal;
++    --md-sys-typescale-emphasized-display-sm: 500 2.25rem / 2.75rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-display-sm-axes: "ROND" 100;
++    --md-sys-typescale-display-md: 400 2.8125rem / 3.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-display-md-tracking: 0rem;
++    --md-sys-typescale-display-md-axes: normal;
++    --md-sys-typescale-emphasized-display-md: 500 2.8125rem / 3.25rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-display-md-axes: "ROND" 100;
++    --md-sys-typescale-display-lg: 400 3.5625rem / 4rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-display-lg-tracking: -0.015625rem;
++    --md-sys-typescale-display-lg-axes: normal;
++    --md-sys-typescale-emphasized-display-lg: 500 3.5625rem / 4rem
++        var(--md-ref-typeface-plain);
++    --md-sys-typescale-emphasized-display-lg-axes: "ROND" 100;
++}
+diff --git a/client/src/assets/_md-tabs.scss b/client/src/assets/_md-tabs.scss
+new file mode 100644
+index 0000000..42fbfd3
+--- /dev/null
++++ b/client/src/assets/_md-tabs.scss
+@@ -0,0 +1,151 @@
++// Material 3 tabs, ported from labs/gb in material-web
++// (components/tabs/tabs.scss and _tabs-tokens.scss): SidebarMain ->
++// primary, SidebarFooter and QuickTagsButton -> secondary,
++// FullscreenView -> selected icon colour only (its .tab-menu is a
++// floating toolbar, not a tab bar). This client marks the active tab
++// with .active, so the selected styles apply under .active. The
++// indicator is the selected tab's own ::after (labs/gb positions a
++// container ::after against child anchors; this client's tab labels
++// are bare text nodes). The focus ring is not ported (no focus ring
++// primitive yet); the focus colour change is.
++
++// Token mixins, from _tabs-tokens.scss.
++
++@mixin md-tabs-root {
++    --active-indicator-color: var(--md-sys-color-primary);
++    --active-indicator-height: 3px;
++    // Rounded top corners, square bottom corners (the token file's
++    // spec value; labs/gb writes 50cqmin, identical at 3px height).
++    --active-indicator-shape: 3px 3px 0 0;
++    --active-indicator-min-length: 24px;
++    --active-indicator-inset: 2px;
++    --icon-label-space: 8px;
++    --stacked-icon-label-space: 2px;
++    --badge-space: 4px;
++    --icon-badge-inset: 6px;
++    --container-color: var(--md-sys-color-surface);
++    --container-height: 48px;
++    --container-shape: var(--md-sys-shape-corner-none);
++    --divider-color: var(--md-sys-color-outline-variant);
++    --divider-thickness: 1px;
++    --focus-indicator-inset: 3px;
++    --focus-indicator-shape: 12px;
++    --focus-indicator-clearance: 5px;
++    --leading-space: 16px;
++    --tab-scroll-margin: var(--leading-space);
++    --trailing-space: 16px;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --icon-size: 24px;
++    --label-text: var(--md-sys-typescale-title-sm);
++    --label-text-axes: var(--md-sys-typescale-title-sm-axes);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --label-text-tracking: var(--md-sys-typescale-title-sm-tracking);
++}
++
++@mixin md-tabs-with-icon-and-label-text {
++    --container-height: 64px;
++}
++
++@mixin md-tabs-hover {
++    --icon-color: var(--md-sys-color-on-surface);
++    --label-text-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-tabs-focus {
++    --icon-color: var(--md-sys-color-on-surface);
++    --label-text-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-tabs-pressed {
++    --icon-color: var(--md-sys-color-on-surface);
++    --label-text-color: var(--md-sys-color-on-surface);
++}
++
++@mixin md-tabs-selected {
++    --icon-color: var(--md-sys-color-primary);
++    --label-text-color: var(--md-sys-color-primary);
++}
++
++@mixin md-tabs-secondary {
++    --active-indicator-color: var(--md-sys-color-primary);
++    --active-indicator-height: 2px;
++    --active-indicator-shape: 0;
++    --container-color: var(--md-sys-color-surface);
++    --container-height: 48px;
++    --container-shape: var(--md-sys-shape-corner-none);
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --icon-size: 24px;
++    --label-text: var(--md-sys-typescale-title-sm);
++    --label-text-axes: var(--md-sys-typescale-title-sm-axes);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --label-text-tracking: var(--md-sys-typescale-title-sm-tracking);
++}
++
++@mixin md-tabs-secondary-selected {
++    --icon-color: var(--md-sys-color-on-surface);
++    --label-text-color: var(--md-sys-color-on-surface);
++}
++
++// Base element styles, from tabs.scss.
++
++@mixin md-tabs-bar {
++    position: relative;
++    box-sizing: border-box;
++    background-color: var(--container-color);
++    border-radius: var(--container-shape);
++    min-block-size: var(--container-height);
++    overflow-inline: auto;
++    overflow-block: hidden;
++    overscroll-behavior-inline: contain;
++    scrollbar-width: none;
++}
++
++@mixin md-tab-base {
++    display: flex;
++    position: relative;
++    align-items: center;
++    justify-content: center;
++    gap: var(--icon-label-space);
++    box-sizing: border-box;
++    min-block-size: calc(var(--container-height) - var(--divider-thickness));
++    padding-inline: var(--leading-space) var(--trailing-space);
++    padding-block: 0;
++    border: none;
++    border-radius: 0;
++    background-color: transparent;
++    cursor: pointer;
++    user-select: none;
++    scroll-margin-inline: var(--tab-scroll-margin);
++    white-space: nowrap;
++    text-align: center;
++    color: var(--label-text-color);
++    font: var(--label-text);
++    letter-spacing: var(--label-text-tracking);
++    font-variation-settings: var(--label-text-axes);
++    --md-icon-color: var(--icon-color);
++    --md-icon-size: var(--icon-size);
++}
++
++// The active indicator, from tabs.scss's .tabs::after: primary tabs
++// hug the tab's content, secondary tabs span the whole tab. It sits
++// at the tab's bottom edge, extended by the divider thickness so it
++// covers the divider.
++@mixin md-tab-indicator {
++    &::after {
++        content: "";
++        position: absolute;
++        inset-block-end: calc(-1 * var(--divider-thickness));
++        block-size: var(--active-indicator-height);
++        background-color: var(--active-indicator-color);
++        border-radius: var(--active-indicator-shape);
++        inset-inline: calc(
++            var(--leading-space) + var(--active-indicator-inset)
++        );
++    }
++}
++
++@mixin md-tab-indicator-secondary {
++    &::after {
++        inset-inline: 0;
++    }
++}
+diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
+new file mode 100644
+index 0000000..d62ceb0
+--- /dev/null
++++ b/client/src/assets/_md-theme.scss
+@@ -0,0 +1,337 @@
++// Theme settings UI styles. The preset row, style picker, and
++// freeform picker follow the AOSP ThemePicker colour picker; the
++// dialogs, slider, icon buttons, and mode button group are the real
++// material-web components (see ThemeSettings.vue), so what remains
++// here is the preset circles, the style options, and the layout
++// around those components.
++
++@import "./colors";
++
++// The freeform dialog's actions row: the gb icon buttons are
++// centered, as in ThemePicker. The dialog supplies the padding.
++.theme-dialog-actions {
++    display: flex;
++    justify-content: center;
++    gap: var(--md-sys-space-100);
++}
++
++// Section header: "Select a color" and the freeform entry button, a
++// gb icon button whose container is surface-bright.
++
++.theme-header {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    padding-inline-end: 0;
++}
++
++.theme-header-title {
++    font: var(--md-sys-typescale-title-md);
++}
++
++.theme-freeform-btn {
++    flex: none;
++
++    &::part(icon-btn) {
++        --container-color: var(--md-sys-color-surface-bright);
++    }
++
++    md-gb-icon {
++        --md-icon-size: 20px;
++    }
++}
++
++// Preset circles. The top padding leaves room for the selected circle's
++// edit badge, which reaches 15px above the circle's top corner.
++
++.theme-seed-row {
++    display: flex;
++    gap: var(--md-sys-space-25);
++    overflow-x: auto;
++    padding-block: var(--md-sys-space-250) var(--md-sys-space-75);
++    padding-inline: var(--md-sys-space-250);
++    scroll-padding-inline: var(--md-sys-space-250);
++    scroll-behavior: smooth;
++}
++
++// Scrollability affordance hints for the row, following Modern Web
++// Guidance: a horizontal row of items gets a fade, drawn with a mask
++// on the scroller and driven by a scroll-driven animation, so each
++// end fades only while there is more content beyond it. The
++// fine-pointer grid further down does not scroll and turns this off.
++
++@property --fade-start {
++    syntax: "<length>";
++    inherits: false;
++    initial-value: 0px;
++}
++
++@property --fade-end {
++    syntax: "<length>";
++    inherits: false;
++    initial-value: 0px;
++}
++
++.theme-seed-row {
++    --fade-size: 2.5rem;
++    --fade-dir: right;
++    --fade-start-pos: 0;
++    --fade-end-pos: 100%;
++    scroll-padding-inline: var(--fade-size);
++    mask:
++        linear-gradient(black, black) no-clip subtract,
++        linear-gradient(to var(--fade-dir), black, transparent)
++            var(--fade-start-pos) 0 / var(--fade-start) 100% no-repeat
++            no-clip,
++        linear-gradient(to var(--fade-dir), transparent, black)
++            var(--fade-end-pos) 0 / var(--fade-end) 100% no-repeat no-clip;
++    animation:
++        reveal-fade-start linear both,
++        hide-fade-end linear both;
++    animation-timeline: scroll(self inline);
++    animation-range:
++        0 var(--fade-size),
++        calc(100% - var(--fade-size)) 100%;
++
++    &:dir(rtl) {
++        --fade-dir: left;
++        --fade-start-pos: 100%;
++        --fade-end-pos: 0;
++    }
++}
++
++@keyframes reveal-fade-start {
++    to {
++        --fade-start: var(--fade-size);
++    }
++}
++
++@keyframes hide-fade-end {
++    from {
++        --fade-end: var(--fade-size);
++    }
++}
++
++.theme-seed-option {
++    display: block;
++    position: relative;
++    flex: none;
++    width: 54px;
++    height: 54px;
++    padding: 0;
++    border: none;
++    background: transparent;
++    cursor: pointer;
++    // The option is the query container for the preview's circle
++    // radius (50cqmin of the option, not of the viewport), so the
++    // selected morph interpolates from a true circle.
++    container-type: size;
++}
++
++// The selected option's ring, following ThemePicker's ColorOption: a
++// full-size layer behind the preview, clipped to an 18px rounded
++// square, with a 3px primary border and a surface-bright fill showing
++// in the gap between the border and the preview.
++.theme-seed-ring {
++    position: absolute;
++    inset: 0;
++    border: 3px solid var(--md-sys-color-primary);
++    border-radius: 18px;
++    background: var(--md-sys-color-surface-bright);
++}
++
++// The preview is inset 7px in both states, as in ThemePicker; only
++// its shape changes, from a circle to a 12px rounded square when the
++// option is selected.
++.theme-seed-preview {
++    position: absolute;
++    inset: 7px;
++    display: grid;
++    grid-template-columns: 1fr 1fr;
++    grid-template-rows: 1fr 1fr;
++    border-radius: var(--md-sys-shape-corner-full);
++    overflow: hidden;
++    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++
++    span {
++        display: block;
++    }
++}
++
++.theme-seed-option.selected .theme-seed-preview {
++    border-radius: var(--md-sys-shape-corner-md);
++}
++
++// Edit badge on the selected circle: concentric surface-bright (18px
++// radius) and primary (14px radius) circles with a pencil icon, in a
++// 48px box offset 15px past the circle's top-end corner.
++.theme-seed-edit-badge {
++    position: absolute;
++    top: -15px;
++    inset-inline-end: -15px;
++    display: flex;
++    align-items: center;
++    justify-content: center;
++    width: 48px;
++    height: 48px;
++    pointer-events: none;
++
++    .badge-outer {
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        width: 36px;
++        height: 36px;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-surface-bright);
++    }
++
++    .badge-inner {
++        display: flex;
++        align-items: center;
++        justify-content: center;
++        width: 28px;
++        height: 28px;
++        border-radius: var(--md-sys-shape-corner-full);
++        background: var(--md-sys-color-primary);
++        color: var(--md-sys-color-on-primary);
++
++        md-gb-icon {
++            --md-icon-size: 16px;
++        }
++    }
++}
++
++// Fine pointers (a mouse or trackpad) lay the palettes out as a
++// wrapping grid with every option visible, as in Google Chat's
++// appearance settings, instead of a horizontally scrolling row. The
++// wider row gap keeps the selected option's edit badge, which
++// reaches 15px past its top corner, clear of the row above.
++@media (pointer: fine) {
++    .theme-seed-row {
++        flex-wrap: wrap;
++        gap: 15px 10px;
++        overflow-x: visible;
++        mask: none;
++        animation: none;
++    }
++}
++
++// Style picker options, following ThemePicker's variant picker: a
++// row of 68px columns, each a gradient preview in the same ringed
++// shape as the preset circles (scaled up from 54px) with the style's
++// label underneath. The selected style's label is emphasized and in
++// the on-surface color; the others are on-surface-variant.
++
++.theme-style-options {
++    display: flex;
++    gap: var(--md-sys-space-25);
++    overflow-x: auto;
++    padding-block: var(--md-sys-space-50) var(--md-sys-space-100);
++    padding-inline: var(--md-sys-space-100);
++    scroll-padding-inline: var(--md-sys-space-100);
++}
++
++.theme-style-option {
++    flex: none;
++    display: flex;
++    flex-direction: column;
++    width: 68px;
++    padding: 0;
++    border: none;
++    background: transparent;
++    cursor: pointer;
++}
++
++.theme-style-shape {
++    position: relative;
++    width: 68px;
++    height: 68px;
++    // As with the preset options: the preview's circle radius is
++    // 50cqmin of this shape, not of the viewport.
++    container-type: size;
++}
++
++.theme-style-preview {
++    position: absolute;
++    inset: 7px;
++    border-radius: var(--md-sys-shape-corner-full);
++    overflow: hidden;
++    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++
++    &.selected {
++        border-radius: var(--md-sys-shape-corner-md);
++    }
++}
++
++.theme-style-label {
++    margin-top: 3px;
++    text-align: center;
++    font: var(--md-sys-typescale-label-sm);
++    letter-spacing: var(--md-sys-typescale-label-sm-tracking);
++    color: var(--md-sys-color-on-surface-variant);
++
++    &.selected {
++        font-weight: 600;
++        color: var(--md-sys-color-on-surface);
++    }
++}
++
++// Freeform hue slider: the gb slider, with its track colors made
++// transparent so the spectrum band behind it shows through as the
++// track. The band is as tall as the small slider's track (24px) and
++// centered on it.
++
++.theme-freeform-body {
++    padding: var(--md-sys-space-100) var(--md-sys-space-200) var(--md-sys-space-50);
++}
++
++.hue-slider {
++    display: grid;
++}
++
++.hue-spectrum {
++    grid-area: 1 / 1;
++    align-self: center;
++    height: 24px;
++    border-radius: var(--md-sys-shape-corner-full);
++    mask-image: linear-gradient(
++        to right,
++        black calc(var(--hue-position) - 8px),
++        transparent calc(var(--hue-position) - 8px),
++        transparent calc(var(--hue-position) + 8px),
++        black calc(var(--hue-position) + 8px)
++    );
++}
++
++.hue-slider-control {
++    grid-area: 1 / 1;
++    inline-size: 100%;
++}
++
++// The slider part holds the component's tokens; setting the track
++// colors there is what the internal track rules read.
++.hue-slider-control::part(slider) {
++    --active-track-color: transparent;
++    --inactive-track-color: transparent;
++    --stop-indicator-color: transparent;
++    --stop-indicator-color-selected: transparent;
++}
++
++.theme-seed-option:focus-visible,
++.theme-style-option:focus-visible {
++    outline: 2px solid var(--md-sys-color-primary);
++    outline-offset: 2px;
++    border-radius: var(--md-sys-shape-corner-md);
++}
++
++@media (prefers-reduced-motion: reduce) {
++    .theme-seed-row {
++        scroll-behavior: auto;
++    }
++
++    .theme-seed-preview,
++    .theme-style-preview {
++        transition: none;
++    }
++}
+diff --git a/client/src/assets/_md-toolbar.scss b/client/src/assets/_md-toolbar.scss
+new file mode 100644
+index 0000000..5bda697
+--- /dev/null
++++ b/client/src/assets/_md-toolbar.scss
+@@ -0,0 +1,96 @@
++// Material 3 floating toolbar retrofit for the native viewer footer.
++// The upstream markup is a <footer> of buttons and one download link, so
++// only the styling and interaction states are ported here. The values come
++// from labs/gb's standard toolbar (components/toolbar/toolbar.scss and
++// _toolbar-tokens.scss) and its icon-button actions.
++
++@import "./md-icon-button";
++
++@mixin md-toolbar-root {
++    --button-container-color: var(--md-sys-color-surface-container);
++    --container-color: var(--md-sys-color-surface-container);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-leading-space: var(--md-sys-space-100);
++    --container-shape: calc(var(--horizontal-container-height) / 2);
++    --container-spacing: var(--md-sys-space-50);
++    --container-trailing-space: var(--md-sys-space-100);
++    --horizontal-container-height: 64px;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --motion-duration: var(--md-sys-motion-duration-short4);
++    --motion-easing: var(--md-sys-motion-easing-emphasized);
++    --selected-button-container-color: var(--md-sys-color-secondary-container);
++    --selected-icon-color: var(--md-sys-color-on-secondary-container);
++    --vertical-container-width: 64px;
++}
++
++@mixin md-toolbar-base {
++    align-items: center;
++    background-color: var(--container-color);
++    border: none;
++    border-radius: var(--container-shape);
++    box-shadow: var(--container-elevation);
++    box-sizing: border-box;
++    display: flex;
++    gap: var(--container-spacing);
++    isolation: isolate;
++    min-height: var(--horizontal-container-height);
++    padding-block: var(--container-leading-space);
++    padding-inline: var(--container-leading-space)
++        var(--container-trailing-space);
++    position: relative;
++    transition:
++        border-radius var(--motion-duration) var(--motion-easing),
++        background-color var(--motion-duration) var(--motion-easing);
++    user-select: none;
++
++    > :focus-within {
++        z-index: 1;
++    }
++}
++
++@mixin md-toolbar-vertical {
++    --container-shape: calc(var(--vertical-container-width) / 2);
++    flex-direction: column;
++    height: fit-content;
++    min-height: 0;
++    min-width: var(--vertical-container-width);
++    padding-block: var(--container-leading-space)
++        var(--container-trailing-space);
++    padding-inline: var(--container-leading-space);
++    width: fit-content;
++}
++
++@mixin md-toolbar-action {
++    @include md-icon-btn-root;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++
++    --container-color: transparent;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    font-size: var(--icon-size);
++    padding: 0;
++    text-decoration: none;
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-icon-btn-pressed;
++    }
++
++    &[aria-pressed="true"] {
++        --container-color: var(--selected-button-container-color);
++        --container-shape: var(--md-sys-shape-corner-md);
++        --icon-color: var(--selected-icon-color);
++    }
++
++    &:is(:disabled, .disabled, [aria-disabled="true"]) {
++        --container-color: transparent;
++        --icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++        cursor: default;
++    }
++
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
++    }
++}
+diff --git a/client/src/assets/material-symbols.woff2 b/client/src/assets/material-symbols.woff2
+new file mode 100644
+index 0000000000000000000000000000000000000000..d5c0a32937acab455277f747f65a0ac02bc558cb
+GIT binary patch
+literal 6516
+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
+aQQLd0)dCw-;7HFy+p{~PtyhT`Yx>pfkb>L*
+
+literal 0
+HcmV?d00001
+
+-- 
+2.47.3
+

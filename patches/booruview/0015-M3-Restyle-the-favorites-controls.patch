@@ -1,0 +1,300 @@
+From f664272f7ce8cb84d6b3805f286254ee5dcf64e8 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:30:56 -0500
+Subject: [PATCH] [M3] Restyle the favorites controls
+
+Apply Material styles to favorites navigation and import.
+
+Assisted-By: OpenAI
+---
+ .../components/favorites/FavoritesHeader.vue  |  19 +-
+ .../favorites/ImportGelbooruFavs.vue          | 169 ++++++++++--------
+ 2 files changed, 105 insertions(+), 83 deletions(-)
+
+diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
+index c4b6e0b..177cfc6 100644
+--- a/client/src/components/favorites/FavoritesHeader.vue
++++ b/client/src/components/favorites/FavoritesHeader.vue
+@@ -1,8 +1,6 @@
+ <script setup lang="ts">
+ import { onMounted, onUnmounted, ref } from "vue";
+ import store from "@/store";
+-import IconChevronDown from "~icons/bi/chevron-down";
+-import IconChevronUp from "~icons/bi/chevron-up";
+ import ImportGelbooruFavs from "./ImportGelbooruFavs.vue";
+ 
+ const showFavsModal = ref(false);
+@@ -37,8 +35,15 @@ onUnmounted(() =>
+         </button>
+     </div>
+     <button class="header-toggle-btn" @click="onToggle">
+-        <IconChevronUp v-if="store.settings.favHeaderOpen" class="bi" />
+-        <IconChevronDown v-else class="bi" />
++        <md-gb-icon
++            v-if="store.settings.favHeaderOpen"
++            class="ui-icon"
++            aria-hidden="true"
++            >expand_less</md-gb-icon
++        >
++        <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++            >expand_more</md-gb-icon
++        >
+     </button>
+ 
+     <Teleport to="body">
+@@ -61,12 +66,12 @@ onUnmounted(() =>
+ }
+ 
+ .header-toggle-btn {
+-    border: 1px solid #666;
++    border: 1px solid var(--md-sys-color-outline);
+     border-top: none;
+     padding: 0.6rem 1.6rem;
+     border-radius: 0 0 6px 6px;
+-    background-color: #1e1e1e;
+-    color: #aaa;
++    background-color: var(--md-sys-color-surface-container-low);
++    color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+     display: block;
+     margin: auto;
+diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
+index b9cbd2c..f094c9b 100644
+--- a/client/src/components/favorites/ImportGelbooruFavs.vue
++++ b/client/src/components/favorites/ImportGelbooruFavs.vue
+@@ -1,11 +1,21 @@
+ <script setup lang="ts">
+-import { computed, onUnmounted, ref } from "vue";
++import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+ import { delay } from "@/fetch";
+ import store from "@/store";
+-import IconXLg from "~icons/bi/x-lg";
+-import ScreenCover from "../ScreenCover.vue";
+ 
+ const emit = defineEmits(["close"]);
++const dialog = useTemplateRef("dialog");
++let opener: HTMLElement | null = null;
++
++onMounted(() => {
++    opener =
++        document.activeElement instanceof HTMLElement
++            ? document.activeElement
++            : null;
++    dialog.value?.showModal();
++});
++
++onUnmounted(() => opener?.focus());
+ const input = ref("");
+ const importing = ref(false);
+ const importPageMax = ref(0);
+@@ -99,6 +109,7 @@ async function onSubmit() {
+ }
+ 
+ function onClose() {
++    dialog.value?.close();
+     importing.value = false;
+     emit("close");
+ }
+@@ -109,93 +120,97 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div class="modal-container">
+-        <ScreenCover @click="onClose" />
+-
+-        <div class="modal">
+-            <button class="btn-close" @click="onClose">
+-                <IconXLg class="bi" />
+-            </button>
+-            <div class="modal-body">
++    <dialog
++        ref="dialog"
++        class="modal"
++        aria-label="Import Gelbooru favorites"
++        @cancel.prevent="onClose"
++        @click.self="onClose"
++    >
++        <button
++            type="button"
++            class="btn-close"
++            aria-label="Close"
++            autofocus
++            @click="onClose"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++        </button>
++        <div class="modal-body">
++            <p>
++                To import your favorite posts from Gelbooru, you'll need your
++                account ID.
++            </p>
++            <ol>
++                <li>Login to your Gelbooru account</li>
++                <li>
++                    Go to the
++                    <a
++                        href="https://gelbooru.com/index.php?page=account&s=home"
++                        target="_blank"
++                        >account page</a
++                    >
++                </li>
++                <li>Click on <strong>My Profile</strong></li>
++                <li>Copy the number in the URL, for example:</li>
++            </ol>
++            <pre>https://gelbooru.com/...&amp;id=<strong>123456789</strong></pre>
++            <form @submit.prevent="onSubmit">
+                 <p>
+-                    To import your favorite posts from Gelbooru, you'll need
+-                    your account ID.
++                    Importing might take a few minutes if you have a lot of
++                    favorites. Keep this screen open until the import is done.
+                 </p>
+-                <ol>
+-                    <li>Login to your Gelbooru account</li>
+-                    <li>
+-                        Go to the
+-                        <a
+-                            href="https://gelbooru.com/index.php?page=account&s=home"
+-                            target="_blank"
+-                            >account page</a
+-                        >
+-                    </li>
+-                    <li>Click on <strong>My Profile</strong></li>
+-                    <li>Copy the number in the URL, for example:</li>
+-                </ol>
+-                <pre>https://gelbooru.com/...&amp;id=<strong>123456789</strong></pre>
+-                <form @submit.prevent="onSubmit">
+-                    <p>
+-                        Importing might take a few minutes if you have a lot of
+-                        favorites. Keep this screen open until the import is
+-                        done.
+-                    </p>
+-                    <input
+-                        type="text"
+-                        class="text-input rounded input-block"
+-                        :value="input"
+-                        @input="onInput"
+-                        placeholder="account id here"
+-                    />
+-                    <button
+-                        type="submit"
+-                        class="btn-primary btn-rounded btn-block"
+-                        :disabled="importing || !input.length"
+-                    >
+-                        {{ btnText }}
+-                    </button>
+-                </form>
+-            </div>
++                <input
++                    type="text"
++                    class="text-input rounded input-block"
++                    :value="input"
++                    @input="onInput"
++                    placeholder="account id here"
++                    aria-label="Gelbooru account ID"
++                    inputmode="numeric"
++                />
++                <button
++                    type="submit"
++                    class="btn-primary btn-rounded btn-block"
++                    :disabled="importing || !input.length"
++                >
++                    {{ btnText }}
++                </button>
++            </form>
+         </div>
+-    </div>
++    </dialog>
+ </template>
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
+-
+-.modal-container {
+-    position: fixed;
+-    top: 0;
+-    left: 0;
+-    right: 0;
+-    bottom: 0;
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    z-index: 1;
+-}
++@import "@/assets/md-dialog";
+ 
+ .modal {
+-    position: relative;
+-    z-index: 1000;
+-    color: #ccc;
+-    margin: 1rem;
+-    max-width: 400px;
+-    background-color: $color-primary;
+-    border-radius: 10px;
++    @include md-dialog-root;
++    @include md-dialog-base;
++    color: var(--md-sys-color-on-surface);
++    border: 0;
++    margin: auto;
++    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
++    max-block-size: calc(100% - var(--md-sys-space-400));
++    overflow: auto;
++
++    &::backdrop {
++        @include md-dialog-scrim;
++    }
+ }
+ 
+ .modal-body {
++    @include md-dialog-supporting-text;
+     padding: 0.01em 0.8em;
+ }
+ 
+ .btn-close {
+     border: none;
+     background: none;
+-    color: white;
++    color: var(--md-sys-color-on-surface);
+     padding: 6px;
+     margin: 6px;
+     float: right;
+@@ -203,26 +218,28 @@ onUnmounted(() => {
+ }
+ 
+ .text-input {
+-    background-color: $color-darkgray;
++    background-color: var(--md-sys-color-surface-container-highest);
+ }
+ 
+ form {
+-    border-top: 2px solid $color-primary-lighter;
++    border-top: 2px solid var(--md-sys-color-outline-variant);
+     margin-top: 1em;
+ }
+ 
+ pre {
+-    background-color: $color-darkgray;
+-    color: #999;
++    background-color: var(--md-sys-color-surface-container-highest);
++    color: var(--md-sys-color-on-surface-variant);
+     padding: 1em;
+     font-size: 0.8em;
+-    width: min-content;
++    max-inline-size: 100%;
++    white-space: pre-wrap;
++    overflow-wrap: anywhere;
+     margin: auto;
+     pointer-events: none;
+     user-select: none;
+ 
+     strong {
+-        color: white;
++        color: var(--md-sys-color-on-surface);
+     }
+ }
+ 
+-- 
+2.47.3
+

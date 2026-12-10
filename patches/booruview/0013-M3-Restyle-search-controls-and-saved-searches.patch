@@ -1,0 +1,856 @@
+From e371dbde6224fb3fcdf2c7a3be2fd203d3ed276b Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:30:24 -0500
+Subject: [PATCH] [M3] Restyle search controls and saved searches
+
+Use a Material submit button and retain native search actions and focus
+restoration.
+
+Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
+---
+ .../src/components/search/QuickTagsButton.vue | 129 ++++++++++++++----
+ .../components/search/SearchFooterButtons.vue |  71 +++++++---
+ client/src/components/search/SearchForm.vue   |  87 ++++++------
+ client/src/components/search/Suggestions.vue  |  56 ++++----
+ .../src/components/sidebar/main/RecentTab.vue |  57 +++++---
+ .../src/components/sidebar/main/SavedTab.vue  |  72 +++++++---
+ 6 files changed, 317 insertions(+), 155 deletions(-)
+
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index 1fc94c7..77fb2a5 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -2,13 +2,9 @@
+ import { computed, ref, useTemplateRef } from "vue";
+ import store from "@/store";
+ import { sortTags } from "@/tag";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
+-import IconTagsFill from "~icons/bi/tags-fill";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import Chip from "../tag-chip/Chip.vue";
+ 
+-const blacklist = store.blacklist();
+ const styledTag = (tag: Tag) =>
+     computed<TagChip>(() => {
+         let style: ChipStyle = "default";
+@@ -18,9 +14,10 @@ const styledTag = (tag: Tag) =>
+         } else if (store.query.isExcluded(tag.name)) {
+             style = "strikethrough";
+         } else {
+-            const isBlacklisted =
+-                blacklist.value.findIndex((t) => t.name === tag.name) !== -1;
+-            if (isBlacklisted) {
++            const isExcluded = (store.contentExclusions() ?? []).some(
++                (t) => t.name === tag.name,
++            );
++            if (isExcluded) {
+                 style = "strikethrough";
+             }
+         }
+@@ -58,7 +55,8 @@ type Tab = "favs" | "sortfilter";
+ const currentTab = ref<Tab>("favs");
+ 
+ const open = ref(false);
+-const btnRef = useTemplateRef("button");
++const btnRef = useTemplateRef<HTMLElement>("button");
++const getButton = () => btnRef.value;
+ 
+ const favTags = store.favoriteTags();
+ 
+@@ -89,15 +87,28 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ <template>
+     <button
+         ref="button"
+-        class="btn-quick-tags btn-primary"
++        type="button"
++        class="btn-quick-tags"
++        :aria-expanded="open"
+         aria-label="Quick tags"
++        title="Quick tags"
+         @click="open = !open"
+     >
+-        <IconCaretUpFill v-if="open" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />{{ " "
+-        }}<IconTagsFill class="bi" />
++        <md-gb-icon v-if="open" class="icon-filled ui-icon" aria-hidden="true"
++            >arrow_drop_up</md-gb-icon
++        >
++        <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++            >arrow_drop_down</md-gb-icon
++        >{{ " "
++        }}<md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++            >sell</md-gb-icon
++        >
+     </button>
+-    <DropdownMenu :el="() => btnRef" v-model:show="open">
++    <DropdownMenu
++        popup-class="quick-tags-popup"
++        :el="getButton"
++        v-model:show="open"
++    >
+         <div class="tabs">
+             <button
+                 class="tab-btn"
+@@ -165,45 +176,95 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
++@import "@/assets/md-icon-button";
++@import "@/assets/md-tabs";
+ 
+ .tabs {
+     display: flex;
+     gap: 0.4rem;
+-    padding: 0.8rem;
++    padding: var(--md-sys-space-150);
+     padding-bottom: 0;
+-    background-color: #151515;
+-    border-bottom: 1px solid #555;
++    border-bottom: var(--divider-thickness) solid var(--divider-color);
+ }
+ 
+ .tab-btn {
+-    border: 1px solid #555;
+-    border-bottom: none;
+-    border-radius: 4px 4px 0 0;
+-    background-color: #1e1e1e;
+-    color: #999;
+     cursor: pointer;
+     width: min-content;
+     text-wrap: nowrap;
++}
++
++// Material 3 secondary tabs, from @/assets/md-tabs; they override the
++// tab styles above.
++.tabs {
++    @include md-tabs-root;
++    @include md-tabs-secondary;
++    @include md-tabs-bar;
++    --container-color: var(--md-sys-color-surface-container-high);
++    // The tabs sit flush with the top of the dropdown, as in labs/gb;
++    // the horizontal padding stays so the labels line up with the
++    // content below.
++    padding-top: 0;
++}
++
++.tab-btn {
++    @include md-tab-base;
++
++    &:hover:not(.active) {
++        @include md-tabs-hover;
++    }
++
++    &:focus-visible:not(.active) {
++        @include md-tabs-focus;
++    }
++
++    &:active:not(.active) {
++        @include md-tabs-pressed;
++    }
+ 
+     &.active {
+-        border-color: #695675;
+-        color: #bb9fce;
+-        background-color: #342b3a;
++        @include md-tabs-secondary-selected;
++        @include md-tab-indicator;
++        @include md-tab-indicator-secondary;
++        --active-indicator-color: var(--md-sys-color-primary);
++        --icon-color: var(--md-sys-color-on-surface);
++        --label-text-color: var(--md-sys-color-on-surface);
++        background-color: transparent;
++        color: var(--label-text-color);
+     }
+ }
+ 
+ .btn-quick-tags {
++    /* attached to the search input on its right side */
++    @include md-icon-btn-root;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++    aspect-ratio: auto;
++    align-items: center;
++    display: inline-flex;
++    font-size: var(--icon-size);
++    margin-left: -1px;
++    padding-inline: var(--leading-space) var(--trailing-space);
++    width: auto;
++    --outline-color: var(--md-sys-color-outline);
++    --outline-width: 1px;
++    border-top-left-radius: 0;
++    border-bottom-left-radius: 0;
+     border-top-right-radius: 4px;
+     border-bottom-right-radius: 4px;
+ 
+-    .bi + .bi {
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
++    }
++
++    .ui-icon + .ui-icon {
+         margin-left: 0.4em;
+     }
+ }
+ 
+ .content-container {
+-    padding: 0.8rem;
+-    background-color: #1c1c1c;
++    padding: var(--md-sys-space-150);
++    background-color: var(--md-sys-color-surface-container-high);
+     overflow-y: auto;
+     max-width: 300px;
+     max-height: 350px;
+@@ -217,6 +278,20 @@ const sortedFavTags = computed<TagChip[]>(() => {
+     }
+ }
+ 
++:global(.dropdown.quick-tags-popup:not(:has(> .menu-group))) {
++    --container-color: var(--md-sys-color-surface-container-high);
++    background-color: var(--md-sys-color-surface-container-high);
++}
++
++:global(.quick-tags-popup .tabs),
++:global(.quick-tags-popup .content-container) {
++    background-color: var(--md-sys-color-surface-container-high);
++}
++
++:global(.quick-tags-popup .chip) {
++    --container-color: var(--md-sys-color-surface-container-high) !important;
++}
++
+ .chip-list {
+     display: flex;
+     flex-direction: column;
+diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
+index d858e51..588aede 100644
+--- a/client/src/components/search/SearchFooterButtons.vue
++++ b/client/src/components/search/SearchFooterButtons.vue
+@@ -1,9 +1,6 @@
+ <script setup lang="ts">
+ import { computed } from "vue";
+ import store from "@/store";
+-import IconBookmark from "~icons/bi/bookmark";
+-import IconBookmarkFill from "~icons/bi/bookmark-fill";
+-import IconEraserFill from "~icons/bi/eraser-fill";
+ 
+ const savedSearches = store.savedSearches();
+ const isSaved = computed(() => {
+@@ -15,6 +12,7 @@ const isSaved = computed(() => {
+ 
+ function clearTags() {
+     store.query.clear();
++    store.onFocusSearchInput.dispatchEvent(new Event("focus_search_input"));
+ }
+ 
+ function saveSearch() {
+@@ -33,37 +31,72 @@ function unsaveSearch() {
+ 
+ <template>
+     <div class="footer-btns">
+-        <button title="clear tags" aria-label="Clear search" @click="clearTags()">
+-            <IconEraserFill class="bi" />
++        <button
++            type="button"
++            class="btn-icon"
++            aria-label="Clear search"
++            title="Clear search"
++            @click="clearTags()"
++        >
++            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                >ink_eraser</md-gb-icon
++            >
+         </button>
+         <template v-if="store.canSaveSearches">
+-            <button v-if="!isSaved" title="save search" aria-label="Save search" @click="saveSearch()">
+-                <IconBookmark class="bi" />
++            <button
++                v-if="!isSaved"
++                type="button"
++                class="btn-icon"
++                aria-label="Save search"
++                title="Save search"
++                @click="saveSearch()"
++            >
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >bookmark</md-gb-icon
++                >
+             </button>
+-            <button v-else title="unsave search" aria-label="Unsave search" @click="unsaveSearch()">
+-                <IconBookmarkFill class="bi" />
++            <button
++                v-else
++                type="button"
++                class="btn-icon"
++                aria-label="Unsave search"
++                title="Unsave search"
++                @click="unsaveSearch()"
++            >
++                <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                    >bookmark</md-gb-icon
++                >
+             </button>
+         </template>
+     </div>
+ </template>
+ 
+ <style lang="scss" scoped>
++@import "@/assets/md-icon-button";
++
+ .footer-btns {
+     display: flex;
+     justify-content: flex-end;
+     gap: 0.8em;
+     margin-top: 0.8em;
++}
++
++.btn-icon {
++    @include md-icon-btn-root;
++    @include md-icon-btn-standard;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++    font-size: var(--icon-size);
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-icon-btn-pressed;
++    }
+ 
+-    button {
+-        background-color: #333;
+-        border: 1px solid #555;
+-        color: #ddd;
+-        border-radius: 4px;
+-        padding: 0.3em 0.4em;
+-        width: 36px;
+-        height: 36px;
+-        font-size: 1.2em;
+-        cursor: pointer;
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
+     }
+ }
+ </style>
+diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
+index df520e5..3496560 100644
+--- a/client/src/components/search/SearchForm.vue
++++ b/client/src/components/search/SearchForm.vue
+@@ -9,7 +9,7 @@ import {
+ } from "vue";
+ import { useDismiss } from "@/composable";
+ import store, { searchCache } from "@/store";
+-import IconPlus from "~icons/bi/plus";
++import "@/material-web/labs/gb/components/button/md-gb-button";
+ import QuickTagsButton from "./QuickTagsButton.vue";
+ import SearchSuggestions from "./Suggestions.vue";
+ 
+@@ -54,19 +54,30 @@ useDismiss(
+ );
+ 
+ function setSuggestions(tags: Tag[]) {
++    // Filter out excluded/already in search. Only the suggestion list
++    // is filtered; the user's entered text is never touched.
+     const exclusions = store.contentExclusions();
+     suggestions.value = exclusions
+         ? tags.filter(
+-              (tag) =>
+-                  !store.query.isIncluded(tag.name) &&
+-                  !store.query.isExcluded(tag.name) &&
+-                  !exclusions.some((excluded) => tag.name === excluded.name),
++              (t) =>
++                  !store.query.isIncluded(t.name) &&
++                  !store.query.isExcluded(t.name) &&
++                  !exclusions.some((bl) => t.name === bl.name),
+           )
+         : [];
+-    if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
++    if (selectedIndex.value >= suggestions.value.length) {
++        selectedIndex.value = -1;
++    }
+ }
+ 
+-watch(() => store.contentExclusions(), () => setSuggestions(suggestions.value));
++watch(
++    () => store.contentExclusions(),
++    () => {
++        if (suggestions.value.length > 0) {
++            setSuggestions(suggestions.value);
++        }
++    },
++);
+ 
+ function doTagSearch(query: string) {
+     if (smartSuggestionValue.value.length === 0) {
+@@ -336,24 +347,25 @@ onUnmounted(() => {
+             v-if="showSuggestions"
+         />
+     </div>
+-    <button
+-        class="submit-btn btn-primary btn-rounded"
+-        type="submit"
++    <md-gb-button
++        class="submit-btn"
++        color="filled"
++        size="md"
++        type="button"
+         @click="onSubmit"
+         :disabled="showSpinner"
+     >
+         <span v-if="showSpinner" class="spinner"></span>
+-        <span v-else-if="inputVal.length > 0"
+-            ><IconPlus class="bi" /> add to search</span
+-        >
++        <template v-else-if="inputVal.length > 0">
++            <md-gb-icon class="submit-icon" aria-hidden="true">add</md-gb-icon>
++            <span>add to search</span>
++        </template>
+         <span v-else-if="$route.name === 'favorites'"> search favorites </span>
+         <span v-else>search</span>
+-    </button>
++    </md-gb-button>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
+ 
+ .input-container {
+@@ -381,35 +393,32 @@ onUnmounted(() => {
+ }
+ 
+ .submit-btn {
+-    $spinner-size: 20px;
+-
+-    display: block;
++    display: flex;
+     width: 100%;
+-    line-height: $spinner-size;
++}
+ 
+-    span {
+-        display: block;
+-        margin: 0 auto;
+-    }
++.submit-icon {
++    width: var(--md-icon-size);
++    height: var(--md-icon-size);
++}
++
++.spinner {
++    width: 20px;
++    height: 20px;
++    border-radius: 50%;
++    border: 2px solid currentColor;
++    border-bottom-color: transparent;
++}
+ 
++@media (prefers-reduced-motion: no-preference) {
+     .spinner {
+-        width: $spinner-size;
+-        height: $spinner-size;
+-        border-radius: 50%;
+-        border: 2px solid #fff;
+-        border-bottom-color: transparent;
+         animation: linear 1s spin-anim infinite;
+-        display: block;
+-
+-        @keyframes spin-anim {
+-            from {
+-                rotate: 0;
+-            }
++    }
++}
+ 
+-            to {
+-                rotate: 360deg;
+-            }
+-        }
++@keyframes spin-anim {
++    to {
++        rotate: 360deg;
+     }
+ }
+ </style>
+diff --git a/client/src/components/search/Suggestions.vue b/client/src/components/search/Suggestions.vue
+index 49d3502..86afd4e 100644
+--- a/client/src/components/search/Suggestions.vue
++++ b/client/src/components/search/Suggestions.vue
+@@ -6,7 +6,6 @@ import {
+     watchPostEffect,
+ } from "vue";
+ import store from "@/store";
+-import IconHeartFill from "~icons/bi/heart-fill";
+ 
+ defineEmits<{ click: [index: number] }>();
+ 
+@@ -49,10 +48,12 @@ watchPostEffect(() => {
+             @click="$emit('click', i)"
+         >
+             <span class="name"
+-                ><IconHeartFill
+-                    class="fav-icon bi"
++                ><md-gb-icon
++                    class="icon-filled fav-icon ui-icon"
+                     v-if="isFavorited(tag).value"
+-                />
++                    aria-hidden="true"
++                    >favorite</md-gb-icon
++                >
+                 {{ tag.name.replace(/_/g, " ") }}</span
+             >
+             <span class="count" v-if="tag.type !== 'unknown'">
+@@ -63,18 +64,16 @@ watchPostEffect(() => {
+ </template>
+ 
+ <style scoped lang="scss">
+-@import "@/assets/colors";
+-
+ .tag-list {
+     margin: 0;
+     padding: 0;
+ }
+ 
+ .list-item {
+-    background-color: $color-darkgray;
+-    border: 1px solid $color-lightgray;
+-    color: #000;
+-    padding: 0.5em;
++    background-color: var(--md-sys-color-surface-bright);
++    border: 1px solid var(--md-sys-color-outline-variant);
++    color: var(--md-sys-color-on-surface);
++    padding: var(--md-sys-space-100);
+     font-size: 1.1rem;
+     list-style: none;
+     margin-top: -1px;
+@@ -85,7 +84,11 @@ watchPostEffect(() => {
+ 
+     &:hover,
+     &:focus {
+-        background-color: #303030;
++        background-color: color-mix(
++            in srgb,
++            var(--md-sys-color-on-surface) 8%,
++            var(--md-sys-color-surface-bright)
++        );
+     }
+ }
+ 
+@@ -96,34 +99,21 @@ watchPostEffect(() => {
+ 
+ .fav-icon {
+     font-size: 0.8em;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ .count {
+-    color: #aaa;
+-}
+-
+-.tag {
+-    color: #9cc2e3;
+-}
+-
+-.artist {
+-    color: #d51919;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ 
+-.copyright {
+-    color: #c928c9;
++.tag .name {
++    color: var(--md-sys-color-primary);
+ }
+ 
+-.character {
+-    color: #0a0;
+-}
+-
+-.metadata {
+-    color: #f80;
+-}
+-
+-.deprecated,
+-.unknown {
+-    color: #6275ae;
++@each $type in artist, copyright, character, metadata, deprecated, unknown
++{
++    .#{$type} .name {
++        color: var(--mochi-sys-color-#{$type}, var(--md-sys-color-on-surface));
++    }
+ }
+ </style>
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index 2a69c21..299bbd2 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -4,7 +4,6 @@ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+ import store from "@/store";
+-import IconTrash3 from "~icons/bi/trash3";
+ 
+ const history = store.searchHistory();
+ const listRef = useTemplateRef("recentList");
+@@ -27,11 +26,17 @@ function styledTags(query: SearchQuery) {
+ async function onDelete(index: number) {
+     const entry = history.value[index];
+     if (!entry) return;
++
+     store.removeFromSearchHistory([entry.query.toJSONSimple()]);
+     await nextTick();
+-    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+-    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
+-    else listRef.value?.focus();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
++        ".btn-delete",
++    );
++    if (buttons?.length) {
++        buttons[Math.min(index, buttons.length - 1)]?.focus();
++    } else {
++        listRef.value?.focus();
++    }
+ }
+ </script>
+ 
+@@ -50,12 +55,15 @@ async function onDelete(index: number) {
+             </div>
+             <div class="entry-footer">
+                 <button
++                    type="button"
+                     class="btn-delete"
+                     aria-label="Remove search from history"
+-                    title="remove from history"
++                    title="Remove search from history"
+                     @click="onDelete(i)"
+                 >
+-                    <IconTrash3 class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >delete</md-gb-icon
++                    >
+                 </button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+@@ -83,21 +91,29 @@ async function onDelete(index: number) {
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
++@import "@/assets/md-icon-button";
+ 
++// Material 3 filled card, from @/assets/md-card. The card is the entry
++// itself; the tag list and footer inside it no longer paint their own
++// backgrounds.
+ .history-entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
+     margin-bottom: 0.8rem;
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid
++        var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -107,16 +123,25 @@ async function onDelete(index: number) {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+-    border: none;
+-    background: none;
+-    cursor: pointer;
+-    padding: 0.6rem;
++    @include md-icon-btn-root;
++    @include md-icon-btn-standard;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++    font-size: var(--icon-size);
+     margin: 0.6rem;
+-    font-size: 20px;
+-    color: $color-primary-light;
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-icon-btn-pressed;
++    }
++
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
++    }
+ }
+ </style>
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index 8bcba1c..c943b80 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -4,9 +4,6 @@ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+ import store from "@/store";
+-import IconBookmark from "~icons/bi/bookmark";
+-import IconBookmarkFill from "~icons/bi/bookmark-fill";
+-import IconTrash3 from "~icons/bi/trash3";
+ 
+ const savedSearches = store.savedSearches();
+ const listRef = useTemplateRef("savedList");
+@@ -29,11 +26,17 @@ function styledTags(query: SearchQuery) {
+ async function onDelete(index: number) {
+     const entry = savedSearches.value[index];
+     if (!entry) return;
++
+     store.removeFromSavedSearches([entry.query.toJSONSimple()]);
+     await nextTick();
+-    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+-    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
+-    else listRef.value?.focus();
++    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
++        ".btn-delete",
++    );
++    if (buttons?.length) {
++        buttons[Math.min(index, buttons.length - 1)]?.focus();
++    } else {
++        listRef.value?.focus();
++    }
+ }
+ 
+ function tip() {
+@@ -44,7 +47,10 @@ function tip() {
+ <template>
+     <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
+         Your saved searches will appear here. Searches can be saved with the
+-        <IconBookmark class="bi" @click="tip" /> button.
++        <md-gb-icon class="ui-icon" @click="tip" aria-hidden="true"
++            >bookmark</md-gb-icon
++        >
++        button.
+     </p>
+     <div v-else ref="savedList" class="recent-list" tabindex="-1">
+         <div
+@@ -52,19 +58,26 @@ function tip() {
+             v-for="(entry, i) of savedSearches"
+             :key="entry.date.getTime()"
+         >
+-            <IconBookmarkFill class="bi corner-icon" />
++            <md-gb-icon
++                class="icon-filled ui-icon corner-icon"
++                aria-hidden="true"
++                >bookmark</md-gb-icon
++            >
+ 
+             <div class="tag-list">
+                 <TagList :tags="styledTags(entry.query).value" />
+             </div>
+             <div class="entry-footer">
+                 <button
++                    type="button"
+                     class="btn-delete"
+                     aria-label="Remove saved search"
+-                    title="remove from saved searches"
++                    title="Remove saved search"
+                     @click="onDelete(i)"
+                 >
+-                    <IconTrash3 class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >delete</md-gb-icon
++                    >
+                 </button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+@@ -87,8 +100,16 @@ function tip() {
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-card";
++@import "@/assets/md-icon-button";
+ 
++// Material 3 filled card, from @/assets/md-card. The card is the entry
++// itself; the tag list and footer inside it no longer paint their own
++// backgrounds.
+ .saved-search-entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
+     position: relative;
+     margin-bottom: 0.8rem;
+     overflow: hidden;
+@@ -99,19 +120,19 @@ function tip() {
+     top: 16px;
+     right: 16px;
+     font-size: 1.3em;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid
++        var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -121,16 +142,25 @@ function tip() {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+-    border: none;
+-    background: none;
+-    cursor: pointer;
+-    padding: 0.6rem;
++    @include md-icon-btn-root;
++    @include md-icon-btn-standard;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++    font-size: var(--icon-size);
+     margin: 0.6rem;
+-    font-size: 20px;
+-    color: $color-primary-light;
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-icon-btn-pressed;
++    }
++
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
++    }
+ }
+ </style>
+-- 
+2.47.3
+

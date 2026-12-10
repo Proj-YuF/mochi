@@ -1,0 +1,1116 @@
+From 195ba0f6159ffda49e113c2e44c377282d300cfe Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:27:41 -0500
+Subject: [PATCH] [M3] Add the Material theme foundation
+
+Generate preset palettes and restore the selected theme before the
+first paint.
+
+Assisted-By: OpenAI
+---
+ client/env.d.ts                     |   3 +
+ client/index.html                   |  10 +-
+ client/src/main.ts                  |   4 +
+ client/src/theme/presets.ts         | 105 ++++++++++
+ client/src/theme/schemes.ts         | 295 ++++++++++++++++++++++++++++
+ client/src/theme/semantic-colors.ts |  47 +++++
+ client/src/theme/store.ts           | 232 ++++++++++++++++++++++
+ client/tools/generate-css.ts        | 213 ++++++++++++++++++++
+ client/tools/theme-css-plugin.ts    |  25 +++
+ client/tsconfig.node.json           |   4 +
+ client/vite.config.ts               |  23 ++-
+ 11 files changed, 957 insertions(+), 4 deletions(-)
+ create mode 100644 client/src/theme/presets.ts
+ create mode 100644 client/src/theme/schemes.ts
+ create mode 100644 client/src/theme/semantic-colors.ts
+ create mode 100644 client/src/theme/store.ts
+ create mode 100644 client/tools/generate-css.ts
+ create mode 100644 client/tools/theme-css-plugin.ts
+
+diff --git a/client/env.d.ts b/client/env.d.ts
+index b1403eb..07e06f9 100644
+--- a/client/env.d.ts
++++ b/client/env.d.ts
+@@ -1,5 +1,8 @@
+ /// <reference types="vite/client" />
+ 
++// Generated at build time by tools/theme-css-plugin.ts
++declare module "virtual:mochi-theme.css";
++
+ type TagType =
+     | "tag"
+     | "artist"
+diff --git a/client/index.html b/client/index.html
+index 5a07999..3f61d21 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -11,7 +11,7 @@
+         <meta charset="UTF-8" />
+         <meta
+             name="viewport"
+-            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no"
++            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+         />
+         <meta
+             name="description"
+@@ -21,7 +21,13 @@
+             name="keywords"
+             content="gelbooru,image,imageboard,viewer,scroller,gallery,search,anime,ecchi,nsfw,r34,open-source"
+         />
+-        <meta name="color-scheme" content="dark" />
++        <meta name="color-scheme" content="light dark" />
++        <meta
++            http-equiv="Content-Security-Policy"
++            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
++        />
++        <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 08e4651..043a3a6 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -1,8 +1,11 @@
++import "@fontsource-variable/roboto-flex";
++import "virtual:mochi-theme.css";
+ import { createApp } from "vue";
+ import App from "./App.vue";
+ import { patchFetch } from "./fetch";
+ import { router } from "./router";
+ import store, { APP_VERSION_TTL_MS } from "./store";
++import { initTheme } from "./theme/store";
+ 
+ patchFetch();
+ 
+@@ -39,6 +42,7 @@ if (buildId) {
+ }
+ 
+ 
++initTheme();
+ store.loadSettings();
+ store.fetchAccountData();
+ 
+diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
+new file mode 100644
+index 0000000..19d8c74
+--- /dev/null
++++ b/client/src/theme/presets.ts
+@@ -0,0 +1,105 @@
++// Preset color schemes offered by the theme.
++//
++// Each preset has a seed color that is run through material-color-utilities
++// at build time (see generate-css.ts) to produce the --md-sys-color-*
++// variables for every style and color scheme.
++//
++// Styled presets support four styles. Single-style presets (monochromatic
++// and fruit salad) have no style axis: the data-md-style attribute is never
++// set while one of them is the selected seed.
++
++export type ThemeStyle = "neutral" | "soft" | "bright" | "bold";
++
++export const THEME_STYLES: ThemeStyle[] = ["neutral", "soft", "bright", "bold"];
++
++export interface StyledPreset {
++    kind: "styled";
++    name: string;
++    slug: string;
++    seed: string;
++}
++
++export interface SingleStylePreset {
++    kind: "monochromatic" | "fruit-salad";
++    name: string;
++    slug: string;
++    seed: string;
++}
++
++export type Preset = StyledPreset | SingleStylePreset;
++
++export const MONOCHROMATIC_PRESET: SingleStylePreset = {
++    kind: "monochromatic",
++    name: "Monochromatic",
++    slug: "monochromatic",
++    seed: "#666666",
++};
++
++export const STYLED_PRESETS: StyledPreset[] = [
++    { kind: "styled", name: "Red", slug: "red", seed: "#FFB2B5" },
++    { kind: "styled", name: "Orange", slug: "orange", seed: "#FFB868" },
++    { kind: "styled", name: "Sun", slug: "sun", seed: "#A66800" },
++    { kind: "styled", name: "Yellow", slug: "yellow", seed: "#E9C44A" },
++    { kind: "styled", name: "Green", slug: "green", seed: "#BAF293" },
++    { kind: "styled", name: "Carbon", slug: "carbon", seed: "#0A8758" },
++    { kind: "styled", name: "Blue", slug: "blue", seed: "#96CBFF" },
++    { kind: "styled", name: "Classic", slug: "classic", seed: "#FFFFFF" },
++    { kind: "styled", name: "Indigo", slug: "indigo", seed: "#CBBFFF" },
++    { kind: "styled", name: "Paper", slug: "paper", seed: "#746BC1" },
++    { kind: "styled", name: "Violet", slug: "violet", seed: "#F5ACFB" },
++];
++
++// Fruit salad schemes are generated from a single seed; the
++// material-color-utilities FRUIT_SALAD variant produces the two-tone
++// palette on its own.
++export const FRUIT_SALAD_PRESETS: SingleStylePreset[] = [
++    {
++        kind: "fruit-salad",
++        name: "Yellow and Red",
++        slug: "yellow-and-red-two-color-palette",
++        seed: "#FFEEB2",
++    },
++    {
++        kind: "fruit-salad",
++        name: "Green and Orange",
++        slug: "green-and-orange-two-color-palette",
++        seed: "#CCEE99",
++    },
++    {
++        kind: "fruit-salad",
++        name: "Blue and Green",
++        slug: "blue-and-green-two-color-palette",
++        seed: "#B1EBFF",
++    },
++    {
++        kind: "fruit-salad",
++        name: "Light Purple and Blue",
++        slug: "light-purple-and-blue-two-color-palette",
++        seed: "#EBDCFF",
++    },
++    {
++        kind: "fruit-salad",
++        name: "Pink and Indigo",
++        slug: "pink-and-indigo-two-color-palette",
++        seed: "#FFD8EB",
++    },
++];
++
++export const ALL_PRESETS: Preset[] = [
++    MONOCHROMATIC_PRESET,
++    ...STYLED_PRESETS,
++    ...FRUIT_SALAD_PRESETS,
++];
++
++const SINGLE_STYLE_SEED_SLUGS: ReadonlySet<string> = new Set(
++    ALL_PRESETS.filter((preset) => preset.kind !== "styled").map(
++        (preset) => preset.slug,
++    ),
++);
++
++export function isSingleStyleSeed(seed: string): boolean {
++    return SINGLE_STYLE_SEED_SLUGS.has(seed);
++}
++
++export const DEFAULT_SEED = "paper";
++export const DEFAULT_STYLE: ThemeStyle = "soft";
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+new file mode 100644
+index 0000000..f94180b
+--- /dev/null
++++ b/client/src/theme/schemes.ts
+@@ -0,0 +1,295 @@
++import {
++    argbFromHex,
++    type DynamicColor,
++    type DynamicScheme,
++    Hct,
++    hexFromArgb,
++    MaterialDynamicColors,
++    SchemeExpressive,
++    SchemeFruitSalad,
++    SchemeMonochrome,
++    SchemeRainbow,
++    SchemeTonalSpot,
++    SchemeVibrant,
++} from "@material/material-color-utilities";
++import type { Preset, ThemeStyle } from "./presets";
++import { semanticColorVars } from "./semantic-colors";
++
++// Browser-side scheme generation, used by the theme settings UI for the
++// preset preview circles and for freeform hues. The build-time generator
++// (tools/generate-css.ts) produces the stylesheet rules for the presets;
++// this module mirrors its construction so colors computed here match the
++// generated stylesheet exactly. This module is only ever imported
++// dynamically, so material-color-utilities stays out of the main bundle.
++
++type SchemeConstructor = new (
++    sourceColorHct: Hct,
++    isDark: boolean,
++    contrastLevel: number,
++    specVersion?: "2021" | "2025",
++) => DynamicScheme;
++
++// Same spec version and style mapping as tools/generate-css.ts. The
++// "neutral" style is the SPRITZ variant, which material-color-utilities
++// calls Rainbow.
++const SPEC_VERSION = "2025" as const;
++
++const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
++    neutral: SchemeRainbow,
++    soft: SchemeTonalSpot,
++    bright: SchemeVibrant,
++    bold: SchemeExpressive,
++};
++
++// Same token list as tools/generate-css.ts.
++const COLOR_TOKEN_NAMES = [
++    "background",
++    "onBackground",
++    "surface",
++    "onSurface",
++    "surfaceVariant",
++    "onSurfaceVariant",
++    "surfaceDim",
++    "surfaceBright",
++    "surfaceContainerLowest",
++    "surfaceContainerLow",
++    "surfaceContainer",
++    "surfaceContainerHigh",
++    "surfaceContainerHighest",
++    "surfaceTint",
++    "primary",
++    "onPrimary",
++    "primaryContainer",
++    "onPrimaryContainer",
++    "inversePrimary",
++    "secondary",
++    "onSecondary",
++    "secondaryContainer",
++    "onSecondaryContainer",
++    "tertiary",
++    "onTertiary",
++    "tertiaryContainer",
++    "onTertiaryContainer",
++    "error",
++    "onError",
++    "errorContainer",
++    "onErrorContainer",
++    "outline",
++    "outlineVariant",
++    "inverseSurface",
++    "inverseOnSurface",
++    "shadow",
++    "scrim",
++    "primaryFixed",
++    "primaryFixedDim",
++    "onPrimaryFixed",
++    "onPrimaryFixedVariant",
++    "secondaryFixed",
++    "secondaryFixedDim",
++    "onSecondaryFixed",
++    "onSecondaryFixedVariant",
++    "tertiaryFixed",
++    "tertiaryFixedDim",
++    "onTertiaryFixed",
++    "onTertiaryFixedVariant",
++] as const;
++
++const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
++    string,
++    DynamicColor
++>;
++
++function kebabCase(name: string): string {
++    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
++}
++
++export function buildScheme(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): DynamicScheme {
++    const source = Hct.fromInt(argbFromHex(preset.seed));
++    if (preset.kind === "monochromatic") {
++        return new SchemeMonochrome(source, isDark, 0, SPEC_VERSION);
++    }
++    if (preset.kind === "fruit-salad") {
++        return new SchemeFruitSalad(source, isDark, 0, SPEC_VERSION);
++    }
++    return new STYLE_SCHEMES[style](source, isDark, 0, SPEC_VERSION);
++}
++
++export function buildCustomScheme(
++    seedArgb: number,
++    style: ThemeStyle,
++    isDark: boolean,
++): DynamicScheme {
++    return new STYLE_SCHEMES[style](
++        Hct.fromInt(seedArgb),
++        isDark,
++        0,
++        SPEC_VERSION,
++    );
++}
++
++// The scheme's colors as --md-sys-color-* custom properties, in the same
++// shape the store applies for freeform hues.
++export function schemeVars(scheme: DynamicScheme): Record<string, string> {
++    const vars: Record<string, string> = {};
++    for (const name of COLOR_TOKEN_NAMES) {
++        vars[`--md-sys-color-${kebabCase(name)}`] = hexFromArgb(
++            DYNAMIC_COLORS[name].getArgb(scheme),
++        );
++    }
++    return vars;
++}
++
++function schemeColor(scheme: DynamicScheme, name: string): string {
++    return hexFromArgb(DYNAMIC_COLORS[name].getArgb(scheme));
++}
++
++function paletteColor(
++    scheme: DynamicScheme,
++    palette: "primaryPalette" | "secondaryPalette" | "tertiaryPalette",
++    tone: number,
++): string {
++    return hexFromArgb(scheme[palette].tone(tone));
++}
++
++// The four preview colors of a preset circle, in reading order,
++// following ThemePicker's getColorPreview (ColorProviderUtil.kt).
++// Its legacy monet shade scale maps to HCT tones as
++// tone = 100 - key / 10, and getAtTone takes the same scale.
++// Regular presets are one solid primary tone (55 light, 80 dark);
++// fruit salad alternates tertiary and primary; monochromatic
++// splits primary, secondary, and tertiary tones.
++export function presetPreviewColors(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): [string, string, string, string] {
++    const scheme = buildScheme(preset, style, isDark);
++    if (preset.kind === "monochromatic") {
++        const top = paletteColor(scheme, "primaryPalette", isDark ? 99 : 0);
++        return [
++            top,
++            top,
++            paletteColor(scheme, "secondaryPalette", isDark ? 35 : 85),
++            paletteColor(scheme, "tertiaryPalette", 70),
++        ];
++    }
++    if (preset.kind === "fruit-salad") {
++        const tertiary = paletteColor(
++            scheme,
++            "tertiaryPalette",
++            isDark ? 90 : 55,
++        );
++        const primary = paletteColor(
++            scheme,
++            "primaryPalette",
++            isDark ? 80 : 45,
++        );
++        return [tertiary, primary, tertiary, primary];
++    }
++    const solid = paletteColor(scheme, "primaryPalette", isDark ? 80 : 55);
++    return [solid, solid, solid, solid];
++}
++
++// The three colors of a style option's gradient preview in the style
++// picker, following ThemePicker's ColorVariantPicker: the "fixed"
++// colors of the scheme built from the preset's seed in that style. The
++// neutral style uses the secondary fixed color for both the background
++// and the middle layer; every other style uses the tertiary fixed
++// color as the background.
++export interface StylePreviewColors {
++    background: string;
++    midLayer: string;
++    topLayer: string;
++}
++
++export function stylePreviewColors(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): StylePreviewColors {
++    const scheme = buildScheme(preset, style, isDark);
++    const secondaryFixed = schemeColor(scheme, "secondaryFixed");
++    return {
++        background:
++            style === "neutral"
++                ? secondaryFixed
++                : schemeColor(scheme, "tertiaryFixed"),
++        midLayer: secondaryFixed,
++        topLayer: schemeColor(scheme, "primaryFixed"),
++    };
++}
++
++function withAlpha(hex: string, alpha: number): string {
++    const argb = argbFromHex(hex);
++    const red = (argb >> 16) & 0xff;
++    const green = (argb >> 8) & 0xff;
++    const blue = argb & 0xff;
++    return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
++}
++
++// The style preview as a CSS background: a translation of the AGSL
++// shader ThemePicker draws the style options with (the CUSTOM_SHADER
++// in ColorVariantPicker.kt). The top layer is a soft circle of the
++// primary fixed color centered at (58%, 58%) with radius 42% of the
++// height, blurred by 50% of the height and drawn at 90% opacity, so
++// it is at full strength out to 21% of the gradient ray and gone by
++// 82%. The middle layer is the secondary fixed color, strongest at
++// the top-left corner and gone three quarters along the diagonal. The
++// background color fills whatever is left.
++export function stylePreviewGradient(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): string {
++    const colors = stylePreviewColors(preset, style, isDark);
++    const top = withAlpha(colors.topLayer, 0.9);
++    const topClear = withAlpha(colors.topLayer, 0);
++    const midClear = withAlpha(colors.midLayer, 0);
++    return [
++        `radial-gradient(circle at 58% 58%, ${top} 21%, ${topClear} 82%)`,
++        `radial-gradient(circle at 0% 0%, ${colors.midLayer} 25%, ${midClear} 75%)`,
++        colors.background,
++    ].join(", ");
++}
++
++// Freeform hues use fixed chroma and tone, as in ThemePicker.
++export const FREEFORM_CHROMA = 100;
++export const FREEFORM_TONE = 70;
++
++export function hueSeedArgb(hue: number): number {
++    return Hct.from(hue, FREEFORM_CHROMA, FREEFORM_TONE).toInt();
++}
++
++export function hueSeedHex(hue: number): string {
++    return hexFromArgb(hueSeedArgb(hue));
++}
++
++// The 13 spectrum stops of the freeform slider track: every 30 degrees,
++// each stop colored by the freeform color at that hue.
++export function hueSpectrumStops(): string[] {
++    const stops: string[] = [];
++    for (let hue = 0; hue <= 360; hue += 30) {
++        stops.push(hueSeedHex(hue));
++    }
++    return stops;
++}
++
++export function seedHue(seedHex: string): number {
++    return Hct.fromInt(argbFromHex(seedHex)).hue;
++}
++
++export function customVarsForHue(
++    hue: number,
++    style: ThemeStyle,
++    isDark: boolean,
++): Record<string, string> {
++    const seedArgb = hueSeedArgb(hue);
++    return {
++        ...schemeVars(buildCustomScheme(seedArgb, style, isDark)),
++        ...semanticColorVars(seedArgb, isDark),
++    };
++}
+diff --git a/client/src/theme/semantic-colors.ts b/client/src/theme/semantic-colors.ts
+new file mode 100644
+index 0000000..58d5f97
+--- /dev/null
++++ b/client/src/theme/semantic-colors.ts
+@@ -0,0 +1,47 @@
++import {
++    argbFromHex,
++    customColor,
++    hexFromArgb,
++} from "@material/material-color-utilities";
++
++// Semantic colors for tag types, as Material custom colors: each
++// type keeps its upstream hue, harmonized toward the scheme's
++// source color (customColor with blending). The build-time
++// generator emits the four roles of every type as
++// --mochi-sys-color-* variables in every scheme rule; the freeform
++// path computes the same variables from the custom seed.
++
++export const SEMANTIC_TAG_COLORS = [
++    { type: "artist", source: "#7b1414" },
++    { type: "copyright", source: "#721d72" },
++    { type: "character", source: "#126112" },
++    { type: "metadata", source: "#7a5602" },
++    { type: "unknown", source: "#44527d" },
++    { type: "deprecated", source: "#303030" },
++] as const;
++
++// The four custom-color roles of every semantic tag type for one
++// scheme, keyed by variable name.
++export function semanticColorVars(
++    sourceArgb: number,
++    isDark: boolean,
++): Record<string, string> {
++    const vars: Record<string, string> = {};
++    for (const { type, source } of SEMANTIC_TAG_COLORS) {
++        const group = customColor(sourceArgb, {
++            value: argbFromHex(source),
++            name: type,
++            blend: true,
++        });
++        const colors = isDark ? group.dark : group.light;
++        vars[`--mochi-sys-color-${type}`] = hexFromArgb(colors.color);
++        vars[`--mochi-sys-color-on-${type}`] = hexFromArgb(colors.onColor);
++        vars[`--mochi-sys-color-${type}-container`] = hexFromArgb(
++            colors.colorContainer,
++        );
++        vars[`--mochi-sys-color-on-${type}-container`] = hexFromArgb(
++            colors.onColorContainer,
++        );
++    }
++    return vars;
++}
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+new file mode 100644
+index 0000000..44282f6
+--- /dev/null
++++ b/client/src/theme/store.ts
+@@ -0,0 +1,232 @@
++import {
++    DEFAULT_SEED,
++    DEFAULT_STYLE,
++    isSingleStyleSeed,
++    type ThemeStyle,
++} from "./presets";
++
++// Owns the theme state: which seed/style/mode is selected, persisted to
++// local storage, and how that selection is reflected on <html> through
++// the data-md-seed / data-md-style / data-theme attributes (consumed by
++// the generated stylesheet, see generate-css.ts) and inline custom
++// properties for freeform hues.
++//
++// The pre-paint script in index.html reads the same storage keys and
++// applies the same state before first paint; keep the two in sync.
++
++export const SEED_STORAGE_KEY = "mochi.seed";
++export const STYLE_STORAGE_KEY = "mochi.style";
++export const THEME_STORAGE_KEY = "mochi.theme";
++export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++
++export type ThemeMode = "system" | "light" | "dark";
++
++export const DEFAULT_THEME: ThemeMode = "system";
++
++// Seed value used while a freeform hue is active. Its colors do not come
++// from the generated stylesheet; they are applied as inline custom
++// properties (see selectCustom) and cached in local storage so the
++// pre-paint script can restore them.
++export const CUSTOM_SEED = "custom";
++
++export interface ThemeSelection {
++    seed: string;
++    style: ThemeStyle;
++    theme: ThemeMode;
++}
++
++export function loadSelection(): ThemeSelection {
++    return {
++        seed: localStorage.getItem(SEED_STORAGE_KEY) ?? DEFAULT_SEED,
++        style:
++            (localStorage.getItem(STYLE_STORAGE_KEY) as ThemeStyle | null) ??
++            DEFAULT_STYLE,
++        theme:
++            (localStorage.getItem(THEME_STORAGE_KEY) as ThemeMode | null) ??
++            DEFAULT_THEME,
++    };
++}
++
++export function saveSelection(selection: ThemeSelection): void {
++    localStorage.setItem(SEED_STORAGE_KEY, selection.seed);
++    localStorage.setItem(STYLE_STORAGE_KEY, selection.style);
++    localStorage.setItem(THEME_STORAGE_KEY, selection.theme);
++}
++
++// Reflects a selection on <html>. Single-style seeds never carry a
++// data-md-style attribute: it is removed, not emptied.
++export function applySelection(
++    selection: ThemeSelection,
++    root: HTMLElement = document.documentElement,
++): void {
++    root.setAttribute("data-md-seed", selection.seed);
++    if (isSingleStyleSeed(selection.seed)) {
++        root.removeAttribute("data-md-style");
++    } else {
++        root.setAttribute("data-md-style", selection.style);
++    }
++    root.setAttribute("data-theme", selection.theme);
++}
++
++export function loadCustomVars(): Record<string, string> | null {
++    const raw = localStorage.getItem(CUSTOM_VARS_STORAGE_KEY);
++    if (raw === null) {
++        return null;
++    }
++    try {
++        return JSON.parse(raw) as Record<string, string>;
++    } catch {
++        return null;
++    }
++}
++
++export function applyCustomVars(
++    vars: Record<string, string>,
++    root: HTMLElement = document.documentElement,
++): void {
++    for (const [name, value] of Object.entries(vars)) {
++        root.style.setProperty(name, value);
++    }
++}
++
++export function saveCustomVars(vars: Record<string, string>): void {
++    localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
++}
++
++// The hue last confirmed in the freeform color picker. The generated
++// colors live in the custom vars cache; the hue is kept separately so
++// the picker can reopen where the user left it.
++export function loadFreeformHue(): number | null {
++    const raw = localStorage.getItem(FREEFORM_HUE_STORAGE_KEY);
++    if (raw === null) {
++        return null;
++    }
++    const hue = Number(raw);
++    return Number.isFinite(hue) ? hue : null;
++}
++
++export function saveFreeformHue(hue: number): void {
++    localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
++}
++
++// Removes every inline theme color property (--md-sys-color-* and
++// --mochi-sys-color-*) from <html> and drops the cached copy, so a
++// preset's generated variables take over again.
++export function clearCustomVars(
++    root: HTMLElement = document.documentElement,
++): void {
++    const names: string[] = [];
++    for (let i = 0; i < root.style.length; i++) {
++        const name = root.style.item(i);
++        if (
++            name.startsWith("--md-sys-color-") ||
++            name.startsWith("--mochi-sys-color-")
++        ) {
++            names.push(name);
++        }
++    }
++    for (const name of names) {
++        root.style.removeProperty(name);
++    }
++    localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
++}
++
++export function selectSeed(
++    seed: string,
++    root: HTMLElement = document.documentElement,
++): void {
++    const selection = loadSelection();
++    selection.seed = seed;
++    if (seed !== CUSTOM_SEED) {
++        clearCustomVars(root);
++    }
++    saveSelection(selection);
++    applySelection(selection, root);
++}
++
++export async function selectStyle(
++    style: ThemeStyle,
++    root: HTMLElement = document.documentElement,
++): Promise<void> {
++    const selection = loadSelection();
++    selection.style = style;
++    saveSelection(selection);
++    applySelection(selection, root);
++    await recomputeCustomVars(selection, root);
++}
++
++// Whether a mode resolves to the dark scheme: dark outright, or
++// system following the OS preference.
++function resolvesDark(theme: ThemeMode): boolean {
++    if (theme === "dark") {
++        return true;
++    }
++    if (theme === "light") {
++        return false;
++    }
++    return (
++        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
++    );
++}
++
++// Recomputes the freeform vars for the style and scheme the
++// selection now resolves to and re-applies them, cache included,
++// so the inline overrides and the pre-paint restore both follow.
++// Preset selections carry no custom vars and are left alone. The
++// scheme module is imported on demand: material-color-utilities
++// stays out of the main bundle.
++async function recomputeCustomVars(
++    selection: ThemeSelection,
++    root: HTMLElement,
++): Promise<void> {
++    if (selection.seed !== CUSTOM_SEED) {
++        return;
++    }
++    const hue = loadFreeformHue();
++    if (hue === null) {
++        return;
++    }
++    const { customVarsForHue } = await import("./schemes");
++    const vars = customVarsForHue(
++        hue,
++        selection.style,
++        resolvesDark(selection.theme),
++    );
++    saveCustomVars(vars);
++    applyCustomVars(vars, root);
++}
++
++export async function selectTheme(
++    theme: ThemeMode,
++    root: HTMLElement = document.documentElement,
++): Promise<void> {
++    const selection = loadSelection();
++    selection.theme = theme;
++    saveSelection(selection);
++    applySelection(selection, root);
++    await recomputeCustomVars(selection, root);
++}
++
++export function selectCustom(
++    vars: Record<string, string>,
++    root: HTMLElement = document.documentElement,
++): void {
++    const selection = loadSelection();
++    selection.seed = CUSTOM_SEED;
++    saveSelection(selection);
++    applySelection(selection, root);
++    saveCustomVars(vars);
++    applyCustomVars(vars, root);
++}
++
++// Applies the stored selection (and any cached freeform colors) to
++// <html>. Runs once at startup; the pre-paint script in index.html has
++// already applied the same state before first paint.
++export function initTheme(root: HTMLElement = document.documentElement): void {
++    applySelection(loadSelection(), root);
++    const vars = loadCustomVars();
++    if (vars !== null) {
++        applyCustomVars(vars, root);
++    }
++}
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+new file mode 100644
+index 0000000..d212c48
+--- /dev/null
++++ b/client/tools/generate-css.ts
+@@ -0,0 +1,213 @@
++import {
++    argbFromHex,
++    hexFromArgb,
++    Hct,
++    MaterialDynamicColors,
++    SchemeExpressive,
++    SchemeFruitSalad,
++    SchemeMonochrome,
++    SchemeRainbow,
++    SchemeTonalSpot,
++    SchemeVibrant,
++    type DynamicColor,
++    type DynamicScheme,
++} from "@material/material-color-utilities";
++import {
++    FRUIT_SALAD_PRESETS,
++    MONOCHROMATIC_PRESET,
++    STYLED_PRESETS,
++    THEME_STYLES,
++    type ThemeStyle,
++} from "../src/theme/presets.ts";
++import { semanticColorVars } from "../src/theme/semantic-colors.ts";
++
++type SchemeConstructor = new (
++    sourceColorHct: Hct,
++    isDark: boolean,
++    contrastLevel: number,
++    specVersion?: "2021" | "2025",
++) => DynamicScheme;
++
++// material-color-utilities 0.4.0 defaults new schemes to the 2021 spec,
++// so the spec version is passed explicitly. Variants the 2025 spec does
++// not define (Rainbow, Monochrome, FruitSalad) fall back to the 2021
++// spec inside the library; TonalSpot, Vibrant and Expressive are
++// generated with the 2025 spec.
++const SPEC_VERSION = "2025" as const;
++
++// The style names map onto material-color-utilities variants. The
++// "neutral" style is the SPRITZ variant, which material-color-utilities
++// calls Rainbow.
++const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
++    neutral: SchemeRainbow,
++    soft: SchemeTonalSpot,
++    bright: SchemeVibrant,
++    bold: SchemeExpressive,
++};
++
++// Base scheme colors, named after the MaterialDynamicColors fields they
++// are read from. Only base colors are generated; state colors (hover,
++// pressed, ...) are derived with color-mix() at the use site.
++const COLOR_TOKEN_NAMES = [
++    "background",
++    "onBackground",
++    "surface",
++    "onSurface",
++    "surfaceVariant",
++    "onSurfaceVariant",
++    "surfaceDim",
++    "surfaceBright",
++    "surfaceContainerLowest",
++    "surfaceContainerLow",
++    "surfaceContainer",
++    "surfaceContainerHigh",
++    "surfaceContainerHighest",
++    "surfaceTint",
++    "primary",
++    "onPrimary",
++    "primaryContainer",
++    "onPrimaryContainer",
++    "inversePrimary",
++    "secondary",
++    "onSecondary",
++    "secondaryContainer",
++    "onSecondaryContainer",
++    "tertiary",
++    "onTertiary",
++    "tertiaryContainer",
++    "onTertiaryContainer",
++    "error",
++    "onError",
++    "errorContainer",
++    "onErrorContainer",
++    "outline",
++    "outlineVariant",
++    "inverseSurface",
++    "inverseOnSurface",
++    "shadow",
++    "scrim",
++    "primaryFixed",
++    "primaryFixedDim",
++    "onPrimaryFixed",
++    "onPrimaryFixedVariant",
++    "secondaryFixed",
++    "secondaryFixedDim",
++    "onSecondaryFixed",
++    "onSecondaryFixedVariant",
++    "tertiaryFixed",
++    "tertiaryFixedDim",
++    "onTertiaryFixed",
++    "onTertiaryFixedVariant",
++] as const;
++
++const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
++    string,
++    DynamicColor
++>;
++
++function kebabCase(name: string): string {
++    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
++}
++
++function schemeDeclarations(scheme: DynamicScheme): string {
++    const variables = COLOR_TOKEN_NAMES.map(
++        (name) =>
++            `    --md-sys-color-${kebabCase(name)}: ${hexFromArgb(
++                DYNAMIC_COLORS[name].getArgb(scheme),
++            )};`,
++    );
++    // The semantic tag colors ride along in every rule, harmonized
++    // toward this scheme's own source color.
++    for (const [name, value] of Object.entries(
++        semanticColorVars(scheme.sourceColorArgb, scheme.isDark),
++    )) {
++        variables.push(`    ${name}: ${value};`);
++    }
++    return variables.join("\n");
++}
++
++// Visits every preset (and style, for styled presets) in one color
++// scheme, with the attribute selector that keys its rule. Single-style
++// presets have no data-md-style in their selectors.
++function eachScheme(
++    isDark: boolean,
++    visit: (attributes: string, scheme: DynamicScheme) => void,
++): void {
++    for (const preset of STYLED_PRESETS) {
++        for (const style of THEME_STYLES) {
++            visit(
++                `[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
++                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
++            );
++        }
++    }
++
++    visit(
++        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
++        schemeFor(SchemeMonochrome, MONOCHROMATIC_PRESET.seed, isDark),
++    );
++
++    for (const preset of FRUIT_SALAD_PRESETS) {
++        visit(
++            `[data-md-seed="${preset.slug}"]`,
++            schemeFor(SchemeFruitSalad, preset.seed, isDark),
++        );
++    }
++}
++
++function schemeFor(
++    constructor: SchemeConstructor,
++    seed: string,
++    isDark: boolean,
++): DynamicScheme {
++    return new constructor(
++        Hct.fromInt(argbFromHex(seed)),
++        isDark,
++        0,
++        SPEC_VERSION,
++    );
++}
++
++// Builds the full theme stylesheet: one rule per preset (and style, for
++// styled presets) per color scheme. Following Modern Web Guidance, the
++// used color scheme is the single source of truth: data-theme pins it
++// through the color-scheme rules below, and the scheme variables follow
++// the same signal. The light and dark modes apply their variables
++// outright; system applies them under the matching prefers-color-scheme
++// media query, so an explicit mode always overrides the OS preference.
++export function buildThemeCss(): string {
++    const blocks: string[] = [
++        "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
++        `:root[data-theme="system"] {\n    color-scheme: light dark;\n}`,
++        `:root[data-theme="light"] {\n    color-scheme: light;\n}`,
++        `:root[data-theme="dark"] {\n    color-scheme: dark;\n}`,
++    ];
++
++    const pinned: string[] = [];
++    const system: Record<"light" | "dark", string[]> = {
++        light: [],
++        dark: [],
++    };
++
++    for (const isDark of [false, true]) {
++        const mode = isDark ? "dark" : "light";
++        eachScheme(isDark, (attributes, scheme) => {
++            const declarations = schemeDeclarations(scheme);
++            pinned.push(
++                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
++            );
++            system[mode].push(
++                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
++            );
++        });
++    }
++
++    blocks.push(pinned.join("\n"));
++    for (const mode of ["light", "dark"] as const) {
++        blocks.push(
++            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
++        );
++    }
++
++    return `${blocks.join("\n\n")}\n`;
++}
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+new file mode 100644
+index 0000000..404cbe6
+--- /dev/null
++++ b/client/tools/theme-css-plugin.ts
+@@ -0,0 +1,25 @@
++import type { Plugin } from "vite";
++import { buildThemeCss } from "./generate-css.ts";
++
++// Import path for the generated theme stylesheet. The CSS only exists at
++// build time; this plugin generates it on demand from the preset table,
++// so there is no generated file to commit or keep in sync.
++export const THEME_CSS_ID = "virtual:mochi-theme.css";
++
++export function themeCssPlugin(): Plugin {
++    return {
++        name: "mochi-theme-css",
++        resolveId(id) {
++            if (id === THEME_CSS_ID) {
++                return THEME_CSS_ID;
++            }
++            return undefined;
++        },
++        load(id) {
++            if (id === THEME_CSS_ID) {
++                return buildThemeCss();
++            }
++            return undefined;
++        },
++    };
++}
+diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
+index d5d97cf..9645256 100644
+--- a/client/tsconfig.node.json
++++ b/client/tsconfig.node.json
+@@ -3,6 +3,9 @@
+     "include": [
+         "vite.config.*",
+         "vitest.config.*",
++        "src/theme/presets.ts",
++        "tools/generate-css.ts",
++        "tools/theme-css-plugin.ts",
+         "cypress.config.*",
+         "nightwatch.conf.*",
+         "playwright.config.*",
+@@ -14,6 +17,7 @@
+ 
+         "module": "ESNext",
+         "moduleResolution": "Bundler",
++        "allowImportingTsExtensions": true,
+         "types": ["node"]
+     }
+ }
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 44a4603..12ca0db 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -5,10 +5,25 @@ import vue from "@vitejs/plugin-vue";
+ import vueJsx from "@vitejs/plugin-vue-jsx";
+ import Icons from "unplugin-icons/vite";
+ import vueDevTools from "vite-plugin-vue-devtools";
++import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
+ 
+ // https://vite.dev/config/
+ export default defineConfig({
+-    plugins: [vue(), vueJsx(), vueDevTools(), Icons({ compiler: "vue3" })],
++    plugins: [
++        vue({
++            template: {
++                compilerOptions: {
++                    // The vendored material-web elements (src/material-web)
++                    // are native custom elements, not Vue components.
++                    isCustomElement: (tag) => tag.startsWith("md-"),
++                },
++            },
++        }),
++        vueJsx(),
++        vueDevTools(),
++        Icons({ compiler: "vue3" }),
++        themeCssPlugin(),
++    ],
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
+@@ -16,7 +31,11 @@ export default defineConfig({
+         },
+     },
+     build: {
+-        rolldownOptions: { output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID } },
++        // Pages authorizes the entry script using its integrity hash.
++        // Keep the frontend code in one script for that deployment.
++        rolldownOptions: {
++            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
++        },
+     },
+     css: {
+         preprocessorOptions: {
+-- 
+2.47.3
+
