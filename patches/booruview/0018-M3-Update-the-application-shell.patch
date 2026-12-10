@@ -1,0 +1,195 @@
+From b25160d7866fd5a471253f8b63f4e92f67cdc277 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:32:05 -0500
+Subject: [PATCH] [M3] Update the application shell
+
+Preserve the streamlined loading experience and adapt the shell to the
+Material controls.
+
+Assisted-By: OpenAI, Meta
+---
+ client/src/App.vue                       | 87 +++++++++++-------------
+ client/src/components/LoadingResults.vue | 56 ---------------
+ 2 files changed, 41 insertions(+), 102 deletions(-)
+ delete mode 100644 client/src/components/LoadingResults.vue
+
+diff --git a/client/src/App.vue b/client/src/App.vue
+index d09e815..94dd968 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -1,6 +1,5 @@
+ <script setup lang="ts">
+ import {
+-    computed,
+     onMounted,
+     onUnmounted,
+     provide,
+@@ -15,7 +14,6 @@ import store from "@/store";
+ import Banner from "./components/Banner.vue";
+ import FeedbackModal from "./components/FeedbackModal.vue";
+ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+-import LoadingResults from "./components/LoadingResults.vue";
+ import Toast from "./components/Toast.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+ import { useDontShowAgain, useRelativeTime } from "./composable";
+@@ -78,54 +76,51 @@ onUnmounted(() =>
+ 
+ <template>
+     <div class="app-outer">
+-            <!-- banners go here -->
+-
+-            <div
+-                class="app"
++        <!-- banners go here -->
++
++        <div
++            class="app"
++            :class="{
++                'sidebar-closed': store.settings.sidebarClosed,
++                'sidebar-open': !store.settings.sidebarClosed,
++            }"
++        >
++            <Transition>
++                <Toast
++                    v-if="store.toast.msg.length > 0"
++                    :kind="store.toast.type"
++                    @dismiss="store.toast.msg = ''"
++                    >{{ store.toast.msg }}</Toast
++                >
++            </Transition>
++
++            <FullscreenView
++                v-if="store.fullscreenPostIndex !== null"
++                :postIndex="store.fullscreenPostIndex"
++                :pushExtraRoute="!store.viewingSinglePost"
++            />
++            <Sidebar />
++            <ChipMenu />
++            <main
++                id="scroll-container"
++                ref="main"
++                tabindex="-1"
+                 :class="{
+-                    'sidebar-closed': store.settings.sidebarClosed,
+-                    'sidebar-open': !store.settings.sidebarClosed,
++                    'prevent-pull-to-refresh': store.userIsSwipingToChangePage,
++                    'hide-overflow':
++                        store.fetchingPosts || store.userIsSwipingToChangePage,
+                 }"
+             >
+-                <Transition>
+-                    <Toast
+-                        v-if="store.toast.msg.length > 0"
+-                        :kind="store.toast.type"
+-                        @dismiss="store.toast.msg = ''"
+-                        >{{ store.toast.msg }}</Toast
+-                    >
+-                </Transition>
+-
+-                <FullscreenView
+-                    v-if="store.fullscreenPostIndex !== null"
+-                    :postIndex="store.fullscreenPostIndex"
+-                    :pushExtraRoute="!store.viewingSinglePost"
++                <RouterView />
++            </main>
++
++            <Teleport to="body">
++                <FeedbackModal
++                    v-if="showFeedbackModal"
++                    @close="showFeedbackModal = false"
+                 />
+-                <Sidebar />
+-                <ChipMenu />
+-                <main
+-                    id="scroll-container"
+-                    ref="main"
+-                    tabindex="-1"
+-                    :class="{
+-                        'prevent-pull-to-refresh':
+-                            store.userIsSwipingToChangePage,
+-                        'hide-overflow':
+-                            store.fetchingPosts ||
+-                            store.userIsSwipingToChangePage,
+-                    }"
+-                >
+-                    <LoadingResults v-if="store.fetchingPosts" />
+-                    <RouterView />
+-                </main>
+-
+-                <Teleport to="body">
+-                    <FeedbackModal
+-                        v-if="showFeedbackModal"
+-                        @close="showFeedbackModal = false"
+-                    />
+-                </Teleport>
+-            </div>
++            </Teleport>
++        </div>
+     </div>
+ </template>
+ 
+diff --git a/client/src/components/LoadingResults.vue b/client/src/components/LoadingResults.vue
+deleted file mode 100644
+index 7ea941c..0000000
+--- a/client/src/components/LoadingResults.vue
++++ /dev/null
+@@ -1,56 +0,0 @@
+-<script setup lang="ts">
+-import { onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+-
+-const container = useTemplateRef("container");
+-const width = ref("100%");
+-
+-// The container needs to be a fixed overlay but also respect the parent width.
+-// I can't find a good way to do this with CSS :(
+-const obs = new ResizeObserver(
+-    (entries) => (width.value = `${entries[0].contentRect.width}px`),
+-);
+-
+-onMounted(() => obs.observe(container.value!.parentElement!));
+-onUnmounted(() => obs.disconnect());
+-</script>
+-
+-<template>
+-    <div class="container" ref="container" :style="{ width }">
+-        <span class="spinner"></span>
+-    </div>
+-</template>
+-
+-<style scoped lang="scss">
+-@import "@/assets/colors";
+-
+-.container {
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    position: fixed;
+-    height: 100vh;
+-    z-index: 10;
+-    background-color: rgba(0, 0, 0, 0.5);
+-    backdrop-filter: blur(2px);
+-}
+-
+-.spinner {
+-    width: 70px;
+-    height: 70px;
+-    border-radius: 50%;
+-    border: 5px solid #705680;
+-    border-bottom-color: #8a709a;
+-    animation: linear 0.5s spin-anim infinite;
+-    display: block;
+-    filter: drop-shadow(0 0 8px black);
+-
+-    @keyframes spin-anim {
+-        from {
+-            rotate: 0;
+-        }
+-        to {
+-            rotate: 360deg;
+-        }
+-    }
+-}
+-</style>
+-- 
+2.47.3
+

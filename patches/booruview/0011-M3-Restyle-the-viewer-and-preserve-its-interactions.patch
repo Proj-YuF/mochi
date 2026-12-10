@@ -1,0 +1,1594 @@
+From d8447a2cdae68baa8d61b1bd8f0d679bc63c20bf Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:29:54 -0500
+Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
+
+Keep native toolbar controls and keyboard navigation while retaining
+media gestures, favorites and opening transitions.
+
+Assisted-By: OpenAI, Meta, DeepSeek
+---
+ client/src/components/PostContent.vue         | 107 +++--
+ client/src/components/ProgressiveImage.vue    |  61 ++-
+ client/src/components/ScreenCover.vue         |   2 +-
+ client/src/components/fade-image.ts           |  51 +++
+ .../components/fullscreen-view/ContentTab.vue | 317 +++++++++++----
+ .../fullscreen-view/FullscreenView.vue        | 368 ++++++++++++------
+ .../components/fullscreen-view/InfoTab.vue    |  40 +-
+ .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
+ client/src/composable.ts                      |   4 +
+ client/src/opening-sample.ts                  |   3 +
+ client/src/view-transition.ts                 |  27 ++
+ 11 files changed, 781 insertions(+), 274 deletions(-)
+ create mode 100644 client/src/components/fade-image.ts
+ create mode 100644 client/src/opening-sample.ts
+ create mode 100644 client/src/view-transition.ts
+
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 0c3ddfe..a6b38fe 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -1,11 +1,10 @@
+ <script setup lang="ts">
+-import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
++import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
++import { runViewTransition } from "@/view-transition";
++import { openingSample } from "@/opening-sample";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
+-import IconCrop from "~icons/bi/crop";
+-import IconHeartFill from "~icons/bi/heart-fill";
+-import IconPlayCircle from "~icons/bi/play-circle";
+ 
+ const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
+     defineProps<{
+@@ -52,6 +51,52 @@ const content = computed<{
+ const showImage = ref(false);
+ const containerRef = useTemplateRef("container");
+ 
++function openPost() {
++    const source = containerRef.value?.querySelector("img");
++    openingSample.value = null;
++    const scope = containerRef.value?.closest<HTMLElement>(".app");
++    const open = () => {
++        store.fullscreenPostIndex = index;
++    };
++    const sample = source?.naturalWidth && !isVideo.value
++        ? { id: post.id, url: source.currentSrc || source.src, held: false }
++        : null;
++    openingSample.value = sample;
++    if (
++        !source?.naturalWidth ||
++        isVideo.value ||
++        !scope ||
++        !("startViewTransition" in scope) ||
++        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
++    ) {
++        open();
++        return;
++    }
++
++    const name = "opened-post";
++    if (!sample) {
++        open();
++        return;
++    }
++    sample.held = true;
++    openingSample.value = sample;
++    source.style.viewTransitionName = name;
++    const transition = runViewTransition(scope as HTMLElement & {
++        startViewTransition: Document["startViewTransition"];
++    }, async () => {
++        source.style.viewTransitionName = "";
++        open();
++        scope.classList.add("opening-post");
++        await nextTick();
++    });
++    void transition?.finished
++        .finally(() => {
++            scope.classList.remove("opening-post");
++            if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
++        })
++        .catch(() => {});
++}
++
+ // Load images that are close to being visible
+ const preloadImageViewportDistance = "1200px";
+ const scrollObserver = new IntersectionObserver(onIntersectionChange, {
+@@ -88,10 +133,12 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div
++    <button
++        type="button"
+         class="post"
++        :aria-label="`Open post ${post.id}`"
+         :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
+-        @click="store.fullscreenPostIndex = index"
++        @click="openPost"
+         ref="container"
+     >
+         <FallbackImage
+@@ -102,27 +149,45 @@ onUnmounted(() => {
+             :height="content.height"
+         />
+ 
+-        <div class="icons" v-if="favorited || cropped || isGif">
+-            <IconHeartFill
++        <span class="icons" v-if="favorited || cropped || isGif">
++            <md-gb-icon
+                 v-if="favorited"
+-                class="bi fav-icon"
++                class="icon-filled ui-icon fav-icon"
+                 title="favorited"
+-            />
+-            <IconCrop
++                role="img"
++                aria-label="favorited"
++                aria-hidden="false"
++                >favorite</md-gb-icon
++            >
++            <md-gb-icon
+                 v-if="cropped"
+-                class="bi crop-icon"
++                class="ui-icon crop-icon"
+                 title="post is cropped (too tall)"
+-            />
++                role="img"
++                aria-label="post is cropped (too tall)"
++                aria-hidden="false"
++                >crop</md-gb-icon
++            >
+             <span v-if="isGif" class="gif-text">GIF</span>
+-        </div>
+-        <IconPlayCircle v-if="isVideo || isGif" class="bi play-icon" />
+-    </div>
++        </span>
++        <md-gb-icon
++            v-if="isVideo || isGif"
++            class="ui-icon play-icon"
++            aria-hidden="true"
++            >play_circle</md-gb-icon
++        >
++    </button>
+ </template>
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
+ 
+ .post {
++    display: block;
++    width: 100%;
++    padding: 0;
++    border: 0;
++    background: transparent;
+     break-inside: avoid;
+     font-size: 0;
+     position: relative;
+@@ -149,9 +214,8 @@ onUnmounted(() => {
+     flex-direction: column;
+     gap: 0.4em;
+ 
+-    .bi {
+-        width: 26px;
+-        height: 26px;
++    .ui-icon {
++        font-size: 26px;
+         filter: drop-shadow(0 0 3px black);
+     }
+ 
+@@ -163,14 +227,13 @@ onUnmounted(() => {
+     }
+ 
+     .fav-icon {
+-        color: pink;
++        color: var(--md-sys-color-tertiary);
+     }
+ 
+     .gif-text {
+         font-size: 16px;
+         text-shadow: 0 0 3px black;
+-        width: 26px;
+-        height: 26px;
++        font-size: 26px;
+         align-content: center;
+     }
+ }
+diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
+index 9030d89..b2f76ea 100644
+--- a/client/src/components/ProgressiveImage.vue
++++ b/client/src/components/ProgressiveImage.vue
+@@ -5,9 +5,10 @@
+     When the high res loads it seamlessly swaps it out
+ */
+ 
+-import { computed, ref, useTemplateRef, watch } from "vue";
++import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
+ import { useFilterMediaURLs } from "@/composable";
+ import store from "@/store";
++import { fadeImageFallback } from "@/components/fade-image";
+ 
+ defineOptions({ inheritAttrs: false });
+ 
+@@ -15,6 +16,8 @@ const img = useTemplateRef("img");
+ const props = defineProps<{
+     urls: string[];
+     previewUrls: string[];
++    openingSample?: string;
++    holdSample?: boolean;
+ }>();
+ 
+ const loaded = ref(false);
+@@ -33,17 +36,42 @@ const previewUrl = computed(
+ );
+ 
+ const src = computed(() => {
++    if (
++        props.openingSample &&
++        !store.missingUrls.has(props.openingSample) &&
++        (props.holdSample || !loaded.value)
++    ) {
++        return props.openingSample;
++    }
+     if (loaded.value) {
+         return fullUrl.value || previewUrl.value;
+     }
+     return previewUrl.value || fullUrl.value;
+ });
+ 
++let stopFade: (() => void) | undefined;
++onUnmounted(() => stopFade?.());
++watch(src, (next, previous) => {
++    if (!props.openingSample || !previous || next === previous || !loaded.value) return;
++    const scope = img.value?.parentElement;
++    stopFade?.();
++    if (!scope || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
++    if (!("startViewTransition" in scope)) {
++        if (img.value) stopFade = fadeImageFallback(img.value);
++        return;
++    }
++    scope.classList.add("progressive-image-fading");
++    const transition = (scope as HTMLElement & { startViewTransition: Document["startViewTransition"] })
++        .startViewTransition(() => nextTick());
++    void transition.ready.catch(() => {});
++    void transition.finished.finally(() => scope.classList.remove("progressive-image-fading")).catch(() => {});
++}, { flush: "sync" });
++
+ const showPreload = computed(
+     () =>
+-        previewUrl.value.length > 0 &&
++        (previewUrl.value.length > 0 || !!props.openingSample) &&
+         fullUrl.value.length > 0 &&
+-        previewUrl.value !== fullUrl.value,
++        (props.openingSample || previewUrl.value) !== fullUrl.value,
+ );
+ 
+ const urlKey = computed(
+@@ -66,8 +94,21 @@ function onVisibleError(e: Event) {
+     }
+ }
+ 
+-function onPreloadError() {
+-    store.missingUrls.add(fullUrl.value);
++function onPreloadError(event: Event) {
++    const url = (event.target as HTMLImageElement).getAttribute("src");
++    if (url) store.missingUrls.add(url);
++}
++
++async function onPreloadLoad(event: Event) {
++    const image = event.target as HTMLImageElement;
++    const url = image.getAttribute("src");
++    try {
++        if (typeof image.decode === "function") await image.decode();
++    } catch {
++        if (url) store.missingUrls.add(url);
++        return;
++    }
++    if (url === fullUrl.value) loaded.value = true;
+ }
+ 
+ defineExpose({ img });
+@@ -98,7 +139,7 @@ defineExpose({ img });
+         v-if="!loaded && showPreload"
+         class="progressive-image-preload"
+         :src="fullUrl"
+-        @load="loaded = true"
++        @load="onPreloadLoad"
+         @error="onPreloadError"
+         style="display: none"
+     />
+@@ -113,3 +154,11 @@ img {
+     object-fit: fill;
+ }
+ </style>
++
++<style>
++.progressive-image-fading::view-transition-old(root),
++.progressive-image-fading::view-transition-new(root) {
++    animation-duration: var(--md-sys-motion-spring-default-spatial-duration);
++    animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++}
++</style>
+diff --git a/client/src/components/ScreenCover.vue b/client/src/components/ScreenCover.vue
+index 0a9f084..5828f33 100644
+--- a/client/src/components/ScreenCover.vue
++++ b/client/src/components/ScreenCover.vue
+@@ -12,7 +12,7 @@ const { blackout } = defineProps<{ blackout?: boolean }>();
+     z-index: 1;
+     width: 100%;
+     height: 100%;
+-    background-color: black;
++    background-color: var(--md-sys-color-scrim);
+     opacity: 0.9;
+ 
+     &.blackout {
+diff --git a/client/src/components/fade-image.ts b/client/src/components/fade-image.ts
+new file mode 100644
+index 0000000..8263a9b
+--- /dev/null
++++ b/client/src/components/fade-image.ts
+@@ -0,0 +1,51 @@
++/** Fade a decoded image over its previous pixels without moving the pan/zoom target. */
++export function fadeImageFallback(image: HTMLImageElement): () => void {
++    const parent = image.offsetParent as HTMLElement | null;
++    if (!parent || typeof image.animate !== "function") return () => {};
++    const sample = image.cloneNode(false) as HTMLImageElement;
++    sample.removeAttribute("id");
++    sample.removeAttribute("class");
++    sample.setAttribute("aria-hidden", "true");
++    sample.removeAttribute("srcset");
++    sample.src = image.currentSrc || image.src;
++    sample.style.cssText = "position:absolute;z-index:3;pointer-events:none;object-fit:fill;";
++
++    const align = () => {
++        sample.style.left = `${image.offsetLeft}px`;
++        sample.style.top = `${image.offsetTop}px`;
++        sample.style.width = `${image.offsetWidth}px`;
++        sample.style.height = `${image.offsetHeight}px`;
++        sample.style.transform = image.style.transform;
++        sample.style.transformOrigin = image.style.transformOrigin;
++    };
++    align();
++    parent.append(sample);
++    const mutation = new MutationObserver(align);
++    mutation.observe(image, { attributes: true, attributeFilter: ["style"] });
++    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
++    resize?.observe(image);
++    let animation: Animation | undefined;
++    let frame = 0;
++    const cleanup = () => {
++        cancelAnimationFrame(frame);
++        mutation.disconnect();
++        resize?.disconnect();
++        animation?.cancel();
++        sample.remove();
++    };
++    const tokens = getComputedStyle(image);
++    const durationToken = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial-duration").trim();
++    const duration = parseFloat(durationToken) * (durationToken.endsWith("ms") ? 1 : 1000);
++    const easing = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial").trim();
++    if (!Number.isFinite(duration) || !easing) {
++        cleanup();
++        return cleanup;
++    }
++    // Vue replaces the image source before the next frame.
++    frame = requestAnimationFrame(() => {
++        if (!sample.isConnected) return;
++        animation = sample.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing });
++        void animation.finished.then(cleanup, cleanup);
++    });
++    return cleanup;
++}
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index aa357e3..087fa35 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -1,27 +1,60 @@
+ <script setup lang="ts">
+-import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import FallbackVideo from "@/components/FallbackVideo.vue";
+ import ProgressiveImage from "@/components/ProgressiveImage.vue";
++import { openingSample } from "@/opening-sample";
+ import {
+     useFullscreenMediaURLs,
+     useIsVideo,
+     usePanZoom,
+-    useStationaryClick,
+ } from "@/composable";
+ import store from "@/store";
+ import PreloaderWrapper from "./PreloaderWrapper.vue";
+ 
+ const imgRef = useTemplateRef("imgRef");
+-const leftNavBtn = useTemplateRef("leftNavBtn");
+-const rightNavBtn = useTemplateRef("rightNavBtn");
+-const { post } = defineProps<{ post: Post }>();
++const { post, slideFrom = "right" } = defineProps<{
++    post: Post;
++    slideFrom?: "left" | "right";
++}>();
++const contentTab = useTemplateRef("contentTab");
+ const htmlRoot = document.body.parentElement as HTMLElement;
+ const overscrollCssClass = "mobile-noscroll";
+ const isVideo = useIsVideo(() => post);
+-const emit = defineEmits(["prev", "next"]);
++const emit = defineEmits(["prev", "next", "dismiss"]);
+ 
+ const content = useFullscreenMediaURLs(() => post);
+ 
++let slideAnimation: Animation | null = null;
++watch(
++    () => post.id,
++    async () => {
++        await nextTick();
++        const el = contentTab.value;
++        if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) {
++            return;
++        }
++        slideAnimation?.cancel();
++        slideAnimation = el.animate(
++            [
++                { translate: slideFrom === "right" ? "100% 0" : "-100% 0" },
++                { translate: "0 0" },
++            ],
++            {
++                duration: 240,
++                easing: "cubic-bezier(0.2, 0.8, 0.2, 1)",
++            },
++        );
++        slideAnimation.onfinish = () => slideAnimation?.cancel();
++    },
++);
++
+ const previewUrls = computed(() => {
+     if (!post.lowres_url.length) {
+         return [];
+@@ -29,7 +62,7 @@ const previewUrls = computed(() => {
+     return [post.lowres_url_optimized, post.lowres_url];
+ });
+ 
+-usePanZoom({
++const panZoom = usePanZoom({
+     enable: () => store.settings.enablePanZoom && !isVideo.value,
+     el: () => imgRef.value?.img ?? null,
+     key: () => post.id,
+@@ -51,24 +84,134 @@ function onNavRightClick() {
+     }
+ }
+ 
+-// Allows stationary clicks to "pass-through" the image and hit the nav buttons
+-const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
+-    if (e.button !== 0) {
++let touchStart: { x: number; y: number; atDefaultZoom: boolean } | null = null;
++let touchMoved = false;
++
++function onImageTouchStart(e: TouchEvent) {
++    touchMoved = false;
++    if (isVideo.value || e.touches.length !== 1) {
++        touchStart = null;
+         return;
+     }
+-    const x = e.clientX;
+-    const y = e.clientY;
+-    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
+-        if (!el) {
+-            continue;
+-        }
+-        const r = el.getBoundingClientRect();
+-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+-            el.click();
+-            return;
+-        }
++    const touch = e.touches[0];
++    touchStart = {
++        x: touch.clientX,
++        y: touch.clientY,
++        atDefaultZoom:
++            Math.abs((panZoom.getTransform()?.scale ?? 1) - 1) <= 0.01,
++    };
++}
++
++let mouseStart: { id: number; x: number; y: number } | null = null;
++function onBackgroundPointerDown(e: PointerEvent) {
++    mouseStart =
++        e.pointerType === "mouse" && e.button === 0
++            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
++            : null;
++}
++
++function onBackgroundPointerUp(e: PointerEvent) {
++    const start = mouseStart;
++    mouseStart = null;
++    if (
++        start &&
++        start.id === e.pointerId &&
++        e.pointerType === "mouse" &&
++        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10
++    ) {
++        emit("dismiss");
+     }
+-});
++}
++
++function onImageTouchMove(e: TouchEvent) {
++    if (!touchStart || e.touches.length !== 1) {
++        touchMoved = true;
++        return;
++    }
++    const touch = e.touches[0];
++    if (
++        Math.hypot(touch.clientX - touchStart.x, touch.clientY - touchStart.y) > 12
++    ) {
++        touchMoved = true;
++    }
++}
++
++function onImageTouchEnd(e: TouchEvent) {
++    const start = touchStart;
++    touchStart = null;
++    if (
++        !start ||
++        touchMoved ||
++        !start.atDefaultZoom ||
++        !store.settings.enableClickImageToChange ||
++        e.changedTouches.length !== 1
++    ) {
++        return;
++    }
++
++    const x = e.changedTouches[0].clientX;
++    if (x < window.innerWidth / 2) {
++        onNavLeftClick();
++    } else {
++        onNavRightClick();
++    }
++}
++
++// Pens report pointer events rather than touch events. Track them the same
++// way as touch taps so a pen tap navigates at default zoom, while a pen drag
++// and every zoomed gesture stay with pan/zoom.
++let penStart: {
++    id: number;
++    x: number;
++    y: number;
++    atDefaultZoom: boolean;
++} | null = null;
++let penMoved = false;
++
++function onPenPointerDown(e: PointerEvent) {
++    if (e.pointerType !== "pen" || isVideo.value) {
++        penStart = null;
++        return;
++    }
++    penMoved = false;
++    penStart = {
++        id: e.pointerId,
++        x: e.clientX,
++        y: e.clientY,
++        atDefaultZoom:
++            Math.abs((panZoom.getTransform()?.scale ?? 1) - 1) <= 0.01,
++    };
++}
++
++function onPenPointerMove(e: PointerEvent) {
++    if (
++        !penStart ||
++        e.pointerId !== penStart.id ||
++        Math.hypot(e.clientX - penStart.x, e.clientY - penStart.y) > 12
++    ) {
++        penMoved = true;
++    }
++}
++
++function onPenPointerUp(e: PointerEvent) {
++    const start = penStart;
++    penStart = null;
++    if (
++        !start ||
++        start.id !== e.pointerId ||
++        penMoved ||
++        !start.atDefaultZoom ||
++        !store.settings.enableClickImageToChange
++    ) {
++        return;
++    }
++
++    if (e.clientX < window.innerWidth / 2) {
++        onNavLeftClick();
++    } else {
++        onNavRightClick();
++    }
++}
+ 
+ onMounted(() => {
+     // Since the touch event isn't being blocked we need to prevent the user from
+@@ -82,65 +225,89 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <PreloaderWrapper />
+-
+-    <template v-if="store.settings.enableClickImageToChange">
+-        <div
+-            ref="leftNavBtn"
+-            class="hidden-nav-btn hidden-nav-left-btn"
+-            @click="onNavLeftClick"
+-        ></div>
+-        <div
+-            ref="rightNavBtn"
+-            class="hidden-nav-btn hidden-nav-right-btn"
+-            @click="onNavRightClick"
+-        ></div>
+-    </template>
+-
+-    <FallbackVideo
+-        v-if="isVideo"
+-        class="fullscreen-content"
+-        :urls="[content.optimized_url, content.url]"
+-        :posterUrls="[post.lowres_url_optimized, post.lowres_url]"
+-        :autoplay="store.settings.autoplayVideo"
+-        :muted="store.settings.muteVideo"
+-        :key="`video-${post.id}`"
+-        controls
+-        loop
+-    />
+-
+-    <template v-else>
+-        <ProgressiveImage
+-            v-if="store.settings.enablePanZoom"
+-            ref="imgRef"
++    <div
++        ref="contentTab"
++        class="content-tab"
++        @pointerdown.self="onBackgroundPointerDown"
++        @pointerup.self="onBackgroundPointerUp"
++        @touchstart.passive="onImageTouchStart"
++        @touchmove.passive="onImageTouchMove"
++        @touchend.passive="onImageTouchEnd"
++        @touchcancel.passive="touchStart = null"
++        @pointerdown="onPenPointerDown"
++        @pointermove="onPenPointerMove"
++        @pointerup="onPenPointerUp"
++        @pointercancel="penStart = null"
++    >
++        <PreloaderWrapper />
++
++        <FallbackVideo
++            v-if="isVideo"
+             class="fullscreen-content"
+             :urls="[content.optimized_url, content.url]"
+-            :previewUrls="previewUrls"
+-            :width="content.width"
+-            :height="content.height"
+-            :key="post.id"
+-            @mousedown="onImageStationaryClick.mouseDown"
+-            @mouseup="onImageStationaryClick.mouseUp"
++            :posterUrls="[post.lowres_url_optimized, post.lowres_url]"
++            :autoplay="store.settings.autoplayVideo"
++            :muted="store.settings.muteVideo"
++            :key="`video-${post.id}`"
++            controls
++            loop
+         />
+-        <div class="fill-container" v-else>
++
++        <template v-else>
+             <ProgressiveImage
++                v-if="store.settings.enablePanZoom"
+                 ref="imgRef"
+                 class="fullscreen-content"
+                 :urls="[content.optimized_url, content.url]"
+                 :previewUrls="previewUrls"
+-                @mousedown="onImageStationaryClick.mouseDown"
+-                @mouseup="onImageStationaryClick.mouseUp"
++                :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
++                :holdSample="openingSample?.id === post.id && openingSample.held"
++                :width="content.width"
++                :height="content.height"
++                :key="post.id"
+             />
+-        </div>
+-    </template>
++            <div
++                class="fill-container"
++                v-else
++                @pointerdown.self="onBackgroundPointerDown"
++                @pointerup.self="onBackgroundPointerUp"
++            >
++                <ProgressiveImage
++                    ref="imgRef"
++                    class="fullscreen-content"
++                    :urls="[content.optimized_url, content.url]"
++                    :previewUrls="previewUrls"
++                    :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
++                    :holdSample="openingSample?.id === post.id && openingSample.held"
++                />
++            </div>
++        </template>
++    </div>
+ </template>
+ 
+ <style lang="scss">
++.app.opening-post img.fullscreen-content {
++    view-transition-name: opened-post;
++}
++
++.app.opening-post::view-transition-group(root) {
++    animation: none;
++}
++
++.app.opening-post::view-transition-group(opened-post) {
++    animation-duration: var(--md-sys-motion-spring-default-spatial-duration);
++    animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++}
++
+ /* unscoped so it applies to FallbackVideo */
+ .fullscreen-content {
+     position: relative;
+     z-index: 2;
+ }
++
++img.fullscreen-content {
++    touch-action: none;
++}
+ </style>
+ 
+ <style lang="scss" scoped>
+@@ -148,26 +315,12 @@ onUnmounted(() => {
+     display: flex;
+     justify-content: center;
+     height: 100%;
++    position: relative;
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
+-    position: absolute;
+-    top: 0;
+-    bottom: 0;
+-}
+-
+-.hidden-nav-left-btn {
+-    /* left button takes up 33% of the screen */
+-    left: 0;
+-    right: 67%;
++.content-tab {
++    height: 100%;
++    position: relative;
+ }
+ 
+-.hidden-nav-right-btn {
+-    /* right button takes up 67% of the screen. this allows users to click either
+-       the right side of the viewport or the center
+-    */
+-    left: 33%;
+-    right: 0;
+-}
+ </style>
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 3341518..f5f84ec 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -6,18 +6,10 @@ import {
+     useIsVideo,
+     useMainContainer,
+     usePostList,
+-    useStationaryClick,
+ } from "@/composable";
+ import { postAllowed } from "@/content-policy";
++import { openingSample } from "@/opening-sample";
+ import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
+-import IconArrowLeft from "~icons/bi/arrow-left";
+-import IconArrowRight from "~icons/bi/arrow-right";
+-import IconDownload from "~icons/bi/download";
+-import IconHeart from "~icons/bi/heart";
+-import IconHeartFill from "~icons/bi/heart-fill";
+-import IconImage from "~icons/bi/image";
+-import IconInfoCircle from "~icons/bi/info-circle";
+-import IconXLg from "~icons/bi/x-lg";
+ import ScreenCover from "../ScreenCover.vue";
+ import ContentTab from "./ContentTab.vue";
+ import InfoTab from "./InfoTab.vue";
+@@ -39,70 +31,85 @@ const post = computed(() => viewPosts.value[postIndex]);
+ 
+ const currentTab = ref<Tab>("content");
+ const favAnimation = ref(false);
+-
+-const borderRadius = "15px";
+-
++const slideFrom = ref<"left" | "right">("right");
++const favoriteTargets = ref(new Map<number, boolean>());
++const favoriteRequests = new Map<number, Promise<void>>();
++
++const top = "max(env(safe-area-inset-top, 0px), 16px)";
++const right = "max(env(safe-area-inset-right, 0px), 16px)";
++const bottom = "max(env(safe-area-inset-bottom, 0px), 16px)";
++const left = "max(env(safe-area-inset-left, 0px), 16px)";
+ const menuAnchorPoints: Record<FullscreenViewMenuAnchorPoint, CSSProperties> = {
+-    topleft: { top: "0px", left: "0px", borderBottomRightRadius: borderRadius },
+-    topcenter: {
+-        top: "0px",
+-        left: "50%",
+-        transform: "translateX(-50%)",
+-        borderBottomLeftRadius: borderRadius,
+-        borderBottomRightRadius: borderRadius,
+-    },
+-    topright: {
+-        top: "0px",
+-        right: "0px",
+-        borderBottomLeftRadius: borderRadius,
+-    },
+-    right: {
+-        top: "50%",
+-        right: "0px",
+-        transform: "translateY(-50%)",
+-        borderTopLeftRadius: borderRadius,
+-        borderBottomLeftRadius: borderRadius,
+-    },
+-    bottomright: {
+-        bottom: "0px",
+-        right: "0px",
+-        borderTopLeftRadius: borderRadius,
+-    },
+-    bottomcenter: {
+-        bottom: "0px",
+-        left: "50%",
+-        transform: "translateX(-50%)",
+-        borderTopLeftRadius: borderRadius,
+-        borderTopRightRadius: borderRadius,
+-    },
+-    bottomleft: {
+-        bottom: "0px",
+-        left: "0px",
+-        borderTopRightRadius: borderRadius,
+-    },
+-    left: {
+-        top: "50%",
+-        left: "0px",
+-        transform: "translateY(-50%)",
+-        borderTopRightRadius: borderRadius,
+-        borderBottomRightRadius: borderRadius,
+-    },
++    topleft: { top, left },
++    topcenter: { top, left: "50%", transform: "translateX(-50%)" },
++    topright: { top, right },
++    right: { top: "50%", right, transform: "translateY(-50%)" },
++    bottomright: { bottom, right },
++    bottomcenter: { bottom, left: "50%", transform: "translateX(-50%)" },
++    bottomleft: { bottom, left },
++    left: { top: "50%", left, transform: "translateY(-50%)" },
+ };
+ 
+ function close() {
+     store.chipMenu = null;
++    openingSample.value = null;
+     store.fullscreenPostIndex = null;
+ }
+ 
++// Close immediately if the viewed post becomes excluded (for example
++// when the content preferences change). This overrides the sticky
++// snapshot below, which only covers unfavoriting.
+ watch(
+     () => store.contentExclusions(),
+     (exclusions) => {
+-        if (!postAllowed(post.value, exclusions)) close();
++        if (!postAllowed(post.value, exclusions)) {
++            close();
++        }
+     },
+     { immediate: true, flush: "sync" },
+ );
+ 
+ function onKeyDown(e: KeyboardEvent) {
++    // Viewer shortcuts must let open menus and dialogs handle their own keys.
++    if (
++        e.target instanceof Element &&
++        e.target.closest('[role="menu"], dialog')
++    ) {
++        return;
++    }
++    const toolbar =
++        e.target instanceof Element
++            ? e.target.closest<HTMLElement>(".tab-menu")
++            : null;
++    if (toolbar && e.key.startsWith("Arrow")) {
++        const vertical = store.settings.fullscreenViewMenuRotate;
++        const previousKey = vertical ? "ArrowUp" : "ArrowLeft";
++        const nextKey = vertical ? "ArrowDown" : "ArrowRight";
++        const controls = [
++            ...toolbar.querySelectorAll<HTMLElement>(
++                "button:not(:disabled), a[href]",
++            ),
++        ];
++        // Vertical toolbars lay their controls out bottom-to-top in the DOM.
++        if (vertical) controls.reverse();
++        const current =
++            e.target instanceof Element
++                ? e.target.closest<HTMLElement>("button, a[href]")
++                : null;
++        const index = current ? controls.indexOf(current) : -1;
++        if (index >= 0 && (e.key === previousKey || e.key === nextKey)) {
++            const step = e.key === nextKey ? 1 : -1;
++            const next = index + step;
++            if (next >= 0 && next < controls.length) {
++                controls[next].focus();
++            }
++        }
++        // Viewer-level arrow shortcuts must not fire while the toolbar
++        // owns focus, and the toolbar stops at its ends instead of wrapping.
++        e.preventDefault();
++        e.stopPropagation();
++        return;
++    }
+     let caught = false;
+ 
+     if (e.key === "Escape") {
+@@ -136,7 +143,27 @@ const tabClasses = computed(() => {
+     };
+ });
+ 
+-const tabHandler = useStationaryClick(close);
++let scrimPointerStart: { id: number; x: number; y: number } | null = null;
++
++function onScrimPointerDown(e: PointerEvent) {
++    scrimPointerStart =
++        e.pointerType === "mouse" && e.button === 0
++            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
++            : null;
++}
++
++function onScrimPointerUp(e: PointerEvent) {
++    const start = scrimPointerStart;
++    scrimPointerStart = null;
++    if (
++        start &&
++        start.id === e.pointerId &&
++        e.pointerType === "mouse" &&
++        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10
++    ) {
++        close();
++    }
++}
+ 
+ const favPosts = store.favoritePosts();
+ 
+@@ -150,7 +177,14 @@ async function showNextPost() {
+         await store.nextPage();
+     }
+ 
+-    if (store.fullscreenPostIndex === null) return;
++    // The viewer may have been closed while the next page loaded.
++    if (store.fullscreenPostIndex === null) {
++        return;
++    }
++
++    // Sync; also picks up the freshly loaded page after a boundary crossing
++    slideFrom.value = "right";
++    openingSample.value = null;
+     viewPosts.value = posts.value;
+     if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
+         close();
+@@ -169,7 +203,12 @@ async function showPrevPost() {
+         await store.prevPage();
+     }
+ 
+-    if (store.fullscreenPostIndex === null) return;
++    if (store.fullscreenPostIndex === null) {
++        return;
++    }
++
++    slideFrom.value = "left";
++    openingSample.value = null;
+     viewPosts.value = posts.value;
+     if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
+         close();
+@@ -179,21 +218,87 @@ async function showPrevPost() {
+ }
+ 
+ function toggleFavorite() {
+-    if (isFavorited.value) {
+-        store.removeFavoritePosts([post.value.id]);
+-    } else {
+-        store.addFavoritePosts([post.value]);
++    const id = post.value.id;
++    const currentlyFavorited =
++        favoriteTargets.value.get(id) ?? isFavorited.value;
++    const target = !currentlyFavorited;
++    favoriteTargets.value.set(id, target);
++    if (target) {
+         favAnimation.value = true;
+         setTimeout(() => {
+             favAnimation.value = false;
+         }, 300);
+     }
++    if (!favoriteRequests.has(id)) {
++        const request = syncFavorite(id, post.value);
++        favoriteRequests.set(id, request);
++        void request.then(
++            () => favoriteRequests.delete(id),
++            () => favoriteRequests.delete(id),
++        );
++    }
++}
++
++function setFavoriteLocally(id: number, favorite: boolean, postValue: Post) {
++    if (store.account?.data) {
++        const favorites = store.account.data.favorite_posts;
++        const exists = favorites.some((item) => item.id === id);
++        if (favorite && !exists) {
++            store.account.data.favorite_posts = [postValue, ...favorites];
++        } else if (!favorite && exists) {
++            store.account.data.favorite_posts = favorites.filter(
++                (item) => item.id !== id,
++            );
++        }
++        return;
++    }
++
++    const favorites = store.settings.favorites;
++    const exists = favorites.some((item) => item.id === id);
++    if (favorite && !exists) {
++        store.settings.favorites = [postValue, ...favorites];
++    } else if (!favorite && exists) {
++        store.settings.favorites = favorites.filter((item) => item.id !== id);
++    }
++    store.saveSettings();
++}
++
++async function syncFavorite(id: number, postValue: Post) {
++    while (favoriteTargets.value.has(id)) {
++        const target = favoriteTargets.value.get(id)!;
++        const current = favPosts.value.some((item) => item.id === id);
++        if (target === current) {
++            favoriteTargets.value.delete(id);
++            return;
++        }
++
++        try {
++            if (target) {
++                await store.addFavoritePosts([postValue]);
++            } else {
++                await store.removeFavoritePosts([id]);
++            }
++        } catch {
++            setFavoriteLocally(id, current, postValue);
++            store.toast = {
++                msg: "Could not update favorite",
++                type: "error",
++            };
++            if (favoriteTargets.value.get(id) === target) {
++                favoriteTargets.value.delete(id);
++                return;
++            }
++        }
++    }
+ }
+ 
+ const favoriteIndex = computed(() =>
+     favPosts.value.findIndex((p) => p.id === post.value.id),
+ );
+-const isFavorited = computed(() => favoriteIndex.value !== -1);
++const isFavorited = computed(
++    () =>
++        favoriteTargets.value.get(post.value.id) ?? favoriteIndex.value !== -1,
++);
+ const mainContainer = useMainContainer();
+ 
+ const wasClosedFromBackButton = ref(false);
+@@ -241,16 +346,18 @@ onUnmounted(() => {
+             <div
+                 class="tab"
+                 :class="tabClasses"
+-                @mousedown.self="tabHandler.mouseDown"
+-                @mouseup.self="tabHandler.mouseUp"
++                @pointerdown.self="onScrimPointerDown"
++                @pointerup.self="onScrimPointerUp"
+                 @dblclick.stop="(e) => e.stopImmediatePropagation()"
+             >
+                 <KeepAlive>
+                     <ContentTab
+                         v-if="currentTab == 'content'"
+                         :post="post"
++                        :slide-from="slideFrom"
+                         @prev="showPrevPost"
+                         @next="showNextPost"
++                        @dismiss="close"
+                     />
+                     <InfoTab v-else-if="currentTab == 'info'" :post="post" />
+                 </KeepAlive>
+@@ -262,22 +369,32 @@ onUnmounted(() => {
+                 :style="
+                     menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
+                 "
++                role="toolbar"
++                aria-label="Fullscreen viewer actions"
+             >
+                 <button
+                     class="menu-btn"
+                     :class="{ active: currentTab == 'content' }"
++                    :aria-pressed="currentTab == 'content'"
+                     @click="currentTab = 'content'"
+                     title="view content"
++                    aria-label="view content"
+                 >
+-                    <IconImage class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >image</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn"
+                     :class="{ active: currentTab == 'info' }"
++                    :aria-pressed="currentTab == 'info'"
+                     @click="currentTab = 'info'"
+                     title="view tags"
++                    aria-label="view tags"
+                 >
+-                    <IconInfoCircle class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >info</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn fav-btn"
+@@ -285,14 +402,30 @@ onUnmounted(() => {
+                         favorited: isFavorited,
+                         'fav-animation': favAnimation,
+                     }"
++                    :aria-pressed="isFavorited"
+                     @click="toggleFavorite"
+                     title="favorite"
++                    aria-label="favorite"
+                 >
+-                    <IconHeartFill v-if="isFavorited" class="bi" />
+-                    <IconHeart v-else class="bi" />
++                    <md-gb-icon
++                        v-if="isFavorited"
++                        class="icon-filled ui-icon"
++                        aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
++                    <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
+                 </button>
+-                <a class="menu-btn" title="download" :href="downloadUrl">
+-                    <IconDownload class="bi" />
++                <a
++                    class="menu-btn"
++                    title="download"
++                    aria-label="download"
++                    :href="downloadUrl"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >download</md-gb-icon
++                    >
+                 </a>
+                 <div
+                     :class="[
+@@ -300,29 +433,44 @@ onUnmounted(() => {
+                         store.settings.fullscreenViewMenuRotate &&
+                             'separator-horizontal',
+                     ]"
++                    role="separator"
++                    :aria-orientation="
++                        store.settings.fullscreenViewMenuRotate
++                            ? 'horizontal'
++                            : 'vertical'
++                    "
+                 ></div>
+                 <button
+                     class="menu-btn"
+                     title="previous image"
++                    aria-label="previous image"
+                     @click="showPrevPost"
+                     :disabled="prevPost === null"
+                 >
+-                    <IconArrowLeft class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_back</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn"
+                     title="next image"
++                    aria-label="next image"
+                     @click="showNextPost"
+                     :disabled="nextPost === null"
+                 >
+-                    <IconArrowRight class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_forward</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn close-btn"
+                     @click="close()"
+                     title="close"
++                    aria-label="close"
+                 >
+-                    <IconXLg class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >close</md-gb-icon
++                    >
+                 </button>
+             </footer>
+         </div>
+@@ -333,6 +481,7 @@ onUnmounted(() => {
+ @import "@/assets/breakpoints";
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
++@import "@/assets/md-toolbar";
+ 
+ .fullscreen-viewer {
+     position: fixed;
+@@ -363,52 +512,42 @@ onUnmounted(() => {
+     padding: 2rem 0.8rem 4rem;
+ }
+ 
++.viewer-container {
++    --fullscreen-toolbar-surface: var(--md-sys-color-surface-container);
++}
++
+ .tab-menu {
+-    display: flex;
++    @include md-toolbar-root;
++    @include md-toolbar-base;
+     position: absolute;
+     z-index: 3;
+-    background-color: rgba(0, 0, 0, 0.5);
+-    box-shadow: 0 0 0.8rem #0009;
+-    padding: 0 0.2rem;
++
++    @supports (backdrop-filter: blur(16px)) {
++        --container-color: color-mix(
++            in srgb,
++            var(--fullscreen-toolbar-surface) 70%,
++            transparent
++        );
++        backdrop-filter: blur(16px);
++    }
+ 
+     &.flipped {
++        @include md-toolbar-vertical;
+         flex-direction: column-reverse;
+     }
+ }
+ 
+ .menu-btn {
+-    background: none;
+-    border: none;
+-    color: white;
+-    font-size: 30px;
+-    filter: drop-shadow(0px 0px 2px #0008);
+-    opacity: 0.6;
+-    transition: opacity 150ms;
+-    cursor: pointer;
+-    padding: 0.4rem 0.6rem;
+-
+-    &:not(:disabled) {
+-        &:hover,
+-        &.active {
+-            opacity: 1;
+-        }
+-    }
+-
+-    &:disabled {
+-        opacity: 0.2;
+-        cursor: default;
+-    }
++    @include md-toolbar-action;
+ }
+ 
+-.fav-btn {
+-    .bi {
+-        position: relative;
+-        top: 2px;
+-    }
++.fav-btn[aria-pressed="true"] {
++    --container-color: var(--md-sys-color-tertiary-container);
++    --icon-color: var(--md-sys-color-on-tertiary-container);
++}
+ 
+-    &.favorited {
+-        color: pink;
+-    }
++.fav-btn:not([aria-pressed="true"]) {
++    --icon-color: var(--md-sys-color-tertiary);
+ }
+ 
+ @keyframes fav-thump {
+@@ -424,20 +563,17 @@ onUnmounted(() => {
+     animation: 300ms ease-out fav-thump;
+ }
+ 
+-.close-btn {
+-    color: #bb9fce;
+-}
+-
+ .separator {
+     width: 1px;
+     height: 36px;
+     margin: 0 0.4em;
+-    background-color: white;
+-    opacity: 0.3;
++    background-color: var(--md-sys-color-outline-variant);
+     align-self: center;
+ }
+ 
+ .separator-horizontal {
+-    rotate: 90deg;
++    width: 36px;
++    height: 1px;
++    margin: 0.4em 0;
+ }
+ </style>
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index e91526a..d3a54cc 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -2,7 +2,6 @@
+ import { type CSSProperties, computed, ref, watchEffect } from "vue";
+ import { useDownloadURL } from "@/composable";
+ import store from "@/store";
+-import IconDownload from "~icons/bi/download";
+ import TagList from "../TagList.vue";
+ import ViewSourceButton from "./ViewSourceButton.vue";
+ 
+@@ -17,32 +16,30 @@ watchEffect(() => {
+     });
+ });
+ 
+-// Add padding if the menu would cover part of the container
++// Keep scroll targets clear of the overlaid toolbar without shrinking content.
+ const containerStyle = computed<CSSProperties>(() => {
+-    if (!store.settings.fullscreenViewMenuRotate) {
+-        return {};
+-    }
+-
+     switch (store.settings.fullscreenViewMenuAnchor) {
+-        case "bottomleft":
+-        case "left":
+         case "topleft":
+-            return {
+-                paddingLeft: "3.5rem",
+-            };
+-
++        case "topcenter":
++        case "topright":
++            return { scrollPaddingTop: "4rem" };
++        case "bottomleft":
++        case "bottomcenter":
+         case "bottomright":
++            return { scrollPaddingBottom: "4rem" };
++        case "left":
++            return { scrollPaddingLeft: "4rem" };
+         case "right":
+-        case "topright":
+-            return {
+-                paddingRight: "3.5rem",
+-            };
++            return { scrollPaddingRight: "4rem" };
+     }
+ 
+     return {};
+ });
+ 
+-const blacklist = store.blacklist();
++const excludedNames = computed(() => {
++    const exclusions = store.contentExclusions();
++    return new Set(exclusions?.map((tag) => tag.name) ?? []);
++});
+ 
+ const styledTags = computed(() =>
+     tags.value.map((t) => {
+@@ -55,9 +52,7 @@ const styledTags = computed(() =>
+             ret.style = "checkmark";
+         } else if (store.query.isExcluded(t.name)) {
+             ret.style = "strikethrough";
+-        } else if (
+-            blacklist.value.findIndex((bl) => bl.name === t.name) !== -1
+-        ) {
++        } else if (excludedNames.value.has(t.name)) {
+             ret.style = "blacklist";
+         }
+ 
+@@ -72,7 +67,10 @@ const styledTags = computed(() =>
+             <ViewSourceButton :post="post" />
+             <a :href="downloadUrl">
+                 <button class="btn-primary btn-rounded download-btn">
+-                    <IconDownload class="bi" /> download
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >download</md-gb-icon
++                    >
++                    download
+                 </button>
+             </a>
+         </div>
+diff --git a/client/src/components/fullscreen-view/ViewSourceButton.vue b/client/src/components/fullscreen-view/ViewSourceButton.vue
+index 9f464b0..19937aa 100644
+--- a/client/src/components/fullscreen-view/ViewSourceButton.vue
++++ b/client/src/components/fullscreen-view/ViewSourceButton.vue
+@@ -1,9 +1,5 @@
+ <script setup lang="ts">
+ import { computed, ref, useTemplateRef } from "vue";
+-import IconBoxArrowUpRight from "~icons/bi/box-arrow-up-right";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
+-import IconIncognito from "~icons/bi/incognito";
+ import DropdownMenu from "../DropdownMenu.vue";
+ 
+ const { post } = defineProps<{ post: Post }>();
+@@ -95,54 +91,81 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+ </script>
+ 
+ <template>
+-    <button ref="button" class="btn-primary btn-rounded" @click="open = !open">
+-        <IconCaretUpFill v-if="open" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />
++    <button
++        ref="button"
++        class="btn-primary btn-rounded"
++        aria-haspopup="menu"
++        :aria-expanded="open"
++        @click="open = !open"
++    >
++        <md-gb-icon v-if="open" class="icon-filled ui-icon" aria-hidden="true"
++            >arrow_drop_up</md-gb-icon
++        >
++        <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++            >arrow_drop_down</md-gb-icon
++        >
+         source
+     </button>
+-    <DropdownMenu :el="() => btnRef" v-model:show="open">
++    <DropdownMenu
++        menu-label="Post sources"
++        :el="() => btnRef"
++        v-model:show="open"
++    >
+         <RouterLink
+             :to="{ name: 'view-post', params: { id: post.id } }"
+-            class="dropdown-option"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
+             target="_blank"
+         >
+-            <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" /> booruview direct link
+-            </button>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            booruview direct link
+         </RouterLink>
+         <a
+-            class="dropdown-option"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
+             :href="`https://gelbooru.com/index.php?page=post&s=view&id=${post.id}`"
+             target="_blank"
+         >
+-            <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" /> gelbooru.com
+-            </button>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            gelbooru.com
+         </a>
+ 
+         <a
+-            class="dropdown-option"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
+             v-for="src of sourceURLs"
+             :href="src.toString()"
+             target="_blank"
+         >
+-            <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" />
+-                {{ src.hostname.replace("www.", "") }}
+-            </button>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            {{ src.hostname.replace("www.", "") }}
+         </a>
+ 
+         <template v-for="alt of altURLs">
+             <a
+                 v-if="alt.url.length > 0"
+-                class="dropdown-option"
++                class="dropdown-option btn-primary"
++                role="menuitem"
++                tabindex="-1"
+                 :href="alt.url"
+                 target="_blank"
+             >
+-                <button class="btn-primary">
+-                    <IconBoxArrowUpRight class="bi" />
+-                    <IconIncognito class="bi incognito-icon" /> {{ alt.label }}
+-                </button>
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >open_in_new</md-gb-icon
++                >
++                <md-gb-icon class="ui-icon incognito-icon" aria-hidden="true"
++                    >visibility_off</md-gb-icon
++                >
++                {{ alt.label }}
+             </a>
+         </template>
+     </DropdownMenu>
+diff --git a/client/src/composable.ts b/client/src/composable.ts
+index d63d1a6..f9d0552 100644
+--- a/client/src/composable.ts
++++ b/client/src/composable.ts
+@@ -294,6 +294,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
+     onUnmounted(() => teardown());
+     onDeactivated(() => pz.value?.pause());
+     onActivated(() => pz.value?.resume());
++
++    return {
++        getTransform: () => pz.value?.getTransform() ?? null,
++    };
+ }
+ 
+ // Returns the url + dimensions to use for fullscreen posts
+diff --git a/client/src/opening-sample.ts b/client/src/opening-sample.ts
+new file mode 100644
+index 0000000..e0c2ade
+--- /dev/null
++++ b/client/src/opening-sample.ts
+@@ -0,0 +1,3 @@
++import { shallowRef } from "vue";
++
++export const openingSample = shallowRef<{ id: number; url: string; held: boolean } | null>(null);
+diff --git a/client/src/view-transition.ts b/client/src/view-transition.ts
+new file mode 100644
+index 0000000..d367391
+--- /dev/null
++++ b/client/src/view-transition.ts
+@@ -0,0 +1,27 @@
++import { nextTick } from "vue";
++
++type TransitionScope = Element & {
++    startViewTransition?: Document["startViewTransition"];
++};
++
++export function runViewTransition(
++    scope: TransitionScope | Document | null,
++    update: () => void | Promise<void>,
++): ViewTransition | undefined {
++    if (
++        !scope?.startViewTransition ||
++        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
++    ) {
++        void update();
++        return;
++    }
++
++    const transition = scope.startViewTransition(async () => {
++        await update();
++        await nextTick();
++    });
++    // Rapid input can supersede a transition before it captures its snapshots.
++    void transition.ready.catch(() => {});
++    void transition.finished.catch(() => {});
++    return transition;
++}
+-- 
+2.47.3
+

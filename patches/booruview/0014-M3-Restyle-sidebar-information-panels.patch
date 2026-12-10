@@ -1,0 +1,398 @@
+From b3f039f87606a7fbaec69631b79c40f45a9aa8f5 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:30:43 -0500
+Subject: [PATCH] [M3] Restyle sidebar information panels
+
+Apply Material styling and symbols to the account, help, news and about
+panels.
+
+Assisted-By: OpenAI, Meta
+---
+ .../components/sidebar/footer/AboutTab.vue    | 22 +++--
+ .../components/sidebar/footer/AccountTab.vue  | 12 ++-
+ .../src/components/sidebar/footer/HelpTab.vue | 93 +++++++++++++------
+ .../sidebar/footer/account/ChangePassword.vue |  7 +-
+ .../sidebar/footer/account/DeleteAccount.vue  |  7 +-
+ .../components/sidebar/footer/account/FAQ.vue | 12 ++-
+ .../src/components/sidebar/main/NewsTab.vue   |  7 +-
+ 7 files changed, 111 insertions(+), 49 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
+index 554be24..a3aaef3 100644
+--- a/client/src/components/sidebar/footer/AboutTab.vue
++++ b/client/src/components/sidebar/footer/AboutTab.vue
+@@ -9,10 +9,6 @@ import {
+     LAST_COMMIT_DATE,
+ } from "@/config";
+ import store from "@/store";
+-import IconBugFill from "~icons/bi/bug-fill";
+-import IconCash from "~icons/bi/cash";
+-import IconDiscord from "~icons/bi/discord";
+-import IconSendFill from "~icons/bi/send-fill";
+ import ChangeLog from "./ChangeLog.vue";
+ </script>
+ 
+@@ -33,22 +29,30 @@ import ChangeLog from "./ChangeLog.vue";
+             <a
+                 href="https://codeberg.org/jessienyan/booruview/issues"
+                 target="_blank"
+-                ><IconBugFill class="bi" />Report a bug</a
++                ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                    >bug_report</md-gb-icon
++                >Report a bug</a
+             >
+         </li>
+         <li>
+             <a href="#" @click.prevent="store.openFeedbackModal()"
+-                ><IconSendFill class="bi" />Give feedback</a
++                ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                    >send</md-gb-icon
++                >Give feedback</a
+             >
+         </li>
+         <li>
+             <a :href="DISCORD_LINK" target="_blank"
+-                ><IconDiscord class="bi" />Discord (feedback+art)</a
++                ><md-gb-icon class="ui-icon" aria-hidden="true"
++                    >forum</md-gb-icon
++                >Discord (feedback+art)</a
+             >
+         </li>
+         <li>
+             <a :href="KOFI_LINK" target="_blank"
+-                ><IconCash class="bi" />Ko-fi (donate)</a
++                ><md-gb-icon class="ui-icon" aria-hidden="true"
++                    >payments</md-gb-icon
++                >Ko-fi (donate)</a
+             >
+         </li>
+     </ul>
+@@ -136,7 +140,7 @@ import ChangeLog from "./ChangeLog.vue";
+     text-align: right;
+ }
+ 
+-.links .bi,
++.links .ui-icon,
+ .codeberg {
+     margin-right: 0.4rem;
+     vertical-align: middle;
+diff --git a/client/src/components/sidebar/footer/AccountTab.vue b/client/src/components/sidebar/footer/AccountTab.vue
+index b49bee5..d8b9a31 100644
+--- a/client/src/components/sidebar/footer/AccountTab.vue
++++ b/client/src/components/sidebar/footer/AccountTab.vue
+@@ -1,8 +1,6 @@
+ <script setup lang="ts">
+ import { ref } from "vue";
+ import store from "@/store";
+-import IconCloudDownload from "~icons/bi/cloud-download";
+-import IconCloudUpload from "~icons/bi/cloud-upload";
+ import ChangePassword from "./account/ChangePassword.vue";
+ import DeleteAccount from "./account/DeleteAccount.vue";
+ import FAQ from "./account/FAQ.vue";
+@@ -132,14 +130,20 @@ async function uploadData() {
+             @click="uploadData"
+             :disabled="isUploading"
+         >
+-            Upload Data <IconCloudUpload class="bi" />
++            Upload Data
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >cloud_upload</md-gb-icon
++            >
+         </button>
+         <p class="hint">
+             Upload data from your device and add it to your account.
+         </p>
+ 
+         <button class="btn-primary btn-rounded btn-block" @click="downloadData">
+-            Download Data <IconCloudDownload class="bi" />
++            Download Data
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >cloud_download</md-gb-icon
++            >
+         </button>
+         <p class="hint">
+             Download data from your account and add it to your device.
+diff --git a/client/src/components/sidebar/footer/HelpTab.vue b/client/src/components/sidebar/footer/HelpTab.vue
+index 5416fe9..7cab2a8 100644
+--- a/client/src/components/sidebar/footer/HelpTab.vue
++++ b/client/src/components/sidebar/footer/HelpTab.vue
+@@ -2,10 +2,6 @@
+ import { computed } from "vue";
+ import Chip from "@/components/tag-chip/Chip.vue";
+ import store from "@/store";
+-import IconArrowDown from "~icons/bi/arrow-down";
+-import IconDisplay from "~icons/bi/display";
+-import IconInfoCircle from "~icons/bi/info-circle";
+-import IconPhone from "~icons/bi/phone";
+ 
+ const blueSkyTag = computed<TagChip>(() => {
+     let style: ChipStyle = "default";
+@@ -28,58 +24,92 @@ const blueSkyTag = computed<TagChip>(() => {
+ <template>
+     <p>
+         <a href="#search-reference"
+-            ><IconArrowDown class="bi" /> Jump to search reference</a
++            ><md-gb-icon class="ui-icon" aria-hidden="true"
++                >arrow_downward</md-gb-icon
++            >
++            Jump to search reference</a
+         >
+     </p>
+ 
+     <h2>shortcuts</h2>
+     <p><b>browsing posts</b></p>
+     <ul>
+-        <li><IconPhone class="bi" /> Swipe left or right to change pages</li>
+         <li>
+-            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
+-            change pages
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            Swipe left or right to change pages
+         </li>
+         <li>
+-            <IconDisplay class="bi" /> <code>home</code> or <code>end</code> to
+-            jump to top/bottom
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change pages
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>home</code> or <code>end</code> to jump to top/bottom
+         </li>
+     </ul>
+ 
+     <p><b>fullscreen view</b></p>
+     <ul>
+-        <li><IconPhone class="bi" /> drag to pan, pinch to zoom</li>
+-        <li><IconDisplay class="bi" /> drag to pan, scroll to zoom</li>
+         <li>
+-            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
+-            change posts
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            drag to pan, pinch to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            drag to pan, scroll to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change posts
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>f</code> to favorite
+         </li>
+-        <li><IconDisplay class="bi" /> <code>f</code> to favorite</li>
+     </ul>
+ 
+     <p><b>searching tags</b></p>
+     <ul>
+         <li>
+-            <IconDisplay class="bi" /> <code>tab</code> to use first (or
+-            selected) suggestion
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>tab</code> to use first (or selected) suggestion
+         </li>
+         <li>
+-            <IconDisplay class="bi" /> <code>↑</code> or <code>↓</code> to
+-            select autocomplete suggestion
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>↑</code> or <code>↓</code> to select autocomplete suggestion
+         </li>
+     </ul>
+ 
+     <h2>tips</h2>
+     <ul>
+         <li>
+-            Click the <IconInfoCircle class="bi" /> icon when viewing a post to
+-            see its tags
++            Click the
++            <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon>
++            icon when viewing a post to see its tags
+         </li>
+         <li>
+             Any tag you find can be clicked to edit your search. No need to open
+             the sidebar every time
+         </li>
+-        <li>Blacklist tags you never want to see</li>
++        <li>Exclude tags you never want to see</li>
+         <li>Favorite tags to find them quicker</li>
+         <li>See your search history in the recent tab</li>
+         <li>
+@@ -117,8 +147,9 @@ const blueSkyTag = computed<TagChip>(() => {
+         <li><code>blue_sky</code></li>
+     </ul>
+     <p class="important">
+-        <IconInfoCircle class="bi" /> The search box is <b>only</b> for looking
+-        up tags to add to your search. It's not for the search query itself.
++        <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon> The
++        search box is <b>only</b> for looking up tags to add to your search.
++        It's not for the search query itself.
+     </p>
+ 
+     <h3>example #1</h3>
+@@ -182,9 +213,9 @@ const blueSkyTag = computed<TagChip>(() => {
+         />
+     </p>
+     <p class="important">
+-        <IconInfoCircle class="bi" /> Tags in an OR query (or any raw query)
+-        <b>must</b> use underscores instead of spaces.
+-        <code>{blue sky ~ sunset}</code> will not work.
++        <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon> Tags in
++        an OR query (or any raw query) <b>must</b> use underscores instead of
++        spaces. <code>{blue sky ~ sunset}</code> will not work.
+     </p>
+ 
+     <h3 id="search-reference">search reference</h3>
+@@ -210,6 +241,7 @@ const blueSkyTag = computed<TagChip>(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ code {
+     font-family: "Courier New", Courier, monospace;
+@@ -224,9 +256,12 @@ ul {
+     margin: 16px 0;
+ }
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .important {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 10px;
+ }
+ 
+diff --git a/client/src/components/sidebar/footer/account/ChangePassword.vue b/client/src/components/sidebar/footer/account/ChangePassword.vue
+index 557d2ab..176d354 100644
+--- a/client/src/components/sidebar/footer/account/ChangePassword.vue
++++ b/client/src/components/sidebar/footer/account/ChangePassword.vue
+@@ -129,9 +129,14 @@ async function submit() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .form-container {
+-    background-color: $color-darkgray;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     padding: 0 1em;
+     display: flow-root;
+ 
+diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+index 56816ab..d896436 100644
+--- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
++++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+@@ -107,9 +107,14 @@ async function doDelete() {
+ @import "@/assets/buttons";
+ @import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .confirm-delete {
+-    background-color: $color-darkgray;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     padding: 0 1em;
+     display: flow-root;
+ 
+diff --git a/client/src/components/sidebar/footer/account/FAQ.vue b/client/src/components/sidebar/footer/account/FAQ.vue
+index b293049..b26c5c7 100644
+--- a/client/src/components/sidebar/footer/account/FAQ.vue
++++ b/client/src/components/sidebar/footer/account/FAQ.vue
+@@ -12,7 +12,7 @@ import Collapsable from "@/components/Collapsable.vue";
+                 </p>
+                 <p>
+                     Accounts store your favorite posts, favorite tags,
+-                    blacklist, and search history.
++                    exclusions, and search history.
+                 </p>
+                 <p>
+                     Things like your layout settings are not synced, however, in
+@@ -83,7 +83,7 @@ import Collapsable from "@/components/Collapsable.vue";
+                     <li>roughly how old your account is</li>
+                     <li>when you last remember logging in</li>
+                     <li>
+-                        a couple notable tags from your favs, blacklist, or
++                        a couple notable tags from your favs, exclusions, or
+                         search history
+                     </li>
+                 </ul>
+@@ -101,14 +101,18 @@ import Collapsable from "@/components/Collapsable.vue";
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .faq {
+     margin-top: 2em;
+ }
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .collapsable {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 0 1em;
+     display: flow-root;
+ }
+diff --git a/client/src/components/sidebar/main/NewsTab.vue b/client/src/components/sidebar/main/NewsTab.vue
+index de33681..296b70a 100644
+--- a/client/src/components/sidebar/main/NewsTab.vue
++++ b/client/src/components/sidebar/main/NewsTab.vue
+@@ -45,13 +45,18 @@ onDeactivated(sawNews);
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .entry {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++    --container-color: var(--md-sys-color-surface-container-highest);
+     position: relative;
+     margin-bottom: 0.8rem;
+     padding: 0.8rem;
+     overflow: hidden;
+-    background-color: #2d1b39;
+ 
+     /* deep pp */
+     :deep(p) {
+-- 
+2.47.3
+
