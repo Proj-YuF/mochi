@@ -1,4 +1,4 @@
-From d8447a2cdae68baa8d61b1bd8f0d679bc63c20bf Mon Sep 17 00:00:00 2001
+From e6becc3e708580d7433467da55eb934423b6f1c3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -8,24 +8,24 @@ media gestures, favorites and opening transitions.
 
 Assisted-By: OpenAI, Meta, DeepSeek
 ---
- client/src/components/PostContent.vue         | 107 +++--
+ client/src/components/PostContent.vue         | 112 ++++--
  client/src/components/ProgressiveImage.vue    |  61 ++-
  client/src/components/ScreenCover.vue         |   2 +-
  client/src/components/fade-image.ts           |  51 +++
- .../components/fullscreen-view/ContentTab.vue | 317 +++++++++++----
- .../fullscreen-view/FullscreenView.vue        | 368 ++++++++++++------
+ .../components/fullscreen-view/ContentTab.vue | 334 ++++++++++++----
+ .../fullscreen-view/FullscreenView.vue        | 366 ++++++++++++------
  .../components/fullscreen-view/InfoTab.vue    |  40 +-
  .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
  client/src/composable.ts                      |   4 +
  client/src/opening-sample.ts                  |   3 +
  client/src/view-transition.ts                 |  27 ++
- 11 files changed, 781 insertions(+), 274 deletions(-)
+ 11 files changed, 798 insertions(+), 277 deletions(-)
  create mode 100644 client/src/components/fade-image.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 0c3ddfe..a6b38fe 100644
+index 584571a..c4bc31e 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,10 @@
@@ -43,7 +43,7 @@ index 0c3ddfe..a6b38fe 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -52,6 +51,52 @@ const content = computed<{
+@@ -43,6 +42,52 @@ const media = computed(() => [
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
@@ -96,7 +96,7 @@ index 0c3ddfe..a6b38fe 100644
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -88,10 +133,12 @@ onUnmounted(() => {
+@@ -79,35 +124,55 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -110,10 +110,7 @@ index 0c3ddfe..a6b38fe 100644
 +        @click="openPost"
          ref="container"
      >
-         <FallbackImage
-@@ -102,27 +149,45 @@ onUnmounted(() => {
-             :height="content.height"
-         />
+         <FallbackImage v-if="showImage" class="content" :media="media" />
  
 -        <div class="icons" v-if="favorited || cropped || isGif">
 -            <IconHeartFill
@@ -167,7 +164,14 @@ index 0c3ddfe..a6b38fe 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -149,9 +214,8 @@ onUnmounted(() => {
+@@ -129,14 +194,13 @@ onUnmounted(() => {
+     opacity: 0.5;
+     border-radius: 9999px;
+     padding: 0.5em 0.5em;
+-    font-size: 26px;
++    --icon-size: 26px;
++    font-size: var(--icon-size);
+     display: flex;
      flex-direction: column;
      gap: 0.4em;
  
@@ -175,11 +179,10 @@ index 0c3ddfe..a6b38fe 100644
 -        width: 26px;
 -        height: 26px;
 +    .ui-icon {
-+        font-size: 26px;
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -163,14 +227,13 @@ onUnmounted(() => {
+@@ -148,21 +212,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
@@ -188,16 +191,24 @@ index 0c3ddfe..a6b38fe 100644
      }
  
      .gif-text {
-         font-size: 16px;
+-        font-size: 16px;
          text-shadow: 0 0 3px black;
 -        width: 26px;
 -        height: 26px;
-+        font-size: 26px;
          align-content: center;
      }
  }
+ 
+ .play-icon {
+     position: absolute;
+-    font-size: 60px;
++    --icon-size: 60px;
++    font-size: var(--icon-size);
+     left: 50%;
+     top: 50%;
+     transform: translateX(-50%) translateY(-50%);
 diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
-index 9030d89..b2f76ea 100644
+index f6b50b0..0410bf0 100644
 --- a/client/src/components/ProgressiveImage.vue
 +++ b/client/src/components/ProgressiveImage.vue
 @@ -5,9 +5,10 @@
@@ -214,14 +225,14 @@ index 9030d89..b2f76ea 100644
  
 @@ -15,6 +16,8 @@ const img = useTemplateRef("img");
  const props = defineProps<{
-     urls: string[];
+     media: { url: string; width: number; height: number }[];
      previewUrls: string[];
 +    openingSample?: string;
 +    holdSample?: boolean;
  }>();
  
  const loaded = ref(false);
-@@ -33,17 +36,42 @@ const previewUrl = computed(
+@@ -39,17 +42,42 @@ const previewUrl = computed(
  );
  
  const src = computed(() => {
@@ -266,7 +277,7 @@ index 9030d89..b2f76ea 100644
  );
  
  const urlKey = computed(
-@@ -66,8 +94,21 @@ function onVisibleError(e: Event) {
+@@ -73,8 +101,21 @@ function onVisibleError(e: Event) {
      }
  }
  
@@ -290,7 +301,7 @@ index 9030d89..b2f76ea 100644
  }
  
  defineExpose({ img });
-@@ -98,7 +139,7 @@ defineExpose({ img });
+@@ -105,7 +146,7 @@ defineExpose({ img });
          v-if="!loaded && showPreload"
          class="progressive-image-preload"
          :src="fullUrl"
@@ -299,7 +310,7 @@ index 9030d89..b2f76ea 100644
          @error="onPreloadError"
          style="display: none"
      />
-@@ -113,3 +154,11 @@ img {
+@@ -120,3 +161,11 @@ img {
      object-fit: fill;
  }
  </style>
@@ -382,10 +393,10 @@ index 0000000..8263a9b
 +    return cleanup;
 +}
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index aa357e3..087fa35 100644
+index abd188a..4e17a45 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,27 +1,60 @@
+@@ -1,24 +1,33 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -425,6 +436,10 @@ index aa357e3..087fa35 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
+@@ -30,6 +39,30 @@ const media = computed(() => [
+     },
+ ]);
+ 
 +let slideAnimation: Animation | null = null;
 +watch(
 +    () => post.id,
@@ -450,10 +465,10 @@ index aa357e3..087fa35 100644
 +);
 +
  const previewUrls = computed(() => {
-     if (!post.lowres_url.length) {
+     if (!post.lowres_url_optimized.length) {
          return [];
-@@ -29,7 +62,7 @@ const previewUrls = computed(() => {
-     return [post.lowres_url_optimized, post.lowres_url];
+@@ -37,7 +70,7 @@ const previewUrls = computed(() => {
+     return [post.lowres_url_optimized];
  });
  
 -usePanZoom({
@@ -461,7 +476,7 @@ index aa357e3..087fa35 100644
      enable: () => store.settings.enablePanZoom && !isVideo.value,
      el: () => imgRef.value?.img ?? null,
      key: () => post.id,
-@@ -51,24 +84,134 @@ function onNavRightClick() {
+@@ -59,24 +92,134 @@ function onNavRightClick() {
      }
  }
  
@@ -611,7 +626,7 @@ index aa357e3..087fa35 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -82,65 +225,89 @@ onUnmounted(() => {
+@@ -90,65 +233,106 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -633,8 +648,8 @@ index aa357e3..087fa35 100644
 -    <FallbackVideo
 -        v-if="isVideo"
 -        class="fullscreen-content"
--        :urls="[content.optimized_url, content.url]"
--        :posterUrls="[post.lowres_url_optimized, post.lowres_url]"
+-        :media="media"
+-        :posterUrls="[post.lowres_url_optimized]"
 -        :autoplay="store.settings.autoplayVideo"
 -        :muted="store.settings.muteVideo"
 -        :key="`video-${post.id}`"
@@ -665,14 +680,14 @@ index aa357e3..087fa35 100644
 +        <FallbackVideo
 +            v-if="isVideo"
              class="fullscreen-content"
-             :urls="[content.optimized_url, content.url]"
+             :media="media"
 -            :previewUrls="previewUrls"
 -            :width="content.width"
 -            :height="content.height"
 -            :key="post.id"
 -            @mousedown="onImageStationaryClick.mouseDown"
 -            @mouseup="onImageStationaryClick.mouseUp"
-+            :posterUrls="[post.lowres_url_optimized, post.lowres_url]"
++            :posterUrls="[post.lowres_url_optimized]"
 +            :autoplay="store.settings.autoplayVideo"
 +            :muted="store.settings.muteVideo"
 +            :key="`video-${post.id}`"
@@ -686,7 +701,7 @@ index aa357e3..087fa35 100644
 +                v-if="store.settings.enablePanZoom"
                  ref="imgRef"
                  class="fullscreen-content"
-                 :urls="[content.optimized_url, content.url]"
+                 :media="media"
                  :previewUrls="previewUrls"
 -                @mousedown="onImageStationaryClick.mouseDown"
 -                @mouseup="onImageStationaryClick.mouseUp"
@@ -707,7 +722,7 @@ index aa357e3..087fa35 100644
 +                <ProgressiveImage
 +                    ref="imgRef"
 +                    class="fullscreen-content"
-+                    :urls="[content.optimized_url, content.url]"
++                    :media="media"
 +                    :previewUrls="previewUrls"
 +                    :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
 +                    :holdSample="openingSample?.id === post.id && openingSample.held"
@@ -731,6 +746,23 @@ index aa357e3..087fa35 100644
 +    animation-timing-function: var(--md-sys-motion-spring-default-spatial);
 +}
 +
++.app.opening-post::view-transition-old(opened-post),
++.app.opening-post::view-transition-new(opened-post) {
++    width: 100%;
++    height: 100%;
++}
++
++/* The tile is cover-cropped and the fullscreen image is contained at its
++   natural aspect; sizing the views to the morphing group with per-view
++   object-fit keeps either snapshot from overflowing the group. */
++.app.opening-post::view-transition-old(opened-post) {
++    object-fit: cover;
++}
++
++.app.opening-post::view-transition-new(opened-post) {
++    object-fit: contain;
++}
++
  /* unscoped so it applies to FallbackVideo */
  .fullscreen-content {
      position: relative;
@@ -743,7 +775,7 @@ index aa357e3..087fa35 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -148,26 +315,12 @@ onUnmounted(() => {
+@@ -156,26 +340,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -775,7 +807,7 @@ index aa357e3..087fa35 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..f5f84ec 100644
+index 3341518..28cd1bc 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -6,18 +6,10 @@ import {
@@ -1231,13 +1263,18 @@ index 3341518..f5f84ec 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -363,52 +512,42 @@ onUnmounted(() => {
+@@ -349,6 +498,7 @@ onUnmounted(() => {
+     position: relative;
+     z-index: 2;
+     width: 100%;
++    --fullscreen-toolbar-surface: var(--md-sys-color-surface-container);
+ }
+ 
+ .tab {
+@@ -363,52 +513,39 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
-+.viewer-container {
-+    --fullscreen-toolbar-surface: var(--md-sys-color-surface-container);
-+}
 +
  .tab-menu {
 -    display: flex;
@@ -1307,7 +1344,7 @@ index 3341518..f5f84ec 100644
  }
  
  @keyframes fav-thump {
-@@ -424,20 +563,17 @@ onUnmounted(() => {
+@@ -424,20 +561,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1533,10 +1570,10 @@ index 9f464b0..19937aa 100644
          </template>
      </DropdownMenu>
 diff --git a/client/src/composable.ts b/client/src/composable.ts
-index d63d1a6..f9d0552 100644
+index 8060174..2506ea1 100644
 --- a/client/src/composable.ts
 +++ b/client/src/composable.ts
-@@ -294,6 +294,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
+@@ -300,6 +300,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
      onUnmounted(() => teardown());
      onDeactivated(() => pz.value?.pause());
      onActivated(() => pz.value?.resume());
@@ -1546,7 +1583,7 @@ index d63d1a6..f9d0552 100644
 +    };
  }
  
- // Returns the url + dimensions to use for fullscreen posts
+ // Returns the url + dimensions to use for fullscreen posts.
 diff --git a/client/src/opening-sample.ts b/client/src/opening-sample.ts
 new file mode 100644
 index 0000000..e0c2ade

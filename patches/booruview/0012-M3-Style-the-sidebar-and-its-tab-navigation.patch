@@ -1,4 +1,4 @@
-From 2cf967b86383edc60be287f0616f058c8fe66c97 Mon Sep 17 00:00:00 2001
+From aa5e0307011c78a76c1765884cf5442a88b9cad0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -9,11 +9,11 @@ the Material surfaces.
 Assisted-By: OpenAI, Xiaomi
 ---
  client/src/components/sidebar/Sidebar.vue     | 188 +++++++---
- .../sidebar/footer/SidebarFooter.vue          | 342 +++++++++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 143 ++++++--
+ .../sidebar/footer/SidebarFooter.vue          | 343 +++++++++++++++---
+ .../components/sidebar/main/SidebarMain.vue   | 147 ++++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 5 files changed, 614 insertions(+), 132 deletions(-)
+ 5 files changed, 615 insertions(+), 136 deletions(-)
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
@@ -309,7 +309,7 @@ index 3a9be0f..839f98c 100644
 +}
 +</style>
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index c9c5cad..f1e9777 100644
+index c9c5cad..7ada6fa 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
 @@ -1,7 +1,9 @@
@@ -520,7 +520,7 @@ index c9c5cad..f1e9777 100644
              <div class="tab-content">
                  <KeepAlive>
                      <component
-@@ -91,37 +176,75 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -91,37 +176,74 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  </template>
  
  <style lang="scss" scoped>
@@ -563,7 +563,7 @@ index c9c5cad..f1e9777 100644
 -    border-radius: 4px 4px 0 0;
 -    background-color: #1e1e1e;
 -    color: #999;
-     cursor: pointer;
+-    cursor: pointer;
      width: min-content;
 +}
  
@@ -607,7 +607,7 @@ index c9c5cad..f1e9777 100644
      }
  }
  
-@@ -136,6 +259,107 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -136,6 +258,107 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  }
  
  .tab-content {
@@ -717,7 +717,7 @@ index c9c5cad..f1e9777 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
-index 46285e8..3ebe123 100644
+index 46285e8..928f190 100644
 --- a/client/src/components/sidebar/main/SidebarMain.vue
 +++ b/client/src/components/sidebar/main/SidebarMain.vue
 @@ -1,7 +1,9 @@
@@ -846,7 +846,7 @@ index 46285e8..3ebe123 100644
          }
      }
  }
-@@ -112,21 +147,10 @@ const numUnreadNews = computed(() => {
+@@ -112,24 +147,10 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-btn {
@@ -855,8 +855,8 @@ index 46285e8..3ebe123 100644
 -    border-radius: 4px 4px 0 0;
 -    background-color: #1e1e1e;
 -    color: #999;
-     cursor: pointer;
-     font-size: 16px;
+-    cursor: pointer;
+-    font-size: 16px;
      max-width: 100%;
  
 -    &.active {
@@ -867,8 +867,11 @@ index 46285e8..3ebe123 100644
 -
      &.highlight {
          font-weight: bold;
-         color: $color-primary-light;
-@@ -140,17 +164,88 @@ const numUnreadNews = computed(() => {
+-        color: $color-primary-light;
+     }
+ }
+ 
+@@ -140,17 +161,89 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-content {
@@ -907,6 +910,7 @@ index 46285e8..3ebe123 100644
 +            right: calc(anchor(right) + var(--trailing-space) + var(--active-indicator-inset));
 +            bottom: 0;
 +            border-block-end: var(--active-indicator-height) solid var(--active-indicator-color);
++            border-radius: var(--active-indicator-shape);
 +            transform-origin: left center;
 +            pointer-events: none;
 +        }

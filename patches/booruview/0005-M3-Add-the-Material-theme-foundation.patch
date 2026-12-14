@@ -1,4 +1,4 @@
-From 195ba0f6159ffda49e113c2e44c377282d300cfe Mon Sep 17 00:00:00 2001
+From d9aff151b3a54f86ff1b7881b3061b037d2d6caa Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:41 -0500
 Subject: [PATCH] [M3] Add the Material theme foundation
@@ -10,17 +10,20 @@ Assisted-By: OpenAI
 ---
  client/env.d.ts                     |   3 +
  client/index.html                   |  10 +-
+ client/src/main.test.ts             |   4 +
  client/src/main.ts                  |   4 +
- client/src/theme/presets.ts         | 105 ++++++++++
- client/src/theme/schemes.ts         | 295 ++++++++++++++++++++++++++++
- client/src/theme/semantic-colors.ts |  47 +++++
- client/src/theme/store.ts           | 232 ++++++++++++++++++++++
- client/tools/generate-css.ts        | 213 ++++++++++++++++++++
+ client/src/theme/presets.ts         | 105 +++++++++++++
+ client/src/theme/scheme-tokens.ts   |  99 ++++++++++++
+ client/src/theme/schemes.ts         | 216 ++++++++++++++++++++++++++
+ client/src/theme/semantic-colors.ts |  47 ++++++
+ client/src/theme/store.ts           | 232 ++++++++++++++++++++++++++++
+ client/tools/generate-css.ts        | 127 +++++++++++++++
  client/tools/theme-css-plugin.ts    |  25 +++
- client/tsconfig.node.json           |   4 +
+ client/tsconfig.node.json           |   5 +
  client/vite.config.ts               |  23 ++-
- 11 files changed, 957 insertions(+), 4 deletions(-)
+ 13 files changed, 896 insertions(+), 4 deletions(-)
  create mode 100644 client/src/theme/presets.ts
+ create mode 100644 client/src/theme/scheme-tokens.ts
  create mode 100644 client/src/theme/schemes.ts
  create mode 100644 client/src/theme/semantic-colors.ts
  create mode 100644 client/src/theme/store.ts
@@ -68,25 +71,41 @@ index 5a07999..3f61d21 100644
          <meta property="og:image" content="/favicon-64.png" />
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index 800d08e..7064da9 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -14,6 +14,10 @@ vi.mock("./store", () => ({
+     STALE_CLIENT_MSG: "booruview updated, refresh the page",
+ }));
+ 
++vi.mock("./theme/store", () => ({
++    initTheme: vi.fn(),
++}));
++
+ vi.mock("./router", () => ({
+     router: { install: () => {}, push: vi.fn() },
+ }));
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 08e4651..043a3a6 100644
+index a6077b4..86202e4 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
-@@ -1,8 +1,11 @@
+@@ -1,9 +1,12 @@
 +import "@fontsource-variable/roboto-flex";
 +import "virtual:mochi-theme.css";
  import { createApp } from "vue";
  import App from "./App.vue";
  import { patchFetch } from "./fetch";
+ import { isStaleSchemaVersionEvent } from "./migrations";
  import { router } from "./router";
- import store, { APP_VERSION_TTL_MS } from "./store";
+ import store, { APP_VERSION_TTL_MS, STALE_CLIENT_MSG } from "./store";
 +import { initTheme } from "./theme/store";
  
  patchFetch();
  
-@@ -39,6 +42,7 @@ if (buildId) {
+@@ -48,6 +51,7 @@ if (buildId) {
+     }, APP_VERSION_TTL_MS);
  }
- 
  
 +initTheme();
  store.loadSettings();
@@ -94,7 +113,7 @@ index 08e4651..043a3a6 100644
  
 diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
 new file mode 100644
-index 0000000..19d8c74
+index 0000000..1dde79e
 --- /dev/null
 +++ b/client/src/theme/presets.ts
 @@ -0,0 +1,105 @@
@@ -112,14 +131,14 @@ index 0000000..19d8c74
 +
 +export const THEME_STYLES: ThemeStyle[] = ["neutral", "soft", "bright", "bold"];
 +
-+export interface StyledPreset {
++interface StyledPreset {
 +    kind: "styled";
 +    name: string;
 +    slug: string;
 +    seed: string;
 +}
 +
-+export interface SingleStylePreset {
++interface SingleStylePreset {
 +    kind: "monochromatic" | "fruit-salad";
 +    name: string;
 +    slug: string;
@@ -203,57 +222,52 @@ index 0000000..19d8c74
 +
 +export const DEFAULT_SEED = "paper";
 +export const DEFAULT_STYLE: ThemeStyle = "soft";
-diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+diff --git a/client/src/theme/scheme-tokens.ts b/client/src/theme/scheme-tokens.ts
 new file mode 100644
-index 0000000..f94180b
+index 0000000..8aec818
 --- /dev/null
-+++ b/client/src/theme/schemes.ts
-@@ -0,0 +1,295 @@
++++ b/client/src/theme/scheme-tokens.ts
+@@ -0,0 +1,99 @@
 +import {
-+    argbFromHex,
 +    type DynamicColor,
 +    type DynamicScheme,
 +    Hct,
-+    hexFromArgb,
 +    MaterialDynamicColors,
 +    SchemeExpressive,
-+    SchemeFruitSalad,
-+    SchemeMonochrome,
 +    SchemeRainbow,
 +    SchemeTonalSpot,
 +    SchemeVibrant,
 +} from "@material/material-color-utilities";
-+import type { Preset, ThemeStyle } from "./presets";
-+import { semanticColorVars } from "./semantic-colors";
++import type { ThemeStyle } from "./presets";
 +
-+// Browser-side scheme generation, used by the theme settings UI for the
-+// preset preview circles and for freeform hues. The build-time generator
-+// (tools/generate-css.ts) produces the stylesheet rules for the presets;
-+// this module mirrors its construction so colors computed here match the
-+// generated stylesheet exactly. This module is only ever imported
-+// dynamically, so material-color-utilities stays out of the main bundle.
-+
-+type SchemeConstructor = new (
++export type SchemeConstructor = new (
 +    sourceColorHct: Hct,
 +    isDark: boolean,
 +    contrastLevel: number,
 +    specVersion?: "2021" | "2025",
 +) => DynamicScheme;
 +
-+// Same spec version and style mapping as tools/generate-css.ts. The
++// material-color-utilities 0.4.0 defaults new schemes to the 2021 spec,
++// so the spec version is passed explicitly. Variants the 2025 spec does
++// not define (Rainbow, Monochrome, FruitSalad) fall back to the 2021
++// spec inside the library; TonalSpot, Vibrant and Expressive are
++// generated with the 2025 spec.
++export const SPEC_VERSION = "2025" as const;
++
++// The style names map onto material-color-utilities variants. The
 +// "neutral" style is the SPRITZ variant, which material-color-utilities
 +// calls Rainbow.
-+const SPEC_VERSION = "2025" as const;
-+
-+const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
++export const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
 +    neutral: SchemeRainbow,
 +    soft: SchemeTonalSpot,
 +    bright: SchemeVibrant,
 +    bold: SchemeExpressive,
 +};
 +
-+// Same token list as tools/generate-css.ts.
-+const COLOR_TOKEN_NAMES = [
++// Base scheme colors, named after the MaterialDynamicColors fields they
++// are read from. Only base colors are generated; state colors (hover,
++// pressed, ...) are derived with color-mix() at the use site.
++export const COLOR_TOKEN_NAMES = [
 +    "background",
 +    "onBackground",
 +    "surface",
@@ -305,16 +319,47 @@ index 0000000..f94180b
 +    "onTertiaryFixedVariant",
 +] as const;
 +
-+const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
++export const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
 +    string,
 +    DynamicColor
 +>;
 +
-+function kebabCase(name: string): string {
++export function kebabCase(name: string): string {
 +    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 +}
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+new file mode 100644
+index 0000000..f87496e
+--- /dev/null
++++ b/client/src/theme/schemes.ts
+@@ -0,0 +1,216 @@
++import {
++    argbFromHex,
++    type DynamicScheme,
++    Hct,
++    hexFromArgb,
++    SchemeFruitSalad,
++    SchemeMonochrome,
++} from "@material/material-color-utilities";
++import type { Preset, ThemeStyle } from "./presets";
++import { semanticColorVars } from "./semantic-colors";
++import {
++    COLOR_TOKEN_NAMES,
++    DYNAMIC_COLORS,
++    kebabCase,
++    SPEC_VERSION,
++    STYLE_SCHEMES,
++} from "./scheme-tokens";
 +
-+export function buildScheme(
++// Browser-side scheme generation, used by the theme settings UI for the
++// preset preview circles and for freeform hues. The build-time generator
++// (tools/generate-css.ts) produces the stylesheet rules for the presets
++// from the shared construction in ./scheme-tokens, so colors computed
++// here match the generated stylesheet exactly. This module is only ever
++// imported dynamically, so material-color-utilities stays out of the
++// main bundle.
++
++function buildScheme(
 +    preset: Preset,
 +    style: ThemeStyle,
 +    isDark: boolean,
@@ -329,7 +374,7 @@ index 0000000..f94180b
 +    return new STYLE_SCHEMES[style](source, isDark, 0, SPEC_VERSION);
 +}
 +
-+export function buildCustomScheme(
++function buildCustomScheme(
 +    seedArgb: number,
 +    style: ThemeStyle,
 +    isDark: boolean,
@@ -344,7 +389,7 @@ index 0000000..f94180b
 +
 +// The scheme's colors as --md-sys-color-* custom properties, in the same
 +// shape the store applies for freeform hues.
-+export function schemeVars(scheme: DynamicScheme): Record<string, string> {
++function schemeVars(scheme: DynamicScheme): Record<string, string> {
 +    const vars: Record<string, string> = {};
 +    for (const name of COLOR_TOKEN_NAMES) {
 +        vars[`--md-sys-color-${kebabCase(name)}`] = hexFromArgb(
@@ -411,13 +456,13 @@ index 0000000..f94180b
 +// neutral style uses the secondary fixed color for both the background
 +// and the middle layer; every other style uses the tertiary fixed
 +// color as the background.
-+export interface StylePreviewColors {
++interface StylePreviewColors {
 +    background: string;
 +    midLayer: string;
 +    topLayer: string;
 +}
 +
-+export function stylePreviewColors(
++function stylePreviewColors(
 +    preset: Preset,
 +    style: ThemeStyle,
 +    isDark: boolean,
@@ -468,10 +513,10 @@ index 0000000..f94180b
 +}
 +
 +// Freeform hues use fixed chroma and tone, as in ThemePicker.
-+export const FREEFORM_CHROMA = 100;
-+export const FREEFORM_TONE = 70;
++const FREEFORM_CHROMA = 100;
++const FREEFORM_TONE = 70;
 +
-+export function hueSeedArgb(hue: number): number {
++function hueSeedArgb(hue: number): number {
 +    return Hct.from(hue, FREEFORM_CHROMA, FREEFORM_TONE).toInt();
 +}
 +
@@ -506,7 +551,7 @@ index 0000000..f94180b
 +}
 diff --git a/client/src/theme/semantic-colors.ts b/client/src/theme/semantic-colors.ts
 new file mode 100644
-index 0000000..58d5f97
+index 0000000..3253d99
 --- /dev/null
 +++ b/client/src/theme/semantic-colors.ts
 @@ -0,0 +1,47 @@
@@ -523,7 +568,7 @@ index 0000000..58d5f97
 +// --mochi-sys-color-* variables in every scheme rule; the freeform
 +// path computes the same variables from the custom seed.
 +
-+export const SEMANTIC_TAG_COLORS = [
++const SEMANTIC_TAG_COLORS = [
 +    { type: "artist", source: "#7b1414" },
 +    { type: "copyright", source: "#721d72" },
 +    { type: "character", source: "#126112" },
@@ -559,7 +604,7 @@ index 0000000..58d5f97
 +}
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
 new file mode 100644
-index 0000000..44282f6
+index 0000000..b5528f1
 --- /dev/null
 +++ b/client/src/theme/store.ts
 @@ -0,0 +1,232 @@
@@ -579,15 +624,15 @@ index 0000000..44282f6
 +// The pre-paint script in index.html reads the same storage keys and
 +// applies the same state before first paint; keep the two in sync.
 +
-+export const SEED_STORAGE_KEY = "mochi.seed";
-+export const STYLE_STORAGE_KEY = "mochi.style";
-+export const THEME_STORAGE_KEY = "mochi.theme";
-+export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
-+export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++const SEED_STORAGE_KEY = "mochi.seed";
++const STYLE_STORAGE_KEY = "mochi.style";
++const THEME_STORAGE_KEY = "mochi.theme";
++const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
 +
 +export type ThemeMode = "system" | "light" | "dark";
 +
-+export const DEFAULT_THEME: ThemeMode = "system";
++const DEFAULT_THEME: ThemeMode = "system";
 +
 +// Seed value used while a freeform hue is active. Its colors do not come
 +// from the generated stylesheet; they are applied as inline custom
@@ -613,7 +658,7 @@ index 0000000..44282f6
 +    };
 +}
 +
-+export function saveSelection(selection: ThemeSelection): void {
++function saveSelection(selection: ThemeSelection): void {
 +    localStorage.setItem(SEED_STORAGE_KEY, selection.seed);
 +    localStorage.setItem(STYLE_STORAGE_KEY, selection.style);
 +    localStorage.setItem(THEME_STORAGE_KEY, selection.theme);
@@ -797,22 +842,16 @@ index 0000000..44282f6
 +}
 diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
 new file mode 100644
-index 0000000..d212c48
+index 0000000..e639247
 --- /dev/null
 +++ b/client/tools/generate-css.ts
-@@ -0,0 +1,213 @@
+@@ -0,0 +1,127 @@
 +import {
 +    argbFromHex,
 +    hexFromArgb,
 +    Hct,
-+    MaterialDynamicColors,
-+    SchemeExpressive,
 +    SchemeFruitSalad,
 +    SchemeMonochrome,
-+    SchemeRainbow,
-+    SchemeTonalSpot,
-+    SchemeVibrant,
-+    type DynamicColor,
 +    type DynamicScheme,
 +} from "@material/material-color-utilities";
 +import {
@@ -823,94 +862,14 @@ index 0000000..d212c48
 +    type ThemeStyle,
 +} from "../src/theme/presets.ts";
 +import { semanticColorVars } from "../src/theme/semantic-colors.ts";
-+
-+type SchemeConstructor = new (
-+    sourceColorHct: Hct,
-+    isDark: boolean,
-+    contrastLevel: number,
-+    specVersion?: "2021" | "2025",
-+) => DynamicScheme;
-+
-+// material-color-utilities 0.4.0 defaults new schemes to the 2021 spec,
-+// so the spec version is passed explicitly. Variants the 2025 spec does
-+// not define (Rainbow, Monochrome, FruitSalad) fall back to the 2021
-+// spec inside the library; TonalSpot, Vibrant and Expressive are
-+// generated with the 2025 spec.
-+const SPEC_VERSION = "2025" as const;
-+
-+// The style names map onto material-color-utilities variants. The
-+// "neutral" style is the SPRITZ variant, which material-color-utilities
-+// calls Rainbow.
-+const STYLE_SCHEMES: Record<ThemeStyle, SchemeConstructor> = {
-+    neutral: SchemeRainbow,
-+    soft: SchemeTonalSpot,
-+    bright: SchemeVibrant,
-+    bold: SchemeExpressive,
-+};
-+
-+// Base scheme colors, named after the MaterialDynamicColors fields they
-+// are read from. Only base colors are generated; state colors (hover,
-+// pressed, ...) are derived with color-mix() at the use site.
-+const COLOR_TOKEN_NAMES = [
-+    "background",
-+    "onBackground",
-+    "surface",
-+    "onSurface",
-+    "surfaceVariant",
-+    "onSurfaceVariant",
-+    "surfaceDim",
-+    "surfaceBright",
-+    "surfaceContainerLowest",
-+    "surfaceContainerLow",
-+    "surfaceContainer",
-+    "surfaceContainerHigh",
-+    "surfaceContainerHighest",
-+    "surfaceTint",
-+    "primary",
-+    "onPrimary",
-+    "primaryContainer",
-+    "onPrimaryContainer",
-+    "inversePrimary",
-+    "secondary",
-+    "onSecondary",
-+    "secondaryContainer",
-+    "onSecondaryContainer",
-+    "tertiary",
-+    "onTertiary",
-+    "tertiaryContainer",
-+    "onTertiaryContainer",
-+    "error",
-+    "onError",
-+    "errorContainer",
-+    "onErrorContainer",
-+    "outline",
-+    "outlineVariant",
-+    "inverseSurface",
-+    "inverseOnSurface",
-+    "shadow",
-+    "scrim",
-+    "primaryFixed",
-+    "primaryFixedDim",
-+    "onPrimaryFixed",
-+    "onPrimaryFixedVariant",
-+    "secondaryFixed",
-+    "secondaryFixedDim",
-+    "onSecondaryFixed",
-+    "onSecondaryFixedVariant",
-+    "tertiaryFixed",
-+    "tertiaryFixedDim",
-+    "onTertiaryFixed",
-+    "onTertiaryFixedVariant",
-+] as const;
-+
-+const DYNAMIC_COLORS = MaterialDynamicColors as unknown as Record<
-+    string,
-+    DynamicColor
-+>;
-+
-+function kebabCase(name: string): string {
-+    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
-+}
++import {
++    COLOR_TOKEN_NAMES,
++    DYNAMIC_COLORS,
++    kebabCase,
++    SPEC_VERSION,
++    STYLE_SCHEMES,
++    type SchemeConstructor,
++} from "../src/theme/scheme-tokens.ts";
 +
 +function schemeDeclarations(scheme: DynamicScheme): string {
 +    const variables = COLOR_TOKEN_NAMES.map(
@@ -1046,20 +1005,21 @@ index 0000000..404cbe6
 +    };
 +}
 diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
-index d5d97cf..9645256 100644
+index d5d97cf..9681df0 100644
 --- a/client/tsconfig.node.json
 +++ b/client/tsconfig.node.json
-@@ -3,6 +3,9 @@
+@@ -3,6 +3,10 @@
      "include": [
          "vite.config.*",
          "vitest.config.*",
 +        "src/theme/presets.ts",
++        "src/theme/scheme-tokens.ts",
 +        "tools/generate-css.ts",
 +        "tools/theme-css-plugin.ts",
          "cypress.config.*",
          "nightwatch.conf.*",
          "playwright.config.*",
-@@ -14,6 +17,7 @@
+@@ -14,6 +18,7 @@
  
          "module": "ESNext",
          "moduleResolution": "Bundler",

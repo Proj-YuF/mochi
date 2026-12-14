@@ -1,4 +1,4 @@
-From f664272f7ce8cb84d6b3805f286254ee5dcf64e8 Mon Sep 17 00:00:00 2001
+From e7f4d10f40f38b18cc1b1144b1e1bf6365d676be Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:56 -0500
 Subject: [PATCH] [M3] Restyle the favorites controls
@@ -8,8 +8,8 @@ Apply Material styles to favorites navigation and import.
 Assisted-By: OpenAI
 ---
  .../components/favorites/FavoritesHeader.vue  |  19 +-
- .../favorites/ImportGelbooruFavs.vue          | 169 ++++++++++--------
- 2 files changed, 105 insertions(+), 83 deletions(-)
+ .../favorites/ImportGelbooruFavs.vue          | 165 +++++++++---------
+ 2 files changed, 94 insertions(+), 90 deletions(-)
 
 diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
 index c4b6e0b..177cfc6 100644
@@ -59,7 +59,7 @@ index c4b6e0b..177cfc6 100644
      display: block;
      margin: auto;
 diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
-index b9cbd2c..f094c9b 100644
+index b9cbd2c..76b72b0 100644
 --- a/client/src/components/favorites/ImportGelbooruFavs.vue
 +++ b/client/src/components/favorites/ImportGelbooruFavs.vue
 @@ -1,11 +1,21 @@
@@ -95,7 +95,7 @@ index b9cbd2c..f094c9b 100644
      importing.value = false;
      emit("close");
  }
-@@ -109,93 +120,97 @@ onUnmounted(() => {
+@@ -109,120 +120,108 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -209,7 +209,7 @@ index b9cbd2c..f094c9b 100644
  
  <style lang="scss" scoped>
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
  @import "@/assets/form";
 -
 -.modal-container {
@@ -233,18 +233,7 @@ index b9cbd2c..f094c9b 100644
 -    max-width: 400px;
 -    background-color: $color-primary;
 -    border-radius: 10px;
-+    @include md-dialog-root;
-+    @include md-dialog-base;
-+    color: var(--md-sys-color-on-surface);
-+    border: 0;
-+    margin: auto;
-+    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
-+    max-block-size: calc(100% - var(--md-sys-space-400));
-+    overflow: auto;
-+
-+    &::backdrop {
-+        @include md-dialog-scrim;
-+    }
++    @include md-dialog-native;
  }
  
  .modal-body {
@@ -253,14 +242,14 @@ index b9cbd2c..f094c9b 100644
  }
  
  .btn-close {
-     border: none;
-     background: none;
+-    border: none;
+-    background: none;
 -    color: white;
-+    color: var(--md-sys-color-on-surface);
-     padding: 6px;
-     margin: 6px;
-     float: right;
-@@ -203,26 +218,28 @@ onUnmounted(() => {
+-    padding: 6px;
+-    margin: 6px;
+-    float: right;
+-    cursor: pointer;
++    @include md-dialog-close-btn;
  }
  
  .text-input {

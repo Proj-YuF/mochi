@@ -1,6 +1,6 @@
 # Mochi Product Specification
 
-This document is the single source of truth for Mochi's features, UX, and behavior on top of the pinned Booruview client (`78b11a3fb6765f14d8dd4bf0378c91956c700dff`). Code and tests should be built to match this specification.
+This document is the single source of truth for Mochi's features, UX, and behavior on top of the pinned Booruview client (`a7c0163c2a3d736d854ba23dab41ec402544fc48`). Code and tests should be built to match this specification.
 
 ---
 
@@ -11,6 +11,9 @@ Mochi is distributed as an ordered patch queue in `patches/booruview/`:
 1. **`[Upstream]`** — Fixes and accessibility improvements that apply directly to Booruview and remain suitable for upstream submission.
 2. **`[Mochi]`** — Mochi-specific behavior that works independently of Material 3. `[Upstream]` + `[Mochi]` must apply and build cleanly even if all `[M3]` patches are omitted.
 3. **`[M3]`** — Material 3 foundations, styling, and features that rely on them. Every patch in this layer follows the [Material Web requirements](#material-web-requirements).
+
+- **Tests:** Patches must not add new test files to Booruview. Edit an existing test only when a Mochi behavior change breaks it, and keep the edit to the broken cases.
+- **Tokens:** Ship the complete Material 3 token set (`_md-sys-tokens.scss`) unpruned; declaration sites use the tokens.
 
 ### Build, Release Metadata & API Fallback (`[Mochi]`)
 - **Vite 8 build:** Client builds with Vite 8 (`vite build` + `vue-tsc --build`).
