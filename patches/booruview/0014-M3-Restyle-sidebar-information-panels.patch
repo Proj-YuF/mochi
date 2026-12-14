@@ -1,4 +1,4 @@
-From b3f039f87606a7fbaec69631b79c40f45a9aa8f5 Mon Sep 17 00:00:00 2001
+From d4e47804211d3772f8f8f08a32eeb710b283dc35 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:43 -0500
 Subject: [PATCH] [M3] Restyle sidebar information panels
@@ -8,14 +8,14 @@ panels.
 
 Assisted-By: OpenAI, Meta
 ---
- .../components/sidebar/footer/AboutTab.vue    | 22 +++--
- .../components/sidebar/footer/AccountTab.vue  | 12 ++-
- .../src/components/sidebar/footer/HelpTab.vue | 93 +++++++++++++------
- .../sidebar/footer/account/ChangePassword.vue |  7 +-
- .../sidebar/footer/account/DeleteAccount.vue  |  7 +-
- .../components/sidebar/footer/account/FAQ.vue | 12 ++-
- .../src/components/sidebar/main/NewsTab.vue   |  7 +-
- 7 files changed, 111 insertions(+), 49 deletions(-)
+ .../components/sidebar/footer/AboutTab.vue    | 22 +++---
+ .../components/sidebar/footer/AccountTab.vue  | 12 ++--
+ .../src/components/sidebar/footer/HelpTab.vue | 67 ++++++++-----------
+ .../sidebar/footer/account/ChangePassword.vue |  5 +-
+ .../sidebar/footer/account/DeleteAccount.vue  |  5 +-
+ .../components/sidebar/footer/account/FAQ.vue | 11 +--
+ .../src/components/sidebar/main/NewsTab.vue   |  5 +-
+ 7 files changed, 63 insertions(+), 64 deletions(-)
 
 diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
 index 554be24..a3aaef3 100644
@@ -113,7 +113,7 @@ index b49bee5..d8b9a31 100644
          <p class="hint">
              Download data from your account and add it to your device.
 diff --git a/client/src/components/sidebar/footer/HelpTab.vue b/client/src/components/sidebar/footer/HelpTab.vue
-index 5416fe9..7cab2a8 100644
+index 5416fe9..205e9e3 100644
 --- a/client/src/components/sidebar/footer/HelpTab.vue
 +++ b/client/src/components/sidebar/footer/HelpTab.vue
 @@ -2,10 +2,6 @@
@@ -127,7 +127,7 @@ index 5416fe9..7cab2a8 100644
  
  const blueSkyTag = computed<TagChip>(() => {
      let style: ChipStyle = "default";
-@@ -28,58 +24,92 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -28,58 +24,47 @@ const blueSkyTag = computed<TagChip>(() => {
  <template>
      <p>
          <a href="#search-reference"
@@ -143,81 +143,46 @@ index 5416fe9..7cab2a8 100644
      <p><b>browsing posts</b></p>
      <ul>
 -        <li><IconPhone class="bi" /> Swipe left or right to change pages</li>
-         <li>
+-        <li>
 -            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
 -            change pages
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >smartphone</md-gb-icon
-+            >
-+            Swipe left or right to change pages
-         </li>
-         <li>
+-        </li>
+-        <li>
 -            <IconDisplay class="bi" /> <code>home</code> or <code>end</code> to
 -            jump to top/bottom
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>←</code> or <code>→</code> to change pages
-+        </li>
-+        <li>
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>home</code> or <code>end</code> to jump to top/bottom
-         </li>
+-        </li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">smartphone</md-gb-icon> Swipe left or right to change pages</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>←</code> or <code>→</code> to change pages</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>home</code> or <code>end</code> to jump to top/bottom</li>
      </ul>
  
      <p><b>fullscreen view</b></p>
      <ul>
 -        <li><IconPhone class="bi" /> drag to pan, pinch to zoom</li>
 -        <li><IconDisplay class="bi" /> drag to pan, scroll to zoom</li>
-         <li>
+-        <li>
 -            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
 -            change posts
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >smartphone</md-gb-icon
-+            >
-+            drag to pan, pinch to zoom
-+        </li>
-+        <li>
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            drag to pan, scroll to zoom
-+        </li>
-+        <li>
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>←</code> or <code>→</code> to change posts
-+        </li>
-+        <li>
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>f</code> to favorite
-         </li>
+-        </li>
 -        <li><IconDisplay class="bi" /> <code>f</code> to favorite</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">smartphone</md-gb-icon> drag to pan, pinch to zoom</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> drag to pan, scroll to zoom</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>←</code> or <code>→</code> to change posts</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>f</code> to favorite</li>
      </ul>
  
      <p><b>searching tags</b></p>
      <ul>
-         <li>
+-        <li>
 -            <IconDisplay class="bi" /> <code>tab</code> to use first (or
 -            selected) suggestion
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>tab</code> to use first (or selected) suggestion
-         </li>
-         <li>
+-        </li>
+-        <li>
 -            <IconDisplay class="bi" /> <code>↑</code> or <code>↓</code> to
 -            select autocomplete suggestion
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >desktop_windows</md-gb-icon
-+            >
-+            <code>↑</code> or <code>↓</code> to select autocomplete suggestion
-         </li>
+-        </li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>tab</code> to use first (or selected) suggestion</li>
++        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>↑</code> or <code>↓</code> to select autocomplete suggestion</li>
      </ul>
  
      <h2>tips</h2>
@@ -238,7 +203,7 @@ index 5416fe9..7cab2a8 100644
          <li>Favorite tags to find them quicker</li>
          <li>See your search history in the recent tab</li>
          <li>
-@@ -117,8 +147,9 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -117,8 +102,9 @@ const blueSkyTag = computed<TagChip>(() => {
          <li><code>blue_sky</code></li>
      </ul>
      <p class="important">
@@ -250,7 +215,7 @@ index 5416fe9..7cab2a8 100644
      </p>
  
      <h3>example #1</h3>
-@@ -182,9 +213,9 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -182,9 +168,9 @@ const blueSkyTag = computed<TagChip>(() => {
          />
      </p>
      <p class="important">
@@ -263,15 +228,16 @@ index 5416fe9..7cab2a8 100644
      </p>
  
      <h3 id="search-reference">search reference</h3>
-@@ -210,6 +241,7 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -209,7 +195,7 @@ const blueSkyTag = computed<TagChip>(() => {
+ </template>
  
  <style lang="scss" scoped>
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
  
  code {
      font-family: "Courier New", Courier, monospace;
-@@ -224,9 +256,12 @@ ul {
+@@ -224,9 +210,10 @@ ul {
      margin: 16px 0;
  }
  
@@ -279,55 +245,51 @@ index 5416fe9..7cab2a8 100644
  .important {
 -    background-color: $color-primary-darker;
 -    color: $color-primary-light;
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
++    @include md-card-filled-base;
 +    color: var(--md-sys-color-on-surface);
      padding: 10px;
  }
  
 diff --git a/client/src/components/sidebar/footer/account/ChangePassword.vue b/client/src/components/sidebar/footer/account/ChangePassword.vue
-index 557d2ab..176d354 100644
+index 557d2ab..a364979 100644
 --- a/client/src/components/sidebar/footer/account/ChangePassword.vue
 +++ b/client/src/components/sidebar/footer/account/ChangePassword.vue
-@@ -129,9 +129,14 @@ async function submit() {
+@@ -127,11 +127,12 @@ async function submit() {
+ 
+ <style lang="scss" scoped>
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
  @import "@/assets/form";
 +@import "@/assets/md-card";
  
 +// Material 3 filled card, from @/assets/md-card.
  .form-container {
 -    background-color: $color-darkgray;
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
-+    --container-color: var(--md-sys-color-surface-container-highest);
++    @include md-card-filled-base;
      padding: 0 1em;
      display: flow-root;
  
 diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
-index 56816ab..d896436 100644
+index 56816ab..30b8a15 100644
 --- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
 +++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
-@@ -107,9 +107,14 @@ async function doDelete() {
+@@ -105,11 +105,12 @@ async function doDelete() {
+ 
+ <style lang="scss" scoped>
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
  @import "@/assets/form";
 +@import "@/assets/md-card";
  
 +// Material 3 filled card, from @/assets/md-card.
  .confirm-delete {
 -    background-color: $color-darkgray;
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
-+    --container-color: var(--md-sys-color-surface-container-highest);
++    @include md-card-filled-base;
      padding: 0 1em;
      display: flow-root;
  
 diff --git a/client/src/components/sidebar/footer/account/FAQ.vue b/client/src/components/sidebar/footer/account/FAQ.vue
-index b293049..b26c5c7 100644
+index b293049..9351e87 100644
 --- a/client/src/components/sidebar/footer/account/FAQ.vue
 +++ b/client/src/components/sidebar/footer/account/FAQ.vue
 @@ -12,7 +12,7 @@ import Collapsable from "@/components/Collapsable.vue";
@@ -348,10 +310,11 @@ index b293049..b26c5c7 100644
                          search history
                      </li>
                  </ul>
-@@ -101,14 +101,18 @@ import Collapsable from "@/components/Collapsable.vue";
+@@ -100,15 +100,16 @@ import Collapsable from "@/components/Collapsable.vue";
+ </template>
  
  <style lang="scss" scoped>
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
  
  .faq {
@@ -362,29 +325,25 @@ index b293049..b26c5c7 100644
  .collapsable {
 -    background-color: $color-primary-darker;
 -    color: $color-primary-light;
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
++    @include md-card-filled-base;
 +    color: var(--md-sys-color-on-surface);
      padding: 0 1em;
      display: flow-root;
  }
 diff --git a/client/src/components/sidebar/main/NewsTab.vue b/client/src/components/sidebar/main/NewsTab.vue
-index de33681..296b70a 100644
+index de33681..ec94f81 100644
 --- a/client/src/components/sidebar/main/NewsTab.vue
 +++ b/client/src/components/sidebar/main/NewsTab.vue
-@@ -45,13 +45,18 @@ onDeactivated(sawNews);
+@@ -44,14 +44,15 @@ onDeactivated(sawNews);
+ </template>
  
  <style lang="scss" scoped>
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
  
 +// Material 3 filled card, from @/assets/md-card.
  .entry {
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
-+    --container-color: var(--md-sys-color-surface-container-highest);
++    @include md-card-filled-base;
      position: relative;
      margin-bottom: 0.8rem;
      padding: 0.8rem;

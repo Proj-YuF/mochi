@@ -1,4 +1,4 @@
-From b659e1bc4a5932a007020651eddb443e3c2caf65 Mon Sep 17 00:00:00 2001
+From 793d503350661f211ba50e438c4ab1d9bcc4c728 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -11,21 +11,21 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  client/src/assets/_document.scss         |  58 +++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
- client/src/assets/_md-button.scss        | 299 ++++++++++++++++++++
- client/src/assets/_md-card.scss          |  71 +++++
- client/src/assets/_md-chip.scss          | 128 +++++++++
- client/src/assets/_md-dialog.scss        |  62 ++++
- client/src/assets/_md-form.scss          | 346 +++++++++++++++++++++++
- client/src/assets/_md-icon-button.scss   |  64 +++++
- client/src/assets/_md-list.scss          |  86 ++++++
- client/src/assets/_md-menu.scss          | 158 +++++++++++
- client/src/assets/_md-snackbar.scss      |  59 ++++
+ client/src/assets/_md-button.scss        | 211 ++++++++++++++
+ client/src/assets/_md-card.scss          |  36 +++
+ client/src/assets/_md-chip.scss          | 127 +++++++++
+ client/src/assets/_md-dialog.scss        |  89 ++++++
+ client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
+ client/src/assets/_md-icon-button.scss   |  73 +++++
+ client/src/assets/_md-list.scss          |  85 ++++++
+ client/src/assets/_md-menu.scss          | 132 +++++++++
+ client/src/assets/_md-snackbar.scss      |  58 ++++
  client/src/assets/_md-sys-tokens.scss    | 260 +++++++++++++++++
- client/src/assets/_md-tabs.scss          | 151 ++++++++++
+ client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2208 insertions(+), 37 deletions(-)
+ 18 files changed, 2087 insertions(+), 37 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -126,7 +126,7 @@ index 5986587..a846e77 100644
 +// Material 3 button styles; they override the classes above.
 +@import "./md-button";
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index 4384b70..88193ff 100644
+index 4384b70..c1f4801 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
 @@ -3,10 +3,15 @@
@@ -142,7 +142,7 @@ index 4384b70..88193ff 100644
 +}
 +
 +:where(:not(md-gb-icon)) {
-+    font-family: "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
++    font-family: var(--md-ref-typeface-plain);
  }
  
  html,
@@ -311,21 +311,18 @@ index 0000000..cb5519e
 +}
 diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
 new file mode 100644
-index 0000000..4fad14b
+index 0000000..4e9de91
 --- /dev/null
 +++ b/client/src/assets/_md-button.scss
-@@ -0,0 +1,299 @@
+@@ -0,0 +1,211 @@
 +// Material 3 buttons, ported from labs/gb in material-web
 +// (components/button/button.scss and _button-tokens.scss):
 +//   .btn-primary -> filled, .btn-primary-darker -> tonal,
 +//   .btn-gray -> outlined, .btn-danger -> filled with error colours,
 +//   .btn-quick-tags -> tonal (overrides the filled colours).
-+// The shared classes use the xs size; the content warning consent
-+// buttons (ContentWarning.vue) use md. System token references have
++// The shared classes use the xs size. System token references have
 +// no fallbacks: the variables always exist (_md-sys-tokens.scss and
 +// the theme generator).
-+
-+@import "./colors";
 +
 +// Token mixins, from _button-tokens.scss.
 +
@@ -335,7 +332,7 @@ index 0000000..4fad14b
 +    --container-height: auto;
 +    --container-shape: calc(var(--container-height) / 2);
 +    --icon-color: currentColor;
-+    --icon-label-space: 8px;
++    --icon-label-space: var(--md-sys-space-100);
 +    --icon-size: 20px;
 +    --label-text: var(--md-sys-typescale-label-lg);
 +    --label-text-axes: var(--md-sys-typescale-label-lg-axes);
@@ -360,99 +357,13 @@ index 0000000..4fad14b
 +
 +@mixin md-btn-xs {
 +    --container-height: 32px;
-+    --leading-space: 12px;
++    --leading-space: var(--md-sys-space-150);
 +    --outline-width: 1px;
-+    --trailing-space: 12px;
-+}
-+
-+@mixin md-btn-sm {
-+    --container-height: 40px;
-+    --leading-space: 16px;
-+    --outline-width: 1px;
-+    --trailing-space: 16px;
-+}
-+
-+@mixin md-btn-md {
-+    --container-height: 56px;
-+    --icon-size: 24px;
-+    --label-text: var(--md-sys-typescale-title-md);
-+    --label-text-axes: var(--md-sys-typescale-title-md-axes);
-+    --label-text-tracking: var(--md-sys-typescale-title-md-tracking);
-+    --leading-space: 24px;
-+    --outline-width: 1px;
-+    --trailing-space: 24px;
-+}
-+
-+@mixin md-btn-md-selected {
-+    --container-shape: var(--md-sys-shape-corner-lg);
-+}
-+
-+@mixin md-btn-lg {
-+    --container-height: 96px;
-+    --icon-label-space: 12px;
-+    --icon-size: 32px;
-+    --label-text: var(--md-sys-typescale-headline-sm);
-+    --label-text-axes: var(--md-sys-typescale-headline-sm-axes);
-+    --label-text-tracking: var(--md-sys-typescale-headline-sm-tracking);
-+    --leading-space: 48px;
-+    --outline-width: 2px;
-+    --trailing-space: 48px;
-+}
-+
-+@mixin md-btn-lg-selected {
-+    --container-shape: var(--md-sys-shape-corner-xl);
-+}
-+
-+@mixin md-btn-xl {
-+    --container-height: 136px;
-+    --icon-label-space: 16px;
-+    --icon-size: 40px;
-+    --label-text: var(--md-sys-typescale-headline-lg);
-+    --label-text-axes: var(--md-sys-typescale-headline-lg-axes);
-+    --label-text-tracking: var(--md-sys-typescale-headline-lg-tracking);
-+    --leading-space: 64px;
-+    --outline-width: 3px;
-+    --trailing-space: 64px;
-+}
-+
-+@mixin md-btn-xl-selected {
-+    --container-shape: var(--md-sys-shape-corner-xl);
-+}
-+
-+@mixin md-btn-square {
-+    --container-shape: var(--md-sys-shape-corner-md);
-+}
-+
-+@mixin md-btn-square-md {
-+    --container-shape: var(--md-sys-shape-corner-lg);
-+}
-+
-+@mixin md-btn-square-lg {
-+    --container-shape: var(--md-sys-shape-corner-xl);
-+}
-+
-+@mixin md-btn-square-xl {
-+    --container-shape: var(--md-sys-shape-corner-xl);
-+}
-+
-+@mixin md-btn-square-selected {
-+    --container-shape: calc(var(--container-height) / 2);
++    --trailing-space: var(--md-sys-space-150);
 +}
 +
 +@mixin md-btn-pressed {
 +    --container-shape: var(--md-sys-shape-corner-sm);
-+}
-+
-+@mixin md-btn-pressed-md {
-+    --container-shape: var(--md-sys-shape-corner-lg);
-+}
-+
-+@mixin md-btn-pressed-lg {
-+    --container-shape: var(--md-sys-shape-corner-lg);
-+}
-+
-+@mixin md-btn-pressed-xl {
-+    --container-shape: var(--md-sys-shape-corner-lg);
 +}
 +
 +@mixin md-btn-disabled {
@@ -484,7 +395,8 @@ index 0000000..4fad14b
 +    font-variation-settings: var(--label-text-axes);
 +    -webkit-font-smoothing: antialiased;
 +    transition:
-+        border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9),
++        border-radius var(--md-sys-motion-duration-medium3)
++        cubic-bezier(0.42, 1.67, 0.21, 0.9),
 +        var(--ripple-transition, 0s);
 +    --md-icon-color: var(--icon-color);
 +    --md-icon-size: var(--icon-size);
@@ -616,20 +528,16 @@ index 0000000..4fad14b
 +}
 diff --git a/client/src/assets/_md-card.scss b/client/src/assets/_md-card.scss
 new file mode 100644
-index 0000000..a3a5dc3
+index 0000000..67f5b02
 --- /dev/null
 +++ b/client/src/assets/_md-card.scss
-@@ -0,0 +1,71 @@
+@@ -0,0 +1,36 @@
 +// Material 3 cards, ported from labs/gb in material-web
 +// (components/card/card.scss and _card-tokens.scss). Filled:
 +// the settings/news/saved panels (see the components importing this
 +// partial). The two modals use the dialog partial instead. The
 +// base mixin ports only the paint properties; the components
-+// keep their own layout. The hover, elevated, and disabled
-+// mixins are ported but unused (no card here is interactive
-+// as a whole or disabled).
-+
-+@import "./colors";
++// keep their own layout.
 +
 +// Token mixins, from _card-tokens.scss.
 +
@@ -642,45 +550,8 @@ index 0000000..a3a5dc3
 +    --state-layer-color: var(--md-sys-color-on-surface);
 +}
 +
-+@mixin md-card-hover {
-+    --container-elevation: var(--md-sys-elevation-shadow-1);
-+}
-+
 +@mixin md-card-filled {
 +    --container-color: var(--md-sys-color-surface-container-highest);
-+}
-+
-+@mixin md-card-filled-disabled {
-+    --container-color: hsl(
-+        from var(--md-sys-color-surface-container-highest) h s l / 38%
-+    );
-+}
-+
-+@mixin md-card-outlined {
-+    --container-color: var(--md-sys-color-surface);
-+    --outline-color: var(--md-sys-color-outline-variant);
-+    --outline-width: 1px;
-+}
-+
-+@mixin md-card-outlined-focus {
-+    --outline-color: var(--md-sys-color-on-surface);
-+}
-+
-+@mixin md-card-outlined-disabled {
-+    --outline-color: hsl(from var(--md-sys-color-outline) h s l / 12%);
-+}
-+
-+@mixin md-card-elevated {
-+    --container-color: var(--md-sys-color-surface-container-low);
-+    --container-elevation: var(--md-sys-elevation-shadow-1);
-+}
-+
-+@mixin md-card-elevated-hover {
-+    --container-elevation: var(--md-sys-elevation-shadow-2);
-+}
-+
-+@mixin md-card-elevated-disabled {
-+    --container-color: hsl(from var(--md-sys-color-surface) h s l / 38%);
 +}
 +
 +// Base styles, from card.scss (paint properties only).
@@ -691,12 +562,18 @@ index 0000000..a3a5dc3
 +    box-shadow: var(--container-elevation);
 +    border: var(--outline-width) solid var(--outline-color);
 +}
++
++@mixin md-card-filled-base {
++    @include md-card-root;
++    @include md-card-filled;
++    @include md-card-base;
++}
 diff --git a/client/src/assets/_md-chip.scss b/client/src/assets/_md-chip.scss
 new file mode 100644
-index 0000000..c17a5ba
+index 0000000..2ae98be
 --- /dev/null
 +++ b/client/src/assets/_md-chip.scss
-@@ -0,0 +1,128 @@
+@@ -0,0 +1,127 @@
 +// Material 3 chips, ported from labs/gb in material-web
 +// (components/chip/chip.scss and _chip-tokens.scss): the tag
 +// chips (tag-chip/Chip.vue) are filter chips — the checkmark
@@ -714,7 +591,6 @@ index 0000000..c17a5ba
 +// space-50 gap); selected chips take the full corner, as in
 +// labs/gb's selected shape token.
 +
-+@import "./colors";
 +
 +// Token mixins, from _chip-tokens.scss.
 +
@@ -827,10 +703,10 @@ index 0000000..c17a5ba
 +}
 diff --git a/client/src/assets/_md-dialog.scss b/client/src/assets/_md-dialog.scss
 new file mode 100644
-index 0000000..8324459
+index 0000000..1b40767
 --- /dev/null
 +++ b/client/src/assets/_md-dialog.scss
-@@ -0,0 +1,62 @@
+@@ -0,0 +1,89 @@
 +// Material 3 dialogs, from material-web's dialog tokens
 +// (tokens/versions/latest/sass/_md-comp-dialog.scss; labs/gb
 +// has no dialog component at this pin). Used by the two modals
@@ -840,7 +716,6 @@ index 0000000..8324459
 +// native <dialog> elements that use the same token values in
 +// their own rules; they are not refactored here.
 +
-+@import "./colors";
 +
 +// Token mixins, from _md-comp-dialog.scss.
 +
@@ -893,12 +768,40 @@ index 0000000..8324459
 +    background-color: var(--scrim-color);
 +    opacity: var(--scrim-opacity);
 +}
++
++// A native <dialog> given the Material dialog paint: the gb
++// dialog's layout is its own, so native dialogs compose the
++// root/base paint with the sys scrim on the backdrop.
++@mixin md-dialog-native {
++    @include md-dialog-root;
++    @include md-dialog-base;
++    color: var(--md-sys-color-on-surface);
++    border: 0;
++    margin: auto;
++    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
++    max-block-size: calc(100% - var(--md-sys-space-400));
++    overflow: auto;
++
++    &::backdrop {
++        @include md-dialog-scrim;
++    }
++}
++
++@mixin md-dialog-close-btn {
++    border: none;
++    background: none;
++    color: var(--md-sys-color-on-surface);
++    padding: 6px;
++    margin: 6px;
++    float: right;
++    cursor: pointer;
++}
 diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
 new file mode 100644
-index 0000000..b13381c
+index 0000000..5d78c16
 --- /dev/null
 +++ b/client/src/assets/_md-form.scss
-@@ -0,0 +1,346 @@
+@@ -0,0 +1,345 @@
 +// Material 3 form controls: .text-input -> outlined text field,
 +// the settings checkboxes -> switch, the settings ranges -> slider.
 +// labs/gb has no text field or select, so the field values come from
@@ -911,7 +814,6 @@ index 0000000..b13381c
 +// (the client's fields are solid-filled; their outlines follow the
 +// outlined tokens) and keeps its 40px height.
 +
-+@import "./colors";
 +
 +// Token mixins, from _md-comp-outlined-text-field.scss.
 +
@@ -1247,15 +1149,15 @@ index 0000000..b13381c
 +}
 diff --git a/client/src/assets/_md-icon-button.scss b/client/src/assets/_md-icon-button.scss
 new file mode 100644
-index 0000000..83c55f9
+index 0000000..88d7c76
 --- /dev/null
 +++ b/client/src/assets/_md-icon-button.scss
-@@ -0,0 +1,64 @@
+@@ -0,0 +1,73 @@
 +// Material 3 icon button styles, ported from labs/gb in
 +// material-web (components/iconbutton/icon-button.scss and
 +// _icon-button-tokens.scss). Applied in SidebarFooter.vue to the
 +// footer tab bar's close button, which is an icon button, not a
-+// tab, and in Sidebar.vue to the app bar's buttons at md size.
++// tab, and in Sidebar.vue to the app bar's buttons.
 +
 +@mixin md-icon-btn-root {
 +    --container-color: transparent;
@@ -1276,24 +1178,13 @@ index 0000000..83c55f9
 +
 +@mixin md-icon-btn-sm {
 +    --container-height: 40px;
-+    --leading-space: 8px;
++    --leading-space: var(--md-sys-space-100);
 +    --outline-width: 1px;
-+    --trailing-space: 8px;
++    --trailing-space: var(--md-sys-space-100);
 +}
 +
 +@mixin md-icon-btn-pressed {
 +    --container-shape: var(--md-sys-shape-corner-sm);
-+}
-+
-+@mixin md-icon-btn-md {
-+    --container-height: 56px;
-+    --leading-space: 16px;
-+    --outline-width: 1px;
-+    --trailing-space: 16px;
-+}
-+
-+@mixin md-icon-btn-pressed-md {
-+    --container-shape: var(--md-sys-shape-corner-md);
 +}
 +
 +@mixin md-icon-btn-base {
@@ -1306,7 +1197,8 @@ index 0000000..83c55f9
 +    border-radius: var(--container-shape);
 +    color: var(--icon-color);
 +    transition:
-+        border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9),
++        border-radius var(--md-sys-motion-duration-medium3)
++        cubic-bezier(0.42, 1.67, 0.21, 0.9),
 +        var(--ripple-transition, 0s);
 +    --md-icon-color: var(--icon-color);
 +    --md-icon-size: var(--icon-size);
@@ -1315,12 +1207,31 @@ index 0000000..83c55f9
 +        cursor: pointer;
 +    }
 +}
++
++@mixin md-icon-btn-sm-action {
++    @include md-icon-btn-root;
++    @include md-icon-btn-standard;
++    @include md-icon-btn-sm;
++    @include md-icon-btn-base;
++    font-size: var(--icon-size);
++
++    &:is(:active, .active):where(
++            :not(:disabled, .disabled, [aria-disabled="true"])
++        ) {
++        @include md-icon-btn-pressed;
++    }
++
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
++    }
++}
 diff --git a/client/src/assets/_md-list.scss b/client/src/assets/_md-list.scss
 new file mode 100644
-index 0000000..f1341ed
+index 0000000..fef4d40
 --- /dev/null
 +++ b/client/src/assets/_md-list.scss
-@@ -0,0 +1,86 @@
+@@ -0,0 +1,85 @@
 +// Material 3 lists, ported from labs/gb in material-web
 +// (components/list/list.scss and _list-tokens.scss): the settings
 +// panel's .settings-group is the segmented list, its .input-group
@@ -1332,7 +1243,6 @@ index 0000000..f1341ed
 +// The settings rows keep their own internal layout, so the base
 +// mixin takes the item's paint, spacing, and typescale only.
 +
-+@import "./colors";
 +
 +// Token mixins, from _list-tokens.scss.
 +
@@ -1342,7 +1252,7 @@ index 0000000..f1341ed
 +}
 +
 +@mixin md-list-segmented {
-+    --gap: 2px;
++    --gap: var(--md-sys-space-25);
 +}
 +
 +@mixin md-list-item {
@@ -1352,11 +1262,11 @@ index 0000000..f1341ed
 +    --label-text-color: var(--md-sys-color-on-surface);
 +    --label-text: var(--md-sys-typescale-body-lg);
 +    --label-text-tracking: var(--md-sys-typescale-body-lg-tracking);
-+    --leading-space: 16px;
-+    --trailing-space: 16px;
-+    --between-space: 12px;
-+    --top-space: 10px;
-+    --bottom-space: 10px;
++    --leading-space: var(--md-sys-space-200);
++    --trailing-space: var(--md-sys-space-200);
++    --between-space: var(--md-sys-space-150);
++    --top-space: var(--md-sys-space-125);
++    --bottom-space: var(--md-sys-space-125);
 +    --supporting-text-color: var(--md-sys-color-on-surface-variant);
 +    --trailing-supporting-text: var(--md-sys-typescale-label-sm);
 +    --trailing-supporting-text-tracking: var(
@@ -1409,24 +1319,20 @@ index 0000000..f1341ed
 +}
 diff --git a/client/src/assets/_md-menu.scss b/client/src/assets/_md-menu.scss
 new file mode 100644
-index 0000000..7e7ae63
+index 0000000..e84dae2
 --- /dev/null
 +++ b/client/src/assets/_md-menu.scss
-@@ -0,0 +1,158 @@
+@@ -0,0 +1,132 @@
 +// Material 3 menus, ported from labs/gb in material-web
 +// (components/menu/menu.scss and _menu-tokens.scss): the
 +// DropdownMenu container and its .dropdown-option items (the chip
 +// context menu, the fullscreen source menu). The QuickTagsButton
 +// panel uses the same container; its content is not menu items.
 +// Item state feedback is the ripple, as in labs/gb. The vibrant
-+// variants are not ported: no menu here uses them. The selected
-+// and disabled item mixins are ported but unused: no menu item
-+// here is ever selected or disabled. Grouped menus use the
++// variants are not ported: no menu here uses them. Grouped menus use the
 +// vertical menu with gap layout from the M3 menus spec: each
 +// group is a distinct container and the stack is separated
 +// by the gap token, with no dividers.
-+
-+@import "./colors";
 +
 +// Token mixins, from _menu-tokens.scss.
 +
@@ -1434,15 +1340,15 @@ index 0000000..7e7ae63
 +    --container-color: var(--md-sys-color-surface-container-low);
 +    --container-elevation: var(--md-sys-elevation-shadow-2);
 +    --container-shape: var(--md-sys-shape-corner-lg);
-+    --gap: 2px;
-+    --group-padding: 2px;
++    --gap: var(--md-sys-space-25);
++    --group-padding: var(--md-sys-space-25);
 +    --group-shape: var(--md-sys-shape-corner-sm);
 +    --section-label-text-color: var(--md-sys-color-on-surface-variant);
 +}
 +
 +@mixin md-menu-item {
-+    --between-space: 12px;
-+    --bottom-space: 8px;
++    --between-space: var(--md-sys-space-150);
++    --bottom-space: var(--md-sys-space-100);
 +    --container-color: transparent;
 +    --height: 44px;
 +    --inner-corner-corner-size: none;
@@ -1452,16 +1358,16 @@ index 0000000..7e7ae63
 +    --label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
 +    --leading-icon-color: var(--md-sys-color-on-surface-variant);
 +    --leading-icon-size: 20px;
-+    --leading-space: 16px;
++    --leading-space: var(--md-sys-space-200);
 +    --shape: var(--md-sys-shape-corner-xs);
 +    --supporting-text-color: var(--md-sys-color-on-surface-variant);
 +    --supporting-text: var(--md-sys-typescale-body-sm);
 +    --supporting-text-axes: var(--md-sys-typescale-body-sm-axes);
 +    --supporting-text-tracking: var(--md-sys-typescale-body-sm-tracking);
-+    --top-space: 8px;
++    --top-space: var(--md-sys-space-100);
 +    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
 +    --trailing-icon-size: 20px;
-+    --trailing-space: 16px;
++    --trailing-space: var(--md-sys-space-200);
 +    --trailing-supporting-text: var(--md-sys-typescale-label-lg);
 +    --trailing-supporting-text-axes: var(--md-sys-typescale-label-lg-axes);
 +    --trailing-supporting-text-color: var(--md-sys-color-on-surface-variant);
@@ -1480,28 +1386,6 @@ index 0000000..7e7ae63
 +    --shape: var(--md-sys-shape-corner-md);
 +}
 +
-+@mixin md-menu-item-selected {
-+    --container-color: var(--md-sys-color-tertiary-container);
-+    --label-text-color: var(--md-sys-color-on-tertiary-container);
-+    --leading-icon-color: var(--md-sys-color-on-tertiary-container);
-+    --shape: var(--md-sys-shape-corner-md);
-+    --supporting-text-color: var(--md-sys-color-on-tertiary-container);
-+    --trailing-icon-color: var(--md-sys-color-on-tertiary-container);
-+    --trailing-supporting-text-color: var(--md-sys-color-on-tertiary-container);
-+}
-+
-+@mixin md-menu-item-disabled {
-+    --label-text-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    --leading-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    --supporting-text-color: hsl(
-+        from var(--md-sys-color-on-surface) h s l / 38%
-+    );
-+    --trailing-icon-color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    --trailing-supporting-text-color: hsl(
-+        from var(--md-sys-color-on-surface) h s l / 38%
-+    );
-+}
-+
 +// Base styles, from menu.scss. The item base sets only what the
 +// button base does not already paint from the same token names
 +// (label colour, typescale, inline padding).
@@ -1516,7 +1400,7 @@ index 0000000..7e7ae63
 +@mixin md-menu-item-base {
 +    position: relative;
 +    isolation: isolate;
-+    min-height: calc(var(--height) + 4px);
++    min-height: calc(var(--height) + var(--md-sys-space-50));
 +    padding-block: var(--top-space) var(--bottom-space);
 +    border-radius: var(--shape);
 +    background-color: transparent;
@@ -1534,7 +1418,7 @@ index 0000000..7e7ae63
 +        display: flex;
 +        content: "";
 +        position: absolute;
-+        inset: 2px 4px;
++        inset: var(--md-sys-space-25) var(--md-sys-space-50);
 +        z-index: -1;
 +        border-radius: inherit;
 +        background-color: var(--container-color);
@@ -1573,10 +1457,10 @@ index 0000000..7e7ae63
 +}
 diff --git a/client/src/assets/_md-snackbar.scss b/client/src/assets/_md-snackbar.scss
 new file mode 100644
-index 0000000..2851106
+index 0000000..3c3f1a3
 --- /dev/null
 +++ b/client/src/assets/_md-snackbar.scss
-@@ -0,0 +1,59 @@
+@@ -0,0 +1,58 @@
 +// Material 3 snackbars, ported from labs/gb in material-web
 +// (components/snackbar/snackbar.scss and _snackbar-tokens.scss):
 +// the Toast component, the client's only snackbar. The whole bar
@@ -1585,7 +1469,6 @@ index 0000000..2851106
 +// mixin ports only the paint and typescale properties; Toast
 +// keeps its own layout and enter/leave animation.
 +
-+@import "./colors";
 +
 +// Token mixins, from _snackbar-tokens.scss.
 +
@@ -1904,10 +1787,10 @@ index 0000000..dfe23fa
 +}
 diff --git a/client/src/assets/_md-tabs.scss b/client/src/assets/_md-tabs.scss
 new file mode 100644
-index 0000000..42fbfd3
+index 0000000..97ba9ba
 --- /dev/null
 +++ b/client/src/assets/_md-tabs.scss
-@@ -0,0 +1,151 @@
+@@ -0,0 +1,147 @@
 +// Material 3 tabs, ported from labs/gb in material-web
 +// (components/tabs/tabs.scss and _tabs-tokens.scss): SidebarMain ->
 +// primary, SidebarFooter and QuickTagsButton -> secondary,
@@ -1928,11 +1811,11 @@ index 0000000..42fbfd3
 +    // spec value; labs/gb writes 50cqmin, identical at 3px height).
 +    --active-indicator-shape: 3px 3px 0 0;
 +    --active-indicator-min-length: 24px;
-+    --active-indicator-inset: 2px;
-+    --icon-label-space: 8px;
-+    --stacked-icon-label-space: 2px;
-+    --badge-space: 4px;
-+    --icon-badge-inset: 6px;
++    --active-indicator-inset: var(--md-sys-space-25);
++    --icon-label-space: var(--md-sys-space-100);
++    --stacked-icon-label-space: var(--md-sys-space-25);
++    --badge-space: var(--md-sys-space-50);
++    --icon-badge-inset: var(--md-sys-space-75);
 +    --container-color: var(--md-sys-color-surface);
 +    --container-height: 48px;
 +    --container-shape: var(--md-sys-shape-corner-none);
@@ -1941,19 +1824,15 @@ index 0000000..42fbfd3
 +    --focus-indicator-inset: 3px;
 +    --focus-indicator-shape: 12px;
 +    --focus-indicator-clearance: 5px;
-+    --leading-space: 16px;
++    --leading-space: var(--md-sys-space-200);
 +    --tab-scroll-margin: var(--leading-space);
-+    --trailing-space: 16px;
++    --trailing-space: var(--md-sys-space-200);
 +    --icon-color: var(--md-sys-color-on-surface-variant);
 +    --icon-size: 24px;
 +    --label-text: var(--md-sys-typescale-title-sm);
 +    --label-text-axes: var(--md-sys-typescale-title-sm-axes);
 +    --label-text-color: var(--md-sys-color-on-surface-variant);
 +    --label-text-tracking: var(--md-sys-typescale-title-sm-tracking);
-+}
-+
-+@mixin md-tabs-with-icon-and-label-text {
-+    --container-height: 64px;
 +}
 +
 +@mixin md-tabs-hover {
@@ -2061,7 +1940,7 @@ index 0000000..42fbfd3
 +}
 diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
 new file mode 100644
-index 0000000..d62ceb0
+index 0000000..0ada9c9
 --- /dev/null
 +++ b/client/src/assets/_md-theme.scss
 @@ -0,0 +1,337 @@
@@ -2072,7 +1951,6 @@ index 0000000..d62ceb0
 +// here is the preset circles, the style options, and the layout
 +// around those components.
 +
-+@import "./colors";
 +
 +// The freeform dialog's actions row: the gb icon buttons are
 +// centered, as in ThemePicker. The dialog supplies the padding.
@@ -2117,7 +1995,6 @@ index 0000000..d62ceb0
 +    overflow-x: auto;
 +    padding-block: var(--md-sys-space-250) var(--md-sys-space-75);
 +    padding-inline: var(--md-sys-space-250);
-+    scroll-padding-inline: var(--md-sys-space-250);
 +    scroll-behavior: smooth;
 +}
 +
@@ -2218,7 +2095,8 @@ index 0000000..d62ceb0
 +    grid-template-rows: 1fr 1fr;
 +    border-radius: var(--md-sys-shape-corner-full);
 +    overflow: hidden;
-+    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++    transition: border-radius var(--md-sys-motion-duration-medium3)
++        cubic-bezier(0.42, 1.67, 0.21, 0.9);
 +
 +    span {
 +        display: block;
@@ -2324,7 +2202,8 @@ index 0000000..d62ceb0
 +    inset: 7px;
 +    border-radius: var(--md-sys-shape-corner-full);
 +    overflow: hidden;
-+    transition: border-radius 350ms cubic-bezier(0.42, 1.67, 0.21, 0.9);
++    transition: border-radius var(--md-sys-motion-duration-medium3)
++        cubic-bezier(0.42, 1.67, 0.21, 0.9);
 +
 +    &.selected {
 +        border-radius: var(--md-sys-shape-corner-md);
@@ -2364,10 +2243,10 @@ index 0000000..d62ceb0
 +    border-radius: var(--md-sys-shape-corner-full);
 +    mask-image: linear-gradient(
 +        to right,
-+        black calc(var(--hue-position) - 8px),
-+        transparent calc(var(--hue-position) - 8px),
-+        transparent calc(var(--hue-position) + 8px),
-+        black calc(var(--hue-position) + 8px)
++        black calc(var(--hue-position) - var(--md-sys-space-100)),
++        transparent calc(var(--hue-position) - var(--md-sys-space-100)),
++        transparent calc(var(--hue-position) + var(--md-sys-space-100)),
++        black calc(var(--hue-position) + var(--md-sys-space-100))
 +    );
 +}
 +

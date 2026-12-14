@@ -1,4 +1,4 @@
-From eb30312cd607e78beca9e5212f415d271e6b4c29 Mon Sep 17 00:00:00 2001
+From 94ee14f33c742e84213c3e988ae43262f0238628 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -7,16 +7,16 @@ Assisted-By: OpenAI, Meta
 ---
  client/src/App.test.ts                        |   1 -
  client/src/App.vue                            |  18 --
- client/src/blacklist.ts                       |  12 +
+ client/src/blacklist.ts                       |  10 +
  client/src/components/ContentWarning.test.ts  | 133 -----------
  client/src/components/ContentWarning.vue      | 220 ------------------
  .../fullscreen-view/FullscreenView.vue        |  22 +-
  client/src/components/search/SearchForm.vue   |  20 +-
  client/src/content-policy.ts                  | 125 ++++++++++
  client/src/router.test.ts                     |   7 +-
- client/src/searchable-route.ts                |  81 +++++--
- client/src/store.ts                           | 125 +++++++++-
- 11 files changed, 360 insertions(+), 404 deletions(-)
+ client/src/searchable-route.ts                |  80 +++++--
+ client/src/store.ts                           | 123 +++++++++-
+ 11 files changed, 355 insertions(+), 404 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.ts
@@ -34,7 +34,7 @@ index 6e50755..239543b 100644
                  ChipMenu: true,
                  FullscreenView: true,
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 72a7702..d09e815 100644
+index 5694ce1..f8f8439 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -13,7 +13,6 @@ import { RouterView, useRoute } from "vue-router";
@@ -45,7 +45,7 @@ index 72a7702..d09e815 100644
  import FeedbackModal from "./components/FeedbackModal.vue";
  import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
  import LoadingResults from "./components/LoadingResults.vue";
-@@ -39,17 +38,6 @@ watch(
+@@ -40,17 +39,6 @@ watch(
      { flush: "post" },
  );
  
@@ -63,7 +63,7 @@ index 72a7702..d09e815 100644
  const route = useRoute();
  
  watch(
-@@ -90,11 +78,6 @@ onUnmounted(() =>
+@@ -91,11 +79,6 @@ onUnmounted(() =>
  
  <template>
      <div class="app-outer">
@@ -72,10 +72,10 @@ index 72a7702..d09e815 100644
 -        </Transition>
 -
 -        <template v-else>
-             <!-- banners go here -->
+             <NightlyMaintenanceBanner />
  
-             <div
-@@ -143,7 +126,6 @@ onUnmounted(() =>
+             <!-- banners go here -->
+@@ -146,7 +129,6 @@ onUnmounted(() =>
                      />
                  </Teleport>
              </div>
@@ -84,19 +84,17 @@ index 72a7702..d09e815 100644
  </template>
  
 diff --git a/client/src/blacklist.ts b/client/src/blacklist.ts
-index 287c549..6f2d9df 100644
+index 287c549..2d60993 100644
 --- a/client/src/blacklist.ts
 +++ b/client/src/blacklist.ts
-@@ -1,3 +1,15 @@
+@@ -1,3 +1,13 @@
 +export const contentRatings = [
 +    "general",
 +    "sensitive",
 +    "questionable",
 +    "explicit",
 +] as const;
-+export type ContentRating = (typeof contentRatings)[number];
-+
-+export function ratingTag(rating: ContentRating): string {
++export function ratingTag(rating: Rating): string {
 +    return `rating:${rating}`;
 +}
 +
@@ -565,7 +563,7 @@ index ca8d737..df520e5 100644
          return;
 diff --git a/client/src/content-policy.ts b/client/src/content-policy.ts
 new file mode 100644
-index 0000000..ecfab41
+index 0000000..cb1f39d
 --- /dev/null
 +++ b/client/src/content-policy.ts
 @@ -0,0 +1,125 @@
@@ -578,17 +576,17 @@ index 0000000..ecfab41
 +    controversial: boolean;
 +};
 +
-+export const mandatoryExcludedTag = "real_life";
++const mandatoryExcludedTag = "real_life";
 +
 +export const controversialExclusions: string[] = defaultNSFWBlacklist().map(
 +    (tag) => tag.name,
 +);
 +
-+export function isRatingTagName(name: string): boolean {
++function isRatingTagName(name: string): boolean {
 +    return contentRatings.some((rating) => name === ratingTag(rating));
 +}
 +
-+export function isControversialTagName(name: string): boolean {
++function isControversialTagName(name: string): boolean {
 +    return controversialExclusions.includes(name);
 +}
 +
@@ -721,7 +719,7 @@ index 296674f..c2b6dc5 100644
  
      it("overwrites the stored query only when the URL query changed", async () => {
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
-index 928b694..59a3db6 100644
+index 928b694..4adeb08 100644
 --- a/client/src/searchable-route.ts
 +++ b/client/src/searchable-route.ts
 @@ -7,6 +7,7 @@ import type {
@@ -743,7 +741,7 @@ index 928b694..59a3db6 100644
      searchPosts: (
          tags: SimpleSerializedSearchQuery,
          page: number,
-@@ -101,8 +104,27 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -101,8 +104,26 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          ]);
      }
  
@@ -752,7 +750,6 @@ index 928b694..59a3db6 100644
 +    function policyKeyOf(exclusions: Tag[]): string {
 +        return exclusions
 +            .map((tag) => tag.name)
-+            .slice()
 +            .sort()
 +            .join("\n");
 +    }
@@ -772,7 +769,7 @@ index 928b694..59a3db6 100644
      }
  
      function maxPage(): number {
-@@ -138,19 +160,36 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -138,19 +159,36 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          const targetPage = page ?? state.page;
          const sameQuery = query.equals(state.lastQuery);
  
@@ -820,7 +817,7 @@ index 928b694..59a3db6 100644
              let posts: PostListResponse;
  
              try {
-@@ -164,6 +203,17 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -164,6 +202,17 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
                  return;
              }
  
@@ -838,7 +835,7 @@ index 928b694..59a3db6 100644
              state.didSearch = true;
              state.isFetching = false;
  
-@@ -259,10 +309,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -259,10 +308,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          to: RouteLocationNormalized,
          from: RouteLocationNormalized,
      ): Promise<RouteLocationRaw | undefined> {
@@ -849,7 +846,7 @@ index 928b694..59a3db6 100644
          const page = parseInt(to.params.page as string, 10);
          let rawQuery: string[];
  
-@@ -300,6 +346,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -300,6 +345,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          } finally {
              ctx.setJustClickedSearchButton(false);
          }
@@ -858,7 +855,7 @@ index 928b694..59a3db6 100644
  
      return Object.assign(state, {
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 42a965f..f7ba79e 100644
+index 7f87473..026c452 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
 @@ -1,6 +1,13 @@
@@ -872,15 +869,13 @@ index 42a965f..f7ba79e 100644
 +    postAllowed,
 +    ratings,
 +} from "./content-policy";
- import { router } from "./router";
  import {
-     SearchQuery,
-@@ -107,7 +114,16 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+     ACCOUNT_DATA_KEYS,
+     CURRENT_ACCOUNT_DATA_VERSION,
+@@ -138,7 +145,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
  
  export type ColumnSizing = "fixed" | "dynamic";
  
-+export type { ContentPreferences };
-+
 +const CONTENT_POLICY_KEY = "contentPolicy";
 +
  type Store = {
@@ -892,7 +887,7 @@ index 42a965f..f7ba79e 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -274,6 +290,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -308,6 +322,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
  }
  
  const store = reactive<Store>({
@@ -990,8 +985,8 @@ index 42a965f..f7ba79e 100644
 +
      account: JSON.parse(localStorage.getItem("account") || "null"),
      fetchingAccountData: false,
-     missingUrls: new Set(),
-@@ -467,6 +575,7 @@ const store = reactive<Store>({
+     accountDataVersionNewer: false,
+@@ -515,6 +621,7 @@ const store = reactive<Store>({
                  saved_searches: [],
                  ...this.parseAccountDataFromAPI(preloadedData),
              };
@@ -999,18 +994,18 @@ index 42a965f..f7ba79e 100644
              return;
          }
  
-@@ -503,6 +612,7 @@ const store = reactive<Store>({
-                     (await resp.json()) as AccountDataResponse,
-                 ),
+@@ -555,6 +662,7 @@ const store = reactive<Store>({
+                 saved_searches: [],
+                 ...this.parseAccountDataFromAPI(data),
              };
 +            this.loadContentPolicy();
          } catch (e) {
              console.error(e);
              this.toast = {
-@@ -721,6 +831,10 @@ const store = reactive<Store>({
-             this.parseAccountDataFromAPI({
-                 favorite_posts: this.settings.favorites,
-             }).favorite_posts ?? [];
+@@ -813,6 +921,10 @@ const store = reactive<Store>({
+ 
+         // Make the version explicit. Data without a marker is v1.
+         storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
 +
 +        // After the settings loop so the guest blacklist it loaded is
 +        // available for the one-time legacy rating mapping.
@@ -1018,7 +1013,7 @@ index 42a965f..f7ba79e 100644
      },
  
      saveSettings() {
-@@ -1205,7 +1319,7 @@ function getRoutes(): Store["routes"] {
+@@ -1275,7 +1387,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -1027,7 +1022,7 @@ index 42a965f..f7ba79e 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1226,7 +1340,14 @@ function getRoutes(): Store["routes"] {
+@@ -1296,7 +1408,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,

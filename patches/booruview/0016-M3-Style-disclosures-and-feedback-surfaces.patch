@@ -1,4 +1,4 @@
-From 48834debc246118b2cad149e7798c1fa00e3de8b Mon Sep 17 00:00:00 2001
+From df582e52c01f25bd36f05fa8d6aab276e4065b2b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH] [M3] Style disclosures and feedback surfaces
@@ -8,13 +8,13 @@ snackbar styles.
 
 Assisted-By: OpenAI
 ---
- client/src/components/Collapsable.vue   | 154 ++++++++++++++++--
- client/src/components/FeedbackModal.vue | 206 ++++++++++++++----------
+ client/src/components/Collapsable.vue   | 153 ++++++++++++++++--
+ client/src/components/FeedbackModal.vue | 206 +++++++++++++-----------
  client/src/components/Toast.vue         |  17 +-
- 3 files changed, 265 insertions(+), 112 deletions(-)
+ 3 files changed, 254 insertions(+), 122 deletions(-)
 
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
-index d4dbf21..555059f 100644
+index d4dbf21..b1fa42b 100644
 --- a/client/src/components/Collapsable.vue
 +++ b/client/src/components/Collapsable.vue
 @@ -1,8 +1,6 @@
@@ -28,7 +28,7 @@ index d4dbf21..555059f 100644
  
  const {
      text,
-@@ -14,26 +12,122 @@ const {
+@@ -14,27 +12,122 @@ const {
      defaultOpen?: boolean;
  }>();
  const show = ref(defaultOpen);
@@ -151,8 +151,7 @@ index d4dbf21..555059f 100644
  
  <style lang="scss" scoped>
  @import "@/assets/buttons";
-+@import "@/assets/colors";
-+
+ 
 +// Material 3 outlined button, from labs/gb's button tokens (the
 +// same treatment .btn-gray gets in @/assets/md-button).
 +.btn-primary {
@@ -161,10 +160,11 @@ index d4dbf21..555059f 100644
 +    --label-text-color: var(--md-sys-color-on-surface-variant);
 +    --outline-color: var(--md-sys-color-outline-variant);
 +}
- 
++
  .btn-unstyled {
      display: block;
-@@ -45,3 +139,29 @@ const show = ref(defaultOpen);
+     border: none;
+@@ -45,3 +138,29 @@ const show = ref(defaultOpen);
      margin: 1em 0;
  }
  </style>
@@ -189,13 +189,13 @@ index d4dbf21..555059f 100644
 +    }
 +    [data-disclosure-transition]::view-transition-old(disclosure-content),
 +    [data-disclosure-transition]::view-transition-new(disclosure-content) {
-+        animation-duration: 200ms;
++        animation-duration: var(--md-sys-motion-duration-short4);
 +        animation-timing-function: cubic-bezier(0.34, 0.8, 0.34, 1);
 +    }
 +}
 +</style>
 diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
-index feac4b1..ebb855d 100644
+index feac4b1..510a692 100644
 --- a/client/src/components/FeedbackModal.vue
 +++ b/client/src/components/FeedbackModal.vue
 @@ -1,17 +1,21 @@
@@ -389,7 +389,7 @@ index feac4b1..ebb855d 100644
                          maxlength="1000"
                          rows="4"
                          placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
-@@ -178,9 +197,9 @@ function onClose() {
+@@ -178,62 +197,40 @@ function onClose() {
                          Submit
                      </button>
                  </form>
@@ -401,9 +401,9 @@ index feac4b1..ebb855d 100644
  </template>
  
  <style lang="scss" scoped>
-@@ -188,44 +207,41 @@ function onClose() {
+-@import "@/assets/breakpoints";
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
  @import "@/assets/form";
 -
 -.modal-container {
@@ -429,21 +429,12 @@ index feac4b1..ebb855d 100644
 -    background-color: $color-primary;
 -    border-radius: 8px;
 -}
-+    @include md-dialog-root;
-+    @include md-dialog-base;
-+    color: var(--md-sys-color-on-surface);
-+    border: 0;
-+    margin: auto;
-+    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
-+    max-block-size: calc(100% - var(--md-sys-space-400));
-+    overflow: auto;
- 
+-
 -@media (max-width: $mobile-width) {
 -    .modal {
 -        width: 100%;
-+    &::backdrop {
-+        @include md-dialog-scrim;
-     }
+-    }
++    @include md-dialog-native;
  }
  
  .modal-body {
@@ -461,14 +452,14 @@ index feac4b1..ebb855d 100644
  }
  
  .btn-close {
-     border: none;
-     background: none;
+-    border: none;
+-    background: none;
 -    color: white;
-+    color: var(--md-sys-color-on-surface);
-     padding: 6px;
-     margin: 6px;
-     float: right;
-@@ -233,7 +249,7 @@ function onClose() {
+-    padding: 6px;
+-    margin: 6px;
+-    float: right;
+-    cursor: pointer;
++    @include md-dialog-close-btn;
  }
  
  .text-input {
@@ -477,7 +468,7 @@ index feac4b1..ebb855d 100644
      padding: 0.5em;
      height: auto;
  }
-@@ -256,11 +272,16 @@ function onClose() {
+@@ -256,11 +253,16 @@ function onClose() {
      label {
          font-size: 2.2em;
          cursor: pointer;
@@ -496,7 +487,7 @@ index feac4b1..ebb855d 100644
          }
  
          input {
-@@ -272,13 +293,30 @@ function onClose() {
+@@ -272,13 +274,29 @@ function onClose() {
          }
  
          .selected {
@@ -511,12 +502,10 @@ index feac4b1..ebb855d 100644
 -    color: #aaa;
 +    color: var(--md-sys-color-on-surface-variant);
 +}
-+</style>
-+
-+<style lang="scss" scoped>
 +.feedback-fade-enter-active,
 +.feedback-fade-leave-active {
-+    transition: opacity 200ms cubic-bezier(0.34, 0.8, 0.34, 1);
++    transition: opacity var(--md-sys-motion-duration-short4)
++        cubic-bezier(0.34, 0.8, 0.34, 1);
 +}
 +.feedback-fade-enter-from,
 +.feedback-fade-leave-to {
@@ -529,6 +518,7 @@ index feac4b1..ebb855d 100644
 +    }
  }
  </style>
++
 diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
 index a3cb605..143dd53 100644
 --- a/client/src/components/Toast.vue

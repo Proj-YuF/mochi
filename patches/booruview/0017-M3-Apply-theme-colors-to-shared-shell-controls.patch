@@ -1,4 +1,4 @@
-From 2ecfc59f31366f8e00f631fcdd20748439af489f Mon Sep 17 00:00:00 2001
+From 3716190724d295ba1947456507998db0b66c7d62 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:27 -0500
 Subject: [PATCH] [M3] Apply theme colors to shared shell controls
@@ -8,12 +8,13 @@ footer controls.
 
 Assisted-By: OpenAI, Meta
 ---
- client/src/PageSwipeArrow.vue      | 10 ++++++----
- client/src/assets/_colors.scss     | 20 +++++++++++---------
- client/src/components/Banner.vue   | 17 +++++++++++------
- client/src/components/Footer.vue   | 12 ++++++++----
- client/src/components/UserTips.vue | 23 ++++++++++++++++-------
- 5 files changed, 52 insertions(+), 30 deletions(-)
+ client/src/PageSwipeArrow.vue          | 10 ++++++----
+ client/src/assets/_colors.scss         | 19 ++++++++++---------
+ client/src/components/Banner.vue       | 13 +++++++++----
+ client/src/components/Footer.vue       | 12 ++++++++----
+ client/src/components/StaticBanner.vue |  4 ++--
+ client/src/components/UserTips.vue     | 22 ++++++++++++++--------
+ 6 files changed, 49 insertions(+), 31 deletions(-)
 
 diff --git a/client/src/PageSwipeArrow.vue b/client/src/PageSwipeArrow.vue
 index 3e83f2a..e3c9cd2 100644
@@ -46,10 +47,10 @@ index 3e83f2a..e3c9cd2 100644
      </div>
  </template>
 diff --git a/client/src/assets/_colors.scss b/client/src/assets/_colors.scss
-index 091f320..742c490 100644
+index 091f320..eb88871 100644
 --- a/client/src/assets/_colors.scss
 +++ b/client/src/assets/_colors.scss
-@@ -1,10 +1,12 @@
+@@ -1,10 +1,11 @@
 -$color-bg: #121114;
 -$color-sidebar: darken($color-bg, 2.5%);
 -$color-darkgray: #202024;
@@ -58,7 +59,6 @@ index 091f320..742c490 100644
 +// The app's palette variables, bound to the Material 3 system
 +// colors so everything built on them follows the theme.
 +$color-bg: var(--md-sys-color-surface);
-+$color-sidebar: var(--md-sys-color-surface);
 +$color-darkgray: var(--md-sys-color-surface-container);
 +$color-gray: var(--md-sys-color-surface-container-highest);
 +$color-lightgray: var(--md-sys-color-outline);
@@ -72,20 +72,20 @@ index 091f320..742c490 100644
 +$color-primary-lighter: var(--md-sys-color-outline-variant);
 +$color-primary-light: var(--md-sys-color-primary);
 diff --git a/client/src/components/Banner.vue b/client/src/components/Banner.vue
-index 593e9be..052a58f 100644
+index 0fe5785..7ce48af 100644
 --- a/client/src/components/Banner.vue
 +++ b/client/src/components/Banner.vue
 @@ -1,6 +1,5 @@
  <script setup lang="ts">
  import type { Ref } from "vue";
 -import IconXLg from "~icons/bi/x-lg";
+ import StaticBanner from "./StaticBanner.vue";
  
- const { indicator, type } = defineProps<{
-     indicator: { show: Ref<boolean>; onHide: () => void };
-@@ -11,9 +10,15 @@ const { indicator, type } = defineProps<{
+ const props = defineProps<{
+@@ -12,9 +11,15 @@ const props = defineProps<{
  <template>
-     <div v-if="indicator.show.value" class="banner" :class="`banner-${type}`">
-         <div class="content"><slot></slot></div>
+     <StaticBanner v-if="indicator.show.value" :type="props.type">
+         <div class="banner-content"><slot></slot></div>
 -        <a href="#" class="banner-close" @click.prevent="indicator.onHide()"
 -            ><IconXLg class="bi"
 -        /></a>
@@ -98,20 +98,9 @@ index 593e9be..052a58f 100644
 +                >close</md-gb-icon
 +            ></a
 +        >
-     </div>
+     </StaticBanner>
  </template>
  
-@@ -42,8 +47,8 @@ const { indicator, type } = defineProps<{
- }
- 
- .banner-info {
--    background-color: darken($color-primary-light, 5%);
--    color: $color-primary-darker;
-+    background-color: var(--md-sys-color-primary-container);
-+    color: var(--md-sys-color-on-primary-container);
- }
- 
- .banner-close {
 diff --git a/client/src/components/Footer.vue b/client/src/components/Footer.vue
 index bef2b56..20d31ea 100644
 --- a/client/src/components/Footer.vue
@@ -148,8 +137,23 @@ index bef2b56..20d31ea 100644
                  </button>
              </RouterLink>
          </div>
+diff --git a/client/src/components/StaticBanner.vue b/client/src/components/StaticBanner.vue
+index eab7423..260ea68 100644
+--- a/client/src/components/StaticBanner.vue
++++ b/client/src/components/StaticBanner.vue
+@@ -32,8 +32,8 @@ const props = defineProps<{ type: "info" | "warning" }>();
+ }
+ 
+ .banner-info {
+-    background-color: darken($color-primary-light, 5%);
+-    color: $color-primary-darker;
++    background-color: var(--md-sys-color-primary-container);
++    color: var(--md-sys-color-on-primary-container);
+ }
+ 
+ :slotted(.banner-content) {
 diff --git a/client/src/components/UserTips.vue b/client/src/components/UserTips.vue
-index 7ab51d5..323b4ec 100644
+index 7ab51d5..0ee66e8 100644
 --- a/client/src/components/UserTips.vue
 +++ b/client/src/components/UserTips.vue
 @@ -1,8 +1,6 @@
@@ -192,19 +196,18 @@ index 7ab51d5..323b4ec 100644
              </button>
          </span>
          <p>{{ tips[index] }}</p>
-@@ -64,10 +69,14 @@ nextTip();
+@@ -63,11 +68,12 @@ nextTip();
+ 
  <style lang="scss" scoped>
  @import "@/assets/breakpoints";
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
  
 +// Material 3 filled card, from @/assets/md-card.
  .dyk-container {
 -    background-color: $color-primary-darker;
 -    color: $color-primary-light;
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
++    @include md-card-filled-base;
 +    color: var(--md-sys-color-on-surface);
      padding: 12px;
      min-width: 400px;

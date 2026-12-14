@@ -1,4 +1,4 @@
-From e371dbde6224fb3fcdf2c7a3be2fd203d3ed276b Mon Sep 17 00:00:00 2001
+From 5f6abc05b6b04c79050b1adbfea5d2b17e234b67 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH] [M3] Restyle search controls and saved searches
@@ -8,16 +8,16 @@ restoration.
 
 Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
 ---
- .../src/components/search/QuickTagsButton.vue | 129 ++++++++++++++----
- .../components/search/SearchFooterButtons.vue |  71 +++++++---
- client/src/components/search/SearchForm.vue   |  87 ++++++------
+ .../src/components/search/QuickTagsButton.vue | 120 +++++++++++++-----
+ .../components/search/SearchFooterButtons.vue |  58 ++++++---
+ client/src/components/search/SearchForm.vue   |  83 ++++++------
  client/src/components/search/Suggestions.vue  |  56 ++++----
- .../src/components/sidebar/main/RecentTab.vue |  57 +++++---
- .../src/components/sidebar/main/SavedTab.vue  |  72 +++++++---
- 6 files changed, 317 insertions(+), 155 deletions(-)
+ .../src/components/sidebar/main/RecentTab.vue |  30 +++--
+ .../src/components/sidebar/main/SavedTab.vue  |  45 ++++---
+ 6 files changed, 239 insertions(+), 153 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
-index 1fc94c7..77fb2a5 100644
+index 1fc94c7..c1324a4 100644
 --- a/client/src/components/search/QuickTagsButton.vue
 +++ b/client/src/components/search/QuickTagsButton.vue
 @@ -2,13 +2,9 @@
@@ -92,10 +92,11 @@ index 1fc94c7..77fb2a5 100644
          <div class="tabs">
              <button
                  class="tab-btn"
-@@ -165,45 +176,95 @@ const sortedFavTags = computed<TagChip[]>(() => {
+@@ -164,46 +175,88 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ </template>
  
  <style lang="scss" scoped>
- @import "@/assets/buttons";
+-@import "@/assets/buttons";
 +@import "@/assets/md-icon-button";
 +@import "@/assets/md-tabs";
  
@@ -108,22 +109,8 @@ index 1fc94c7..77fb2a5 100644
 -    background-color: #151515;
 -    border-bottom: 1px solid #555;
 +    border-bottom: var(--divider-thickness) solid var(--divider-color);
- }
- 
- .tab-btn {
--    border: 1px solid #555;
--    border-bottom: none;
--    border-radius: 4px 4px 0 0;
--    background-color: #1e1e1e;
--    color: #999;
-     cursor: pointer;
-     width: min-content;
-     text-wrap: nowrap;
-+}
 +
-+// Material 3 secondary tabs, from @/assets/md-tabs; they override the
-+// tab styles above.
-+.tabs {
++    // Material 3 secondary tabs, from @/assets/md-tabs.
 +    @include md-tabs-root;
 +    @include md-tabs-secondary;
 +    @include md-tabs-bar;
@@ -132,9 +119,18 @@ index 1fc94c7..77fb2a5 100644
 +    // the horizontal padding stays so the labels line up with the
 +    // content below.
 +    padding-top: 0;
-+}
-+
-+.tab-btn {
+ }
+ 
+ .tab-btn {
+-    border: 1px solid #555;
+-    border-bottom: none;
+-    border-radius: 4px 4px 0 0;
+-    background-color: #1e1e1e;
+-    color: #999;
+-    cursor: pointer;
+     width: min-content;
+     text-wrap: nowrap;
+ 
 +    @include md-tab-base;
 +
 +    &:hover:not(.active) {
@@ -148,7 +144,7 @@ index 1fc94c7..77fb2a5 100644
 +    &:active:not(.active) {
 +        @include md-tabs-pressed;
 +    }
- 
++
      &.active {
 -        border-color: #695675;
 -        color: #bb9fce;
@@ -177,7 +173,6 @@ index 1fc94c7..77fb2a5 100644
 +    padding-inline: var(--leading-space) var(--trailing-space);
 +    width: auto;
 +    --outline-color: var(--md-sys-color-outline);
-+    --outline-width: 1px;
 +    border-top-left-radius: 0;
 +    border-bottom-left-radius: 0;
      border-top-right-radius: 4px;
@@ -202,17 +197,12 @@ index 1fc94c7..77fb2a5 100644
      overflow-y: auto;
      max-width: 300px;
      max-height: 350px;
-@@ -217,6 +278,20 @@ const sortedFavTags = computed<TagChip[]>(() => {
+@@ -217,6 +270,15 @@ const sortedFavTags = computed<TagChip[]>(() => {
      }
  }
  
 +:global(.dropdown.quick-tags-popup:not(:has(> .menu-group))) {
 +    --container-color: var(--md-sys-color-surface-container-high);
-+    background-color: var(--md-sys-color-surface-container-high);
-+}
-+
-+:global(.quick-tags-popup .tabs),
-+:global(.quick-tags-popup .content-container) {
 +    background-color: var(--md-sys-color-surface-container-high);
 +}
 +
@@ -224,7 +214,7 @@ index 1fc94c7..77fb2a5 100644
      display: flex;
      flex-direction: column;
 diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
-index d858e51..588aede 100644
+index d858e51..173d442 100644
 --- a/client/src/components/search/SearchFooterButtons.vue
 +++ b/client/src/components/search/SearchFooterButtons.vue
 @@ -1,9 +1,6 @@
@@ -245,7 +235,7 @@ index d858e51..588aede 100644
  }
  
  function saveSearch() {
-@@ -33,37 +31,72 @@ function unsaveSearch() {
+@@ -33,37 +31,57 @@ function unsaveSearch() {
  
  <template>
      <div class="footer-btns">
@@ -304,19 +294,6 @@ index d858e51..588aede 100644
      gap: 0.8em;
      margin-top: 0.8em;
 +}
-+
-+.btn-icon {
-+    @include md-icon-btn-root;
-+    @include md-icon-btn-standard;
-+    @include md-icon-btn-sm;
-+    @include md-icon-btn-base;
-+    font-size: var(--icon-size);
-+
-+    &:is(:active, .active):where(
-+            :not(:disabled, .disabled, [aria-disabled="true"])
-+        ) {
-+        @include md-icon-btn-pressed;
-+    }
  
 -    button {
 -        background-color: #333;
@@ -328,14 +305,13 @@ index d858e51..588aede 100644
 -        height: 36px;
 -        font-size: 1.2em;
 -        cursor: pointer;
-+    &:focus-visible {
-+        outline: 2px solid var(--md-sys-color-primary);
-+        outline-offset: 2px;
-     }
+-    }
++.btn-icon {
++    @include md-icon-btn-sm-action;
  }
  </style>
 diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
-index df520e5..3496560 100644
+index df520e5..d8b9dfa 100644
 --- a/client/src/components/search/SearchForm.vue
 +++ b/client/src/components/search/SearchForm.vue
 @@ -9,7 +9,7 @@ import {
@@ -347,7 +323,7 @@ index df520e5..3496560 100644
  import QuickTagsButton from "./QuickTagsButton.vue";
  import SearchSuggestions from "./Suggestions.vue";
  
-@@ -54,19 +54,30 @@ useDismiss(
+@@ -54,19 +54,28 @@ useDismiss(
  );
  
  function setSuggestions(tags: Tag[]) {
@@ -366,10 +342,7 @@ index df520e5..3496560 100644
 +                  !exclusions.some((bl) => t.name === bl.name),
            )
          : [];
--    if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
-+    if (selectedIndex.value >= suggestions.value.length) {
-+        selectedIndex.value = -1;
-+    }
+     if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
  }
  
 -watch(() => store.contentExclusions(), () => setSuggestions(suggestions.value));
@@ -384,7 +357,7 @@ index df520e5..3496560 100644
  
  function doTagSearch(query: string) {
      if (smartSuggestionValue.value.length === 0) {
-@@ -336,24 +347,25 @@ onUnmounted(() => {
+@@ -336,24 +345,25 @@ onUnmounted(() => {
              v-if="showSuggestions"
          />
      </div>
@@ -419,7 +392,7 @@ index df520e5..3496560 100644
  @import "@/assets/form";
  
  .input-container {
-@@ -381,35 +393,32 @@ onUnmounted(() => {
+@@ -381,35 +391,32 @@ onUnmounted(() => {
  }
  
  .submit-btn {
@@ -439,7 +412,7 @@ index df520e5..3496560 100644
 +    width: var(--md-icon-size);
 +    height: var(--md-icon-size);
 +}
-+
+ 
 +.spinner {
 +    width: 20px;
 +    height: 20px;
@@ -447,7 +420,7 @@ index df520e5..3496560 100644
 +    border: 2px solid currentColor;
 +    border-bottom-color: transparent;
 +}
- 
++
 +@media (prefers-reduced-motion: no-preference) {
      .spinner {
 -        width: $spinner-size;
@@ -584,7 +557,7 @@ index 49d3502..86afd4e 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
-index 2a69c21..299bbd2 100644
+index 2a69c21..5d8c701 100644
 --- a/client/src/components/sidebar/main/RecentTab.vue
 +++ b/client/src/components/sidebar/main/RecentTab.vue
 @@ -4,7 +4,6 @@ import TagList from "@/components/TagList.vue";
@@ -595,28 +568,15 @@ index 2a69c21..299bbd2 100644
  
  const history = store.searchHistory();
  const listRef = useTemplateRef("recentList");
-@@ -27,11 +26,17 @@ function styledTags(query: SearchQuery) {
+@@ -27,6 +26,7 @@ function styledTags(query: SearchQuery) {
  async function onDelete(index: number) {
      const entry = history.value[index];
      if (!entry) return;
 +
      store.removeFromSearchHistory([entry.query.toJSONSimple()]);
      await nextTick();
--    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
--    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
--    else listRef.value?.focus();
-+    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
-+        ".btn-delete",
-+    );
-+    if (buttons?.length) {
-+        buttons[Math.min(index, buttons.length - 1)]?.focus();
-+    } else {
-+        listRef.value?.focus();
-+    }
- }
- </script>
- 
-@@ -50,12 +55,15 @@ async function onDelete(index: number) {
+     const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+@@ -50,12 +50,15 @@ async function onDelete(index: number) {
              </div>
              <div class="entry-footer">
                  <button
@@ -634,10 +594,11 @@ index 2a69c21..299bbd2 100644
                  </button>
                  <span class="time" :title="entry.date.toLocaleString()">{{
                      useRelativeTime(entry.date)
-@@ -83,21 +91,29 @@ async function onDelete(index: number) {
+@@ -82,22 +85,27 @@ async function onDelete(index: number) {
+ 
  <style lang="scss" scoped>
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
 +@import "@/assets/md-icon-button";
  
@@ -645,9 +606,7 @@ index 2a69c21..299bbd2 100644
 +// itself; the tag list and footer inside it no longer paint their own
 +// backgrounds.
  .history-entry {
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
++    @include md-card-filled-base;
      margin-bottom: 0.8rem;
  }
  
@@ -667,7 +626,7 @@ index 2a69c21..299bbd2 100644
      }
  }
  
-@@ -107,16 +123,25 @@ async function onDelete(index: number) {
+@@ -107,16 +115,10 @@ async function onDelete(index: number) {
  
  .tag-list {
      padding: 0.8rem;
@@ -679,29 +638,14 @@ index 2a69c21..299bbd2 100644
 -    background: none;
 -    cursor: pointer;
 -    padding: 0.6rem;
-+    @include md-icon-btn-root;
-+    @include md-icon-btn-standard;
-+    @include md-icon-btn-sm;
-+    @include md-icon-btn-base;
-+    font-size: var(--icon-size);
++    @include md-icon-btn-sm-action;
      margin: 0.6rem;
 -    font-size: 20px;
 -    color: $color-primary-light;
-+
-+    &:is(:active, .active):where(
-+            :not(:disabled, .disabled, [aria-disabled="true"])
-+        ) {
-+        @include md-icon-btn-pressed;
-+    }
-+
-+    &:focus-visible {
-+        outline: 2px solid var(--md-sys-color-primary);
-+        outline-offset: 2px;
-+    }
  }
  </style>
 diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
-index 8bcba1c..c943b80 100644
+index 8bcba1c..1a2335e 100644
 --- a/client/src/components/sidebar/main/SavedTab.vue
 +++ b/client/src/components/sidebar/main/SavedTab.vue
 @@ -4,9 +4,6 @@ import TagList from "@/components/TagList.vue";
@@ -714,28 +658,15 @@ index 8bcba1c..c943b80 100644
  
  const savedSearches = store.savedSearches();
  const listRef = useTemplateRef("savedList");
-@@ -29,11 +26,17 @@ function styledTags(query: SearchQuery) {
+@@ -29,6 +26,7 @@ function styledTags(query: SearchQuery) {
  async function onDelete(index: number) {
      const entry = savedSearches.value[index];
      if (!entry) return;
 +
      store.removeFromSavedSearches([entry.query.toJSONSimple()]);
      await nextTick();
--    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
--    if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
--    else listRef.value?.focus();
-+    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(
-+        ".btn-delete",
-+    );
-+    if (buttons?.length) {
-+        buttons[Math.min(index, buttons.length - 1)]?.focus();
-+    } else {
-+        listRef.value?.focus();
-+    }
- }
- 
- function tip() {
-@@ -44,7 +47,10 @@ function tip() {
+     const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+@@ -44,7 +42,10 @@ function tip() {
  <template>
      <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
          Your saved searches will appear here. Searches can be saved with the
@@ -747,7 +678,7 @@ index 8bcba1c..c943b80 100644
      </p>
      <div v-else ref="savedList" class="recent-list" tabindex="-1">
          <div
-@@ -52,19 +58,26 @@ function tip() {
+@@ -52,19 +53,26 @@ function tip() {
              v-for="(entry, i) of savedSearches"
              :key="entry.date.getTime()"
          >
@@ -777,10 +708,11 @@ index 8bcba1c..c943b80 100644
                  </button>
                  <span class="time" :title="entry.date.toLocaleString()">{{
                      useRelativeTime(entry.date)
-@@ -87,8 +100,16 @@ function tip() {
+@@ -86,9 +94,14 @@ function tip() {
+ 
  <style lang="scss" scoped>
  @import "@/assets/buttons";
- @import "@/assets/colors";
+-@import "@/assets/colors";
 +@import "@/assets/md-card";
 +@import "@/assets/md-icon-button";
  
@@ -788,13 +720,11 @@ index 8bcba1c..c943b80 100644
 +// itself; the tag list and footer inside it no longer paint their own
 +// backgrounds.
  .saved-search-entry {
-+    @include md-card-root;
-+    @include md-card-filled;
-+    @include md-card-base;
++    @include md-card-filled-base;
      position: relative;
      margin-bottom: 0.8rem;
      overflow: hidden;
-@@ -99,19 +120,19 @@ function tip() {
+@@ -99,19 +112,19 @@ function tip() {
      top: 16px;
      right: 16px;
      font-size: 1.3em;
@@ -818,7 +748,7 @@ index 8bcba1c..c943b80 100644
      }
  }
  
-@@ -121,16 +142,25 @@ function tip() {
+@@ -121,16 +134,10 @@ function tip() {
  
  .tag-list {
      padding: 0.8rem;
@@ -830,25 +760,10 @@ index 8bcba1c..c943b80 100644
 -    background: none;
 -    cursor: pointer;
 -    padding: 0.6rem;
-+    @include md-icon-btn-root;
-+    @include md-icon-btn-standard;
-+    @include md-icon-btn-sm;
-+    @include md-icon-btn-base;
-+    font-size: var(--icon-size);
++    @include md-icon-btn-sm-action;
      margin: 0.6rem;
 -    font-size: 20px;
 -    color: $color-primary-light;
-+
-+    &:is(:active, .active):where(
-+            :not(:disabled, .disabled, [aria-disabled="true"])
-+        ) {
-+        @include md-icon-btn-pressed;
-+    }
-+
-+    &:focus-visible {
-+        outline: 2px solid var(--md-sys-color-primary);
-+        outline-offset: 2px;
-+    }
  }
  </style>
 -- 
