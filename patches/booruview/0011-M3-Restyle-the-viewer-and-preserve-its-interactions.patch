@@ -1,4 +1,4 @@
-From 7b894e1a326b18dff7af3dcdccad8547f4015374 Mon Sep 17 00:00:00 2001
+From 38e7346d2351fb863a31f976b8d028b8fa96f0d5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -15,11 +15,11 @@ Assisted-By: OpenAI, Meta, DeepSeek
  .../fullscreen-view/FullscreenView.vue        | 398 +++++++++++++-----
  .../components/fullscreen-view/InfoTab.vue    |  40 +-
  .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
- .../fullscreen-view/shared-element.ts         | 318 ++++++++++++++
+ .../fullscreen-view/shared-element.ts         | 341 +++++++++++++++
  client/src/composable.ts                      |   4 +
  client/src/opening-sample.ts                  |   3 +
  client/src/view-transition.ts                 |  48 +++
- 11 files changed, 1079 insertions(+), 282 deletions(-)
+ 11 files changed, 1102 insertions(+), 282 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
@@ -1505,23 +1505,26 @@ index 9f464b0..19937aa 100644
      </DropdownMenu>
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..d4edf03
+index 0000000..d2aeebc
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,318 @@
+@@ -0,0 +1,341 @@
 +import { openingSample } from "@/opening-sample";
 +
 +// Shared-element open/close for the fullscreen viewer, driven by
 +// Vue's built-in <Transition> JS hooks (see App.vue). A wrapper box
 +// around the destination image (ContentTab.vue) is FLIP-travelled
-+// between the grid tile's rect and its fullscreen rect with WAAPI.
-+// Inside the travelling box the live image flies with
-+// object-fit: cover (like the tile) while a contain clone crossfades
-+// over it; because both share the box, they stay aligned at every
-+// frame -- unlike a clone pinned at the final rect, which offsets
-+// from the still-travelling image during the crossfade. One box
-+// animates, no snapshots are captured. Scrim and toolbar fades are
-+// plain CSS transitions keyed off the Transition classes
++// between the grid tile's rect and the image's settled *content*
++// rect (its contain fit inside the container) with WAAPI, flying
++// with object-fit: cover. The destination box is the content rect,
++// not the whole container: cover and contain render pixel-identical
++// in a box with the image's own aspect, so handing back to the
++// settled contain layout at the end is seamless -- no zoom-in, no
++// end-of-travel jump, and no clone crossfade to misalign. On leave
++// the travel starts from the image's current visual content rect,
++// panzoom transform included, so closing from a zoomed/panned state
++// morphs from exactly what is on screen. Scrim and toolbar fades
++// are plain CSS transitions keyed off the Transition classes
 +// (ContentTab.vue, FullscreenView.vue).
 +//
 +// Enter/leave interruption is handled by Vue: a cancelled enter
@@ -1529,7 +1532,6 @@ index 0000000..d4edf03
 +// box's current visual rect.
 +
 +type FlipState = {
-+    clone?: HTMLElement;
 +    animations: Animation[];
 +    destImg?: HTMLImageElement;
 +    box?: HTMLElement;
@@ -1561,7 +1563,6 @@ index 0000000..d4edf03
 +    for (const animation of state.animations) {
 +        animation.cancel();
 +    }
-+    state.clone?.remove();
 +    if (state.box) {
 +        state.box.style.left = "";
 +        state.box.style.top = "";
@@ -1636,6 +1637,26 @@ index 0000000..d4edf03
 +
 +type BoxRect = { left: number; top: number; width: number; height: number };
 +
++// The rect the image pixels occupy when contain-fitted into a box.
++function containRect(
++    box: { left: number; top: number; width: number; height: number },
++    naturalWidth: number,
++    naturalHeight: number,
++): BoxRect {
++    const scale = Math.min(
++        box.width / naturalWidth,
++        box.height / naturalHeight,
++    );
++    const width = naturalWidth * scale;
++    const height = naturalHeight * scale;
++    return {
++        left: box.left + (box.width - width) / 2,
++        top: box.top + (box.height - height) / 2,
++        width,
++        height,
++    };
++}
++
 +// Rect coordinates relative to the box's offsetParent (the content
 +// tab / fill container), which is what left/top/width/height use.
 +function relativeRect(box: HTMLElement, rect: DOMRect): BoxRect {
@@ -1650,28 +1671,46 @@ index 0000000..d4edf03
 +    };
 +}
 +
++// The image's current on-screen content rect, panzoom transform
++// included. Panzoom only scales/translates uniformly, so the
++// transformed content rect derives from the element's bounding
++// rect relative to its untransformed layout box (the wrapper).
++function visualContentRect(
++    box: HTMLElement,
++    img: HTMLImageElement,
++): BoxRect | null {
++    const layout = box.getBoundingClientRect();
++    const transformed = img.getBoundingClientRect();
++    if (
++        !layout.width ||
++        !layout.height ||
++        !transformed.width ||
++        !transformed.height ||
++        !img.naturalWidth ||
++        !img.naturalHeight
++    ) {
++        return null;
++    }
++    const content = containRect(
++        { left: 0, top: 0, width: layout.width, height: layout.height },
++        img.naturalWidth,
++        img.naturalHeight,
++    );
++    const scaleX = transformed.width / layout.width;
++    const scaleY = transformed.height / layout.height;
++    return {
++        left: transformed.left + content.left * scaleX,
++        top: transformed.top + content.top * scaleY,
++        width: content.width * scaleX,
++        height: content.height * scaleY,
++    };
++}
++
 +function pinBox(box: HTMLElement, rect: BoxRect) {
 +    box.style.left = `${rect.left}px`;
 +    box.style.top = `${rect.top}px`;
 +    box.style.width = `${rect.width}px`;
 +    box.style.height = `${rect.height}px`;
-+}
-+
-+function makeContainClone(img: HTMLImageElement): HTMLElement {
-+    const clone = img.cloneNode(false) as HTMLElement;
-+    clone.removeAttribute("id");
-+    clone.removeAttribute("class");
-+    clone.removeAttribute("style");
-+    clone.setAttribute("aria-hidden", "true");
-+    clone.style.position = "absolute";
-+    clone.style.inset = "0";
-+    clone.style.width = "100%";
-+    clone.style.height = "100%";
-+    clone.style.objectFit = "contain";
-+    clone.style.pointerEvents = "none";
-+    clone.style.opacity = "0";
-+    img.parentElement?.append(clone);
-+    return clone;
 +}
 +
 +function boxKeyframes(from: BoxRect, to: BoxRect): Keyframe[] {
@@ -1721,41 +1760,31 @@ index 0000000..d4edf03
 +        return;
 +    }
 +    const tileRect = findTileRect(el);
-+    if (!tileRect) {
++    const settled = visualContentRect(box, img);
++    const { duration, easing } = motionTokens(el);
++    if (!tileRect || !settled || duration <= 0) {
 +        img.style.visibility = "";
 +        finish();
 +        return;
 +    }
-+    const { duration, easing, standardEasing } = motionTokens(el);
-+    if (duration <= 0) {
-+        img.style.visibility = "";
-+        finish();
-+        return;
-+    }
-+    const finalRect = relativeRect(box, box.getBoundingClientRect());
++    const finalRect = relativeRect(box, {
++        left: settled.left,
++        top: settled.top,
++        width: settled.width,
++        height: settled.height,
++    } as DOMRect);
 +    const startRect = relativeRect(box, tileRect);
 +    pinBox(box, finalRect);
 +    img.style.objectFit = "cover";
 +    img.style.visibility = "";
 +    state.destImg = img;
 +    state.box = box;
-+    const clone = makeContainClone(img);
-+    state.clone = clone;
 +
 +    const flight = box.animate(boxKeyframes(startRect, finalRect), {
 +        duration,
 +        easing,
 +    });
-+    const crossfade = clone.animate(
-+        [
-+            { opacity: 0, offset: 0 },
-+            { opacity: 0, offset: 0.35 },
-+            { opacity: 1, offset: 0.65 },
-+            { opacity: 1, offset: 1 },
-+        ],
-+        { duration, easing: standardEasing },
-+    );
-+    state.animations.push(flight, crossfade);
++    state.animations.push(flight);
 +    void flight.finished.then(finish, finish);
 +}
 +
@@ -1783,35 +1812,29 @@ index 0000000..d4edf03
 +        void fade.finished.then(done, done);
 +        return;
 +    }
-+    // Morph from the box's current visual rect back into the tile.
-+    // Panzoom's transform on the image is dropped (it is inside the
-+    // travelling box, and the viewer is going away), so the flight
-+    // starts from the unzoomed settled presentation.
-+    const startRect = relativeRect(box, box.getBoundingClientRect());
++    // Morph from the image's current visual content rect (panzoom
++    // included) back into the tile. Clearing the panzoom transform
++    // in the same frame as pinning the box to that rect keeps the
++    // presented image pixel-identical: cover in a box with the
++    // image's own aspect renders exactly like the zoomed contain.
++    const visual = visualContentRect(box, img);
++    if (!visual) {
++        done();
++        return;
++    }
++    const startRect = relativeRect(box, visual as DOMRect);
 +    img.style.transform = "";
 +    pinBox(box, startRect);
 +    img.style.objectFit = "cover";
 +    state.destImg = img;
 +    state.box = box;
-+    const clone = makeContainClone(img);
-+    clone.style.opacity = "1";
-+    state.clone = clone;
 +    const targetRect = relativeRect(box, tileRect);
 +
 +    const flight = box.animate(boxKeyframes(startRect, targetRect), {
 +        duration,
 +        easing,
 +    });
-+    const crossfade = clone.animate(
-+        [
-+            { opacity: 1, offset: 0 },
-+            { opacity: 1, offset: 0.35 },
-+            { opacity: 0, offset: 0.65 },
-+            { opacity: 0, offset: 1 },
-+        ],
-+        { duration, easing: standardEasing },
-+    );
-+    state.animations.push(flight, crossfade);
++    state.animations.push(flight);
 +    const finish = () => {
 +        cleanupFlip(el);
 +        done();
