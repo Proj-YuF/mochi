@@ -1,4 +1,4 @@
-From 38e7346d2351fb863a31f976b8d028b8fa96f0d5 Mon Sep 17 00:00:00 2001
+From 16f14a11b5d83e8f2a37bf67f6c6a965848f5fc2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -8,19 +8,21 @@ media gestures, favorites and opening transitions.
 
 Assisted-By: OpenAI, Meta, DeepSeek
 ---
- client/src/components/PostContent.vue         |  82 ++--
- client/src/components/ProgressiveImage.vue    |  38 +-
- client/src/components/ScreenCover.vue         |   2 +-
- .../components/fullscreen-view/ContentTab.vue | 353 ++++++++++++----
- .../fullscreen-view/FullscreenView.vue        | 398 +++++++++++++-----
- .../components/fullscreen-view/InfoTab.vue    |  40 +-
- .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
- .../fullscreen-view/shared-element.ts         | 341 +++++++++++++++
- client/src/composable.ts                      |   4 +
- client/src/opening-sample.ts                  |   3 +
- client/src/view-transition.ts                 |  48 +++
- 11 files changed, 1102 insertions(+), 282 deletions(-)
+ client/src/components/PostContent.vue         |   82 +-
+ client/src/components/ProgressiveImage.vue    |   38 +-
+ client/src/components/ScreenCover.vue         |    2 +-
+ .../components/fullscreen-view/ContentTab.vue |  311 ++--
+ .../fullscreen-view/FullscreenView.vue        |  398 +++--
+ .../components/fullscreen-view/InfoTab.vue    |   40 +-
+ .../fullscreen-view/ViewSourceButton.vue      |   75 +-
+ .../fullscreen-view/shared-element.ts         |  345 +++++
+ .../fullscreen-view/zoom-gestures.ts          | 1375 +++++++++++++++++
+ client/src/composable.ts                      |    4 +
+ client/src/opening-sample.ts                  |    3 +
+ client/src/view-transition.ts                 |   48 +
+ 12 files changed, 2429 insertions(+), 292 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
+ create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
@@ -274,10 +276,10 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..64d8ea5 100644
+index abd188a..5d7ff59 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,33 @@
+@@ -1,24 +1,34 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -291,12 +293,17 @@ index abd188a..64d8ea5 100644
  import FallbackVideo from "@/components/FallbackVideo.vue";
  import ProgressiveImage from "@/components/ProgressiveImage.vue";
 +import { openingSample } from "@/opening-sample";
++import { useFullscreenMediaURLs, useIsVideo } from "@/composable";
  import {
-     useFullscreenMediaURLs,
-     useIsVideo,
-     usePanZoom,
+-    useFullscreenMediaURLs,
+-    useIsVideo,
+-    usePanZoom,
 -    useStationaryClick,
- } from "@/composable";
+-} from "@/composable";
++    createZoomGestures,
++    type ZoomGestures,
++} from "./zoom-gestures";
++import { suppressNextLeaveAnimation } from "./shared-element";
  import store from "@/store";
  import PreloaderWrapper from "./PreloaderWrapper.vue";
  
@@ -317,7 +324,7 @@ index abd188a..64d8ea5 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +39,30 @@ const media = computed(() => [
+@@ -30,6 +40,30 @@ const media = computed(() => [
      },
  ]);
  
@@ -348,31 +355,85 @@ index abd188a..64d8ea5 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,7 +70,7 @@ const previewUrls = computed(() => {
+@@ -37,11 +71,64 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
 -usePanZoom({
-+const panZoom = usePanZoom({
-     enable: () => store.settings.enablePanZoom && !isVideo.value,
-     el: () => imgRef.value?.img ?? null,
-     key: () => post.id,
-@@ -59,24 +92,134 @@ function onNavRightClick() {
+-    enable: () => store.settings.enablePanZoom && !isVideo.value,
+-    el: () => imgRef.value?.img ?? null,
+-    key: () => post.id,
+-});
++// Astryx-modelled pan/zoom gestures (zoom-gestures.ts) replace the
++// panzoom library: pinch/double-tap zoom-to-point with overshoot,
++// touch momentum coast and rubber-banding, and drag-to-dismiss at
++// fitted size. Tap-to-change-post is preserved through the
++// controller's tap callback (delayed only so a double-tap can zoom).
++let zoomGestures: ZoomGestures | null = null;
++watch(
++    () => imgRef.value?.img ?? null,
++    (img) => {
++        zoomGestures?.dispose();
++        zoomGestures = null;
++        if (!img || isVideo.value) {
++            return;
++        }
++        zoomGestures = createZoomGestures({
++            el: img,
++            enabled: () => store.settings.enablePanZoom && !isVideo.value,
++            isBusy: () =>
++                contentTab.value?.closest(".fullscreen-viewer")?.classList.contains("viewer-enter-active") ||
++                contentTab.value?.closest(".fullscreen-viewer")?.classList.contains("viewer-leave-active") ||
++                false,
++            onTap: (x, pointerType) => {
++                if (
++                    pointerType === "mouse" ||
++                    !store.settings.enableClickImageToChange ||
++                    (zoomGestures?.getScale() ?? 1) > 1.01
++                ) {
++                    return;
++                }
++                if (x < window.innerWidth / 2) {
++                    onNavLeftClick();
++                } else {
++                    onNavRightClick();
++                }
++            },
++            onDismissCommit: () => {
++                suppressNextLeaveAnimation();
++                emit("dismiss");
++            },
++            chrome: () => {
++                const viewer = contentTab.value?.closest(".fullscreen-viewer");
++                return {
++                    scrim:
++                        (viewer?.querySelector<HTMLElement>(".screen-cover") ??
++                        null),
++                    bar:
++                        (viewer?.querySelector<HTMLElement>(".tab-menu") ??
++                        null),
++                };
++            },
++        });
++    },
++    { flush: "post" },
++);
++watch(
++    () => post.id,
++    () => zoomGestures?.reset(),
++);
+ 
+ function onNavLeftClick() {
+     if (store.settings.swapLeftRightPostNavButtons) {
+@@ -59,24 +146,26 @@ function onNavRightClick() {
      }
  }
  
 -// Allows stationary clicks to "pass-through" the image and hit the nav buttons
 -const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
 -    if (e.button !== 0) {
-+let touchStart: { x: number; y: number; atDefaultZoom: boolean } | null = null;
-+let touchMoved = false;
-+
-+function onImageTouchStart(e: TouchEvent) {
-+    touchMoved = false;
-+    if (isVideo.value || e.touches.length !== 1) {
-+        touchStart = null;
-         return;
-     }
+-        return;
+-    }
 -    const x = e.clientX;
 -    const y = e.clientY;
 -    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
@@ -384,15 +445,6 @@ index abd188a..64d8ea5 100644
 -            el.click();
 -            return;
 -        }
-+    const touch = e.touches[0];
-+    touchStart = {
-+        x: touch.clientX,
-+        y: touch.clientY,
-+        atDefaultZoom:
-+            Math.abs((panZoom.getTransform()?.scale ?? 1) - 1) <= 0.01,
-+    };
-+}
-+
 +let mouseStart: { id: number; x: number; y: number } | null = null;
 +function onBackgroundPointerDown(e: PointerEvent) {
 +    mouseStart =
@@ -414,100 +466,10 @@ index abd188a..64d8ea5 100644
      }
 -});
 +}
-+
-+function onImageTouchMove(e: TouchEvent) {
-+    if (!touchStart || e.touches.length !== 1) {
-+        touchMoved = true;
-+        return;
-+    }
-+    const touch = e.touches[0];
-+    if (
-+        Math.hypot(touch.clientX - touchStart.x, touch.clientY - touchStart.y) > 12
-+    ) {
-+        touchMoved = true;
-+    }
-+}
-+
-+function onImageTouchEnd(e: TouchEvent) {
-+    const start = touchStart;
-+    touchStart = null;
-+    if (
-+        !start ||
-+        touchMoved ||
-+        !start.atDefaultZoom ||
-+        !store.settings.enableClickImageToChange ||
-+        e.changedTouches.length !== 1
-+    ) {
-+        return;
-+    }
-+
-+    const x = e.changedTouches[0].clientX;
-+    if (x < window.innerWidth / 2) {
-+        onNavLeftClick();
-+    } else {
-+        onNavRightClick();
-+    }
-+}
-+
-+// Pens report pointer events rather than touch events. Track them the same
-+// way as touch taps so a pen tap navigates at default zoom, while a pen drag
-+// and every zoomed gesture stay with pan/zoom.
-+let penStart: {
-+    id: number;
-+    x: number;
-+    y: number;
-+    atDefaultZoom: boolean;
-+} | null = null;
-+let penMoved = false;
-+
-+function onPenPointerDown(e: PointerEvent) {
-+    if (e.pointerType !== "pen" || isVideo.value) {
-+        penStart = null;
-+        return;
-+    }
-+    penMoved = false;
-+    penStart = {
-+        id: e.pointerId,
-+        x: e.clientX,
-+        y: e.clientY,
-+        atDefaultZoom:
-+            Math.abs((panZoom.getTransform()?.scale ?? 1) - 1) <= 0.01,
-+    };
-+}
-+
-+function onPenPointerMove(e: PointerEvent) {
-+    if (
-+        !penStart ||
-+        e.pointerId !== penStart.id ||
-+        Math.hypot(e.clientX - penStart.x, e.clientY - penStart.y) > 12
-+    ) {
-+        penMoved = true;
-+    }
-+}
-+
-+function onPenPointerUp(e: PointerEvent) {
-+    const start = penStart;
-+    penStart = null;
-+    if (
-+        !start ||
-+        start.id !== e.pointerId ||
-+        penMoved ||
-+        !start.atDefaultZoom ||
-+        !store.settings.enableClickImageToChange
-+    ) {
-+        return;
-+    }
-+
-+    if (e.clientX < window.innerWidth / 2) {
-+        onNavLeftClick();
-+    } else {
-+        onNavRightClick();
-+    }
-+}
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -90,65 +233,113 @@ onUnmounted(() => {
+@@ -90,65 +179,105 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -547,14 +509,6 @@ index abd188a..64d8ea5 100644
 +        class="content-tab"
 +        @pointerdown.self="onBackgroundPointerDown"
 +        @pointerup.self="onBackgroundPointerUp"
-+        @touchstart.passive="onImageTouchStart"
-+        @touchmove.passive="onImageTouchMove"
-+        @touchend.passive="onImageTouchEnd"
-+        @touchcancel.passive="touchStart = null"
-+        @pointerdown="onPenPointerDown"
-+        @pointermove="onPenPointerMove"
-+        @pointerup="onPenPointerUp"
-+        @pointercancel="penStart = null"
 +    >
 +        <PreloaderWrapper />
 +
@@ -669,7 +623,7 @@ index abd188a..64d8ea5 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +347,12 @@ onUnmounted(() => {
+@@ -156,26 +285,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -1505,10 +1459,10 @@ index 9f464b0..19937aa 100644
      </DropdownMenu>
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..d2aeebc
+index 0000000..06bfefe
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,341 @@
+@@ -0,0 +1,345 @@
 +import { openingSample } from "@/opening-sample";
 +
 +// Shared-element open/close for the fullscreen viewer, driven by
@@ -1573,6 +1527,8 @@ index 0000000..d2aeebc
 +    if (img) {
 +        img.style.objectFit = "";
 +        img.style.visibility = "";
++        img.style.translate = "";
++        img.style.scale = "";
 +    }
 +    states.delete(el);
 +}
@@ -1824,6 +1780,8 @@ index 0000000..d2aeebc
 +    }
 +    const startRect = relativeRect(box, visual as DOMRect);
 +    img.style.transform = "";
++    img.style.translate = "";
++    img.style.scale = "";
 +    pinBox(box, startRect);
 +    img.style.objectFit = "cover";
 +    state.destImg = img;
@@ -1849,6 +1807,1387 @@ index 0000000..d2aeebc
 +
 +export function viewerLeaveCancelled(el: Element) {
 +    cleanupFlip(el);
++}
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
+new file mode 100644
+index 0000000..245bb55
+--- /dev/null
++++ b/client/src/components/fullscreen-view/zoom-gestures.ts
+@@ -0,0 +1,1375 @@
++// Inertial pan/zoom gestures for the fullscreen image, modelled on
++// Astryx's Lightbox (meta/astryx v0.7.24, Lightbox + motion/):
++//
++// - Model {x, y, scale} relative to the fitted (contain) box,
++//   rendered with individual translate/scale properties about the
++//   top-left origin, so pan and scale compose independently.
++// - Pinch zoom follows the fingers 1:1 inside limits and "gives"
++//   past them (limitFactor 2); zoom is anchored to the pinch
++//   centroid / tap point. Double-tap fills to at least 2x (mouse
++//   double-click is exactly 2x), toggling back to fitted size.
++// - Release momentum on touch pointers only: exponential decay
++//   (0.998/ms, lambda = 2.002/s) handed to a bounce spring at the
++//   edge; fine pointers stop dead, hard-clamped. Velocity comes
++//   from a 0.2/0.8 interval filter, re-filtered 0.25/0.75 for
++//   release, and is zeroed if the finger was still >40ms.
++// - Touch drags past the resting bounds rubber-band (c = 0.55 over
++//   the stage dimension); a centred axis never rubber-bands.
++// - Drag-down-to-dismiss at fitted size on touch pointers: the
++//   photo follows the finger and shrinks quadratically, scrim and
++//   toolbar fade quadratically, and release projects the travel
++//   with the same decay to decide commit vs spring back.
++// - Every settle is the same critically damped spring baked into
++//   WAAPI keyframes played linear (the iOS Safari-safe route), with
++//   the analytic curve kept in JS so a new touch catches the image
++//   mid-flight at its exact presentation value. Spring constants
++//   are tightened from Astryx's 0.5s settle to its faster dismiss
++//   pair (k = 918.09, c = 60.60, response ~0.21s) per product
++//   preference; size springs use k = 947.14, c = 61.55.
++// - Reduced motion: springs/coast/dismiss are disabled (instant
++//   settles), matching the viewer's reduced-motion stance.
++
++export type ZoomGesturesOptions = {
++    el: HTMLImageElement;
++    enabled: () => boolean;
++    isBusy: () => boolean;
++    onTap?: (x: number, pointerType: string) => void;
++    onDismissCommit?: () => void;
++    chrome?: () => {
++        scrim: HTMLElement | null;
++        bar: HTMLElement | null;
++    };
++};
++
++export type ZoomGestures = {
++    dispose: () => void;
++    reset: () => void;
++    getScale: () => number;
++};
++
++type Model = { x: number; y: number; s: number };
++type Geom = {
++    stageW: number;
++    stageH: number;
++    fitX: number;
++    fitY: number;
++    fitW: number;
++    fitH: number;
++    naturalW: number;
++    naturalH: number;
++    dpr: number;
++};
++
++const SETTLE = { k: 918.09, c: 60.6 };
++const SIZE_SPRING = { k: 947.14, c: 61.55 };
++const DECAY_LAMBDA = 2.002;
++const RUBBER_C = 0.55;
++const LIMIT_FACTOR = 2;
++
++type SpringCurve = {
++    kind: "spring";
++    from: number;
++    vel: number;
++    target: number;
++    k: number;
++    c: number;
++    t0: number;
++};
++type DecayCurve = {
++    kind: "decay";
++    from: number;
++    vel: number;
++    t0: number;
++    edgeAt?: number;
++    edgeT?: number;
++};
++type Curve = SpringCurve | DecayCurve | { kind: "static"; value: number };
++
++function springValue(curve: SpringCurve, now: number): number {
++    const t = (now - curve.t0) / 1000;
++    const omega = Math.sqrt(curve.k);
++    const d = curve.from - curve.target;
++    return (
++        curve.target +
++        Math.exp(-omega * t) * (d + (curve.vel + omega * d) * t)
++    );
++}
++
++function springVelocity(curve: SpringCurve, now: number): number {
++    const t = (now - curve.t0) / 1000;
++    const omega = Math.sqrt(curve.k);
++    const d = curve.from - curve.target;
++    return (
++        Math.exp(-omega * t) * (curve.vel - omega * (curve.vel + omega * d) * t)
++    );
++}
++
++function decayValue(curve: DecayCurve, now: number): number {
++    const t = (now - curve.t0) / 1000;
++    if (curve.edgeAt !== undefined && curve.edgeT !== undefined && t >= curve.edgeT) {
++        // Handed to the bounce spring at the edge; represented by
++        // the caller switching curve kind -- see evaluateCurve.
++        return curve.edgeAt;
++    }
++    return curve.from + (curve.vel * (1 - Math.exp(-DECAY_LAMBDA * t))) / DECAY_LAMBDA;
++}
++
++function evaluateCurve(curve: Curve, now: number): { value: number; vel: number } {
++    if (curve.kind === "static") {
++        return { value: curve.value, vel: 0 };
++    }
++    if (curve.kind === "spring") {
++        return {
++            value: springValue(curve, now),
++            vel: springVelocity(curve, now),
++        };
++    }
++    return { value: decayValue(curve, now), vel: 0 };
++}
++
++export function createZoomGestures(
++    opts: ZoomGesturesOptions,
++): ZoomGestures {
++    const el = opts.el;
++    const stage = el.parentElement as HTMLElement;
++    const reduced = () =>
++        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
++    const coarse = () =>
++        window.matchMedia?.("(pointer: coarse)").matches;
++
++    let geom: Geom | null = null;
++    let model: Model = { x: 0, y: 0, s: 1 };
++    let shownScale = 1;
++    let animations: Animation[] = [];
++    let activeCurves: { x: Curve; y: Curve; s: Curve } | null = null;
++
++    const pointers = new Map<
++        number,
++        { x: number; y: number; pointerType: string }
++    >();
++    let gesture: {
++        mode: "possible-tap" | "pan" | "pinch" | "dismiss";
++        startPointers: Map<number, { x: number; y: number }>;
++        startModel: Model;
++        startShown: number;
++        pinchStartSpan: number;
++        pinchAnchor: { x: number; y: number };
++        pinchU: { x: number; y: number };
++        pinchBegun: boolean;
++        downTime: number;
++        downPoint: { x: number; y: number };
++        pointerType: string;
++        moved: boolean;
++    } | null = null;
++
++    // Velocity tracking (Astryx filters): interval velocities,
++    // pan velocity filtered 0.2 newest / 0.8 previous, release
++    // velocity re-filtered 0.25 / 0.75. Tracked on the *displayed*
++    // pan offset and shown scale.
++    let lastSample: { t: number; x: number; y: number; s: number } | null =
++        null;
++    let lastPanVel = { x: 0, y: 0, s: 0 };
++    let prevPanVel = { x: 0, y: 0, s: 0 };
++    let movedSamples = 0;
++
++    function measure(): Geom | null {
++        const rect = stage.getBoundingClientRect();
++        const naturalW = el.naturalWidth;
++        const naturalH = el.naturalHeight;
++        if (!rect.width || !rect.height || !naturalW || !naturalH) {
++            return null;
++        }
++        const fitScale = Math.min(
++            rect.width / naturalW,
++            rect.height / naturalH,
++        );
++        const fitW = naturalW * fitScale;
++        const fitH = naturalH * fitScale;
++        return {
++            stageW: rect.width,
++            stageH: rect.height,
++            fitX: (rect.width - fitW) / 2,
++            fitY: (rect.height - fitH) / 2,
++            fitW,
++            fitH,
++            naturalW,
++            naturalH,
++            dpr: window.devicePixelRatio || 1,
++        };
++    }
++
++    function axisRange(stageSize: number, fitStart: number, fitSize: number, s: number) {
++        const size = fitSize * s;
++        if (size <= stageSize) {
++            const locked = (stageSize - size) / 2 - fitStart;
++            return { min: locked, max: locked };
++        }
++        return { min: stageSize - size - fitStart, max: -fitStart };
++    }
++
++    function restingRange(g: Geom, s: number) {
++        return {
++            x: axisRange(g.stageW, g.fitX, g.fitW, s),
++            y: axisRange(g.stageH, g.fitY, g.fitH, s),
++        };
++    }
++
++    function clampResting(g: Geom, m: Model): Model {
++        const range = restingRange(g, Math.max(1, Math.min(m.s, maxScale(g))));
++        const s = Math.max(1, Math.min(m.s, maxScale(g)));
++        return {
++            x: Math.min(range.x.max, Math.max(range.x.min, m.x)),
++            y: Math.min(range.y.max, Math.max(range.y.min, m.y)),
++            s,
++        };
++    }
++
++    function doubleTapScale(g: Geom): number {
++        return Math.max(2, g.stageW / g.fitW, g.stageH / g.fitH);
++    }
++
++    function maxScale(g: Geom): number {
++        return Math.max(
++            doubleTapScale(g),
++            (6 * g.naturalW) / (g.fitW * g.dpr),
++        );
++    }
++
++    function overshootScale(raw: number, g: Geom): number {
++        const max = maxScale(g);
++        if (raw > max) {
++            return max * (LIMIT_FACTOR - max / raw);
++        }
++        if (raw < 1) {
++            return 1 / (LIMIT_FACTOR - raw);
++        }
++        return raw;
++    }
++
++    function render(m: Model, shown: number) {
++        if (!geom) {
++            return;
++        }
++        const g = geom;
++        el.style.transformOrigin = "0 0";
++        el.style.translate = `${g.fitX + m.x - g.fitX * shown}px ${g.fitY + m.y - g.fitY * shown}px`;
++        el.style.scale = `${shown}`;
++        shownScale = shown;
++    }
++
++    function rubberBand(overflow: number, stageDim: number): number {
++        return (
++            (1 - 1 / ((overflow * RUBBER_C) / stageDim + 1)) * stageDim
++        );
++    }
++
++    function applyDragged(g: Geom, raw: Model, isCoarse: boolean): Model {
++        const range = restingRange(g, raw.s);
++        const dragAxis = (
++            value: number,
++            r: { min: number; max: number },
++            stageDim: number,
++        ) => {
++            if (r.min === r.max) {
++                return r.min;
++            }
++            if (value < r.min) {
++                return isCoarse
++                    ? r.min - rubberBand(r.min - value, stageDim)
++                    : r.min;
++            }
++            if (value > r.max) {
++                return isCoarse
++                    ? r.max + rubberBand(value - r.max, stageDim)
++                    : r.max;
++            }
++            return value;
++        };
++        return {
++            x: dragAxis(raw.x, range.x, g.stageW),
++            y: dragAxis(raw.y, range.y, g.stageH),
++            s: raw.s,
++        };
++    }
++
++    function cancelAnimations() {
++        for (const a of animations) {
++            a.cancel();
++        }
++        animations = [];
++        activeCurves = null;
++    }
++
++    // Catch a running settle/coast at its presentation value.
++    function catchFlight(now: number) {
++        if (!activeCurves) {
++            return;
++        }
++        const curves = activeCurves;
++        for (const a of animations) {
++            a.cancel();
++        }
++        animations = [];
++        activeCurves = null;
++        // Decay curves that already handed off to a bounce spring
++        // are evaluated as springs by then; evaluateCurve returns
++        // the edge value for the decay phase, and the spring phase
++        // is modelled by swapping the curve kind at bake time.
++        model = {
++            x: evaluateCurve(curves.x, now).value,
++            y: evaluateCurve(curves.y, now).value,
++            s: evaluateCurve(curves.s, now).value,
++        };
++        shownScale = model.s;
++        render(model, model.s);
++    }
++
++    function bakeTimes(
++        curves: { x: Curve; y: Curve; s: Curve },
++        start: number,
++    ): number[] {
++        const times: number[] = [0];
++        let step = 8;
++        let t = 0;
++        for (let i = 0; i < 220; i++) {
++            t += step;
++            times.push(t);
++            step = Math.min(64, step * 1.6);
++            const now = start + t;
++            const settled = (["x", "y", "s"] as const).every((axis) => {
++                const c = curves[axis];
++                if (c.kind === "static") {
++                    return true;
++                }
++                const { value, vel } = evaluateCurve(c, now);
++                const target =
++                    c.kind === "spring"
++                        ? c.target
++                        : c.kind === "decay"
++                          ? (c.edgeAt ?? c.from + c.vel / DECAY_LAMBDA)
++                          : value;
++                return Math.abs(value - target) < 0.5 && Math.abs(vel) < 5;
++            });
++            if (settled) {
++                break;
++            }
++        }
++        return times;
++    }
++
++    // Animate model components with baked WAAPI keyframes (linear
++    // easing, sampled from the analytic curves). On finish the
++    // model is set to the targets and rendered directly.
++    function animateModel(
++        curves: { x: Curve; y: Curve; s: Curve },
++        onDone: () => void,
++    ) {
++        if (!geom) {
++            onDone();
++            return;
++        }
++        cancelAnimations();
++        activeCurves = curves;
++        const g = geom;
++        const start = performance.now();
++        // Re-stamp curves at animation start so analytic evaluation
++        // (catch) and baked keyframes agree.
++        for (const axis of ["x", "y", "s"] as const) {
++            const c = curves[axis];
++            if (c.kind !== "static") {
++                c.t0 = start;
++            }
++        }
++        const times = bakeTimes(curves, start);
++        const translateFrames: Keyframe[] = [];
++        const scaleFrames: Keyframe[] = [];
++        for (const dt of times) {
++            const now = start + dt;
++            const mx = evaluateCurve(curves.x, now).value;
++            const my = evaluateCurve(curves.y, now).value;
++            const ms = evaluateCurve(curves.s, now).value;
++            translateFrames.push({
++                translate: `${g.fitX + mx - g.fitX * ms}px ${g.fitY + my - g.fitY * ms}px`,
++                offset: dt / times[times.length - 1],
++            });
++            scaleFrames.push({
++                scale: `${ms}`,
++                offset: dt / times[times.length - 1],
++            });
++        }
++        const total = times[times.length - 1];
++        const translateAnim = el.animate(translateFrames, {
++            duration: total,
++            easing: "linear",
++            fill: "forwards",
++        });
++        const scaleAnim = el.animate(scaleFrames, {
++            duration: total,
++            easing: "linear",
++            fill: "forwards",
++        });
++        animations = [translateAnim, scaleAnim];
++        void translateAnim.finished.then(
++            () => {
++                model = {
++                    x: evaluateCurve(curves.x, start + total).value,
++                    y: evaluateCurve(curves.y, start + total).value,
++                    s: evaluateCurve(curves.s, start + total).value,
++                };
++                shownScale = model.s;
++                render(model, model.s);
++                animations = [];
++                activeCurves = null;
++                onDone();
++            },
++            () => {
++                timedOutOrCancelled();
++            },
++        );
++        function timedOutOrCancelled() {
++            // cancel() rejects finished; only the catch path (which
++            // clears activeCurves first) should swallow this.
++            if (activeCurves === curves) {
++                onDone();
++            }
++        }
++    }
++
++    function springCurves(
++        from: Model,
++        vel: Model,
++        target: Model,
++        spring = SETTLE,
++    ): { x: Curve; y: Curve; s: Curve } {
++        const t0 = performance.now();
++        return {
++            x: { kind: "spring", from: from.x, vel: vel.x, target: target.x, ...spring, t0 },
++            y: { kind: "spring", from: from.y, vel: vel.y, target: target.y, ...spring, t0 },
++            s: { kind: "spring", from: from.s, vel: vel.s, target: target.s, ...spring, t0 },
++        };
++    }
++
++    function settleTo(
++        target: Model,
++        vel: Model,
++        onDone: () => void,
++        from: Model = { ...model, s: shownScale },
++    ) {
++        if (reduced()) {
++            model = target;
++            shownScale = target.s;
++            render(model, model.s);
++            onDone();
++            return;
++        }
++        const curves = springCurves(from, vel, target);
++        // Model scale follows the shown (possibly overshot) curve.
++        animateModel(curves, onDone);
++    }
++
++    function trackSample(now: number, displayed: Model) {
++        if (lastSample) {
++            const dt = (now - lastSample.t) / 1000;
++            if (dt > 0) {
++                const interval = {
++                    x: (displayed.x - lastSample.x) / dt,
++                    y: (displayed.y - lastSample.y) / dt,
++                    s: (displayed.s - lastSample.s) / dt,
++                };
++                prevPanVel = lastPanVel;
++                lastPanVel = {
++                    x: 0.2 * interval.x + 0.8 * prevPanVel.x,
++                    y: 0.2 * interval.y + 0.8 * prevPanVel.y,
++                    s: 0.2 * interval.s + 0.8 * prevPanVel.s,
++                };
++                movedSamples++;
++            }
++        }
++        lastSample = { t: now, ...displayed };
++    }
++
++    function releaseVelocity(now: number) {
++        if (
++            !lastSample ||
++            now - lastSample.t > 40 ||
++            movedSamples < 2
++        ) {
++            return { x: 0, y: 0, s: 0 };
++        }
++        return {
++            x: 0.25 * lastPanVel.x + 0.75 * prevPanVel.x,
++            y: 0.25 * lastPanVel.y + 0.75 * prevPanVel.y,
++            s: 0.25 * lastPanVel.s + 0.75 * prevPanVel.s,
++        };
++    }
++
++    function resetTracker(now: number, displayed: Model) {
++        lastSample = { t: now, ...displayed };
++        lastPanVel = { x: 0, y: 0, s: 0 };
++        prevPanVel = { x: 0, y: 0, s: 0 };
++        movedSamples = 0;
++    }
++
++    function stagePoint(e: PointerEvent): { x: number; y: number } {
++        const rect = stage.getBoundingClientRect();
++        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
++    }
++
++    function centroid(): { x: number; y: number } {
++        let x = 0;
++        let y = 0;
++        for (const p of pointers.values()) {
++            x += p.x;
++            y += p.y;
++        }
++        return { x: x / pointers.size, y: y / pointers.size };
++    }
++
++    function span(): number {
++        const pts = [...pointers.values()];
++        if (pts.length < 2) {
++            return 0;
++        }
++        return Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y);
++    }
++
++    let pendingTap: {
++        timer: ReturnType<typeof setTimeout>;
++        x: number;
++        pointerType: string;
++    } | null = null;
++    let lastTapUp: { t: number; x: number; y: number } | null = null;
++
++    function clearPendingTap() {
++        if (pendingTap) {
++            clearTimeout(pendingTap.timer);
++            pendingTap = null;
++        }
++    }
++
++    function zoomToPoint(
++        point: { x: number; y: number },
++        targetScale: number,
++        now: number,
++    ) {
++        if (!geom) {
++            return;
++        }
++        const g = geom;
++        const fromShown = shownScale;
++        const u = {
++            x: (point.x - g.fitX - model.x) / fromShown,
++            y: (point.y - g.fitY - model.y) / fromShown,
++        };
++        let target: Model = {
++            x: point.x - g.fitX - u.x * targetScale,
++            y: point.y - g.fitY - u.y * targetScale,
++            s: targetScale,
++        };
++        target = clampResting(g, target);
++        resetTracker(now, { ...model, s: fromShown });
++        settleTo(target, { x: 0, y: 0, s: 0 }, () => {});
++    }
++
++    function toggleZoomAt(
++        point: { x: number; y: number },
++        pointerType: string,
++        now: number,
++    ) {
++        if (!geom || !opts.enabled() || opts.isBusy()) {
++            return;
++        }
++        lastToggleAt = now;
++        const g = geom;
++        if (shownScale > 1.001) {
++            settleTo(clampResting(g, { x: 0, y: 0, s: 1 }), { x: 0, y: 0, s: 0 }, () => {});
++            return;
++        }
++        const target =
++            pointerType === "mouse"
++                ? 2
++                : doubleTapScale(g);
++        zoomToPoint(point, Math.min(target, maxScale(g)), now);
++    }
++
++    function onTapUp(
++        e: { clientX: number; clientY: number; pointerType: string },
++        now: number,
++    ) {
++        const enabledNow = opts.enabled();
++        const isMouse = e.pointerType === "mouse";
++        // Double-tap: second tap within 300ms (and nearby).
++        if (
++            lastTapUp &&
++            now - lastTapUp.t < 300 &&
++            Math.hypot(e.clientX - lastTapUp.x, e.clientY - lastTapUp.y) < 48 &&
++            enabledNow &&
++            !isMouse
++        ) {
++            clearPendingTap();
++            lastTapUp = null;
++            const g = geom;
++            if (g) {
++                const rect = stage.getBoundingClientRect();
++                toggleZoomAt(
++                    { x: e.clientX - rect.left, y: e.clientY - rect.top },
++                    e.pointerType,
++                    now,
++                );
++            }
++            return;
++        }
++        lastTapUp = { t: now, x: e.clientX, y: e.clientY };
++        if (isMouse) {
++            return;
++        }
++        const emitTap = () => {
++            pendingTap = null;
++            opts.onTap?.(e.clientX, e.pointerType);
++        };
++        if (enabledNow && !reduced()) {
++            // Wait for a possible double-tap (Astryx tap behaviour).
++            pendingTap = {
++                timer: setTimeout(emitTap, 300),
++                x: e.clientX,
++                pointerType: e.pointerType,
++            };
++        } else {
++            emitTap();
++        }
++    }
++
++    function onPointerDown(e: PointerEvent) {
++        if (opts.isBusy()) {
++            return;
++        }
++        const now = performance.now();
++        catchFlight(now);
++        const point = stagePoint(e);
++        pointers.set(e.pointerId, {
++            x: point.x,
++            y: point.y,
++            pointerType: e.pointerType,
++        });
++        try {
++            el.setPointerCapture(e.pointerId);
++        } catch {
++            // Synthetic events may not be capturable; tracking via
++            // listeners on the element still works for real ones.
++        }
++        if (!geom) {
++            geom = measure();
++        }
++        if (pointers.size === 1) {
++            resetTracker(now, { ...model, s: shownScale });
++            gesture = {
++                mode: "possible-tap",
++                startPointers: new Map(pointers),
++                startModel: { ...model },
++                startShown: shownScale,
++                pinchStartSpan: 0,
++                pinchAnchor: point,
++                pinchU: { x: 0, y: 0 },
++                pinchBegun: false,
++                downTime: now,
++                downPoint: point,
++                pointerType: e.pointerType,
++                moved: false,
++            };
++        } else if (pointers.size === 2 && gesture) {
++            const c = centroid();
++            gesture.mode = "pinch";
++            gesture.pinchStartSpan = span();
++            gesture.pinchAnchor = c;
++            gesture.pinchBegun = false;
++            gesture.startModel = { ...model };
++            gesture.startShown = shownScale;
++        }
++    }
++
++    function onPointerMove(e: PointerEvent) {
++        if (!pointers.has(e.pointerId) || !gesture || !geom) {
++            return;
++        }
++        const now = performance.now();
++        const point = stagePoint(e);
++        pointers.set(e.pointerId, {
++            x: point.x,
++            y: point.y,
++            pointerType: e.pointerType,
++        });
++        const g = geom;
++        const enabledNow = opts.enabled();
++
++        if (gesture.mode === "pinch" && pointers.size >= 2) {
++            const currentSpan = span();
++            if (!gesture.pinchBegun) {
++                if (Math.abs(currentSpan - gesture.pinchStartSpan) <= 8) {
++                    return;
++                }
++                const sign = currentSpan > gesture.pinchStartSpan ? 1 : -1;
++                gesture.pinchStartSpan = currentSpan - sign * 8;
++                gesture.pinchBegun = true;
++                const anchor = gesture.pinchAnchor;
++                gesture.startModel = { ...model };
++                gesture.startShown = shownScale;
++                gesture.pinchU = {
++                    x: (anchor.x - g.fitX - gesture.startModel.x) /
++                        gesture.startShown,
++                    y: (anchor.y - g.fitY - gesture.startModel.y) /
++                        gesture.startShown,
++                };
++            }
++            if (!enabledNow) {
++                return;
++            }
++            const ratio = currentSpan / gesture.pinchStartSpan;
++            const rawS = gesture.startModel.s * ratio;
++            const shown = overshootScale(rawS, g);
++            const c = centroid();
++            const next: Model = {
++                x: c.x - g.fitX - gesture.pinchU.x * shown,
++                y: c.y - g.fitY - gesture.pinchU.y * shown,
++                s: rawS,
++            };
++            model = { ...next, s: rawS };
++            render(model, shown);
++            trackSample(now, { x: model.x, y: model.y, s: shown });
++            return;
++        }
++
++        if (pointers.size !== 1) {
++            return;
++        }
++        const dx = point.x - gesture.downPoint.x;
++        const dy = point.y - gesture.downPoint.y;
++        const coarsePointer = e.pointerType === "touch" || coarse();
++        const hysteresis = coarsePointer ? 10 : 0;
++        if (gesture.mode === "possible-tap") {
++            if (Math.hypot(dx, dy) <= Math.max(12, hysteresis)) {
++                return;
++            }
++            if (!enabledNow) {
++                gesture.mode = "pan";
++                return;
++            }
++            const fitted = gesture.startShown <= 1.001;
++            if (coarsePointer && fitted && dy > 0 && dy >= Math.abs(dx)) {
++                gesture.mode = "dismiss";
++            } else if (!fitted || dy <= 0 || Math.abs(dx) > dy) {
++                gesture.mode = "pan";
++            } else {
++                gesture.mode = "pan";
++            }
++            gesture.moved = true;
++        }
++        gesture.moved = true;
++        if (!enabledNow) {
++            return;
++        }
++
++        if (gesture.mode === "dismiss") {
++            const travel = Math.max(0, dy);
++            const shrink = Math.max(0, 1 - 4.91e-6 * travel * travel);
++            const m: Model = {
++                x: dx + (g.fitW * (1 - shrink)) / 2,
++                y: dy + (g.fitH * (1 - shrink)) / 2,
++                s: shrink,
++            };
++            model = { x: 0, y: 0, s: 1 };
++            // Render through the same mapping with the shrink model.
++            el.style.transformOrigin = "0 0";
++            el.style.translate = `${g.fitX + m.x - g.fitX * m.s}px ${g.fitY + m.y - g.fitY * m.s}px`;
++            el.style.scale = `${m.s}`;
++            shownScale = m.s;
++            applyDismissChrome(travel);
++            trackSample(now, { x: dx, y: dy, s: m.s });
++            return;
++        }
++
++        // Pan.
++        const raw: Model = {
++            x: gesture.startModel.x + dx,
++            y: gesture.startModel.y + dy,
++            s: gesture.startModel.s,
++        };
++        const shown = overshootScale(raw.s, g);
++        const dragged = applyDragged(g, raw, coarsePointer && !reduced());
++        model = dragged;
++        render(model, shown);
++        trackSample(now, { ...dragged, s: shown });
++    }
++
++    function applyDismissChrome(travel: number) {
++        const chrome = opts.chrome?.();
++        if (!chrome) {
++            return;
++        }
++        const scrimOpacity = Math.max(0, 1 - 1.35e-5 * travel * travel);
++        const barOpacity = Math.min(
++            1,
++            Math.max(0, 1 - 0.00533 * (travel - 17.8)),
++        );
++        if (chrome.scrim) {
++            chrome.scrim.style.opacity = `${0.9 * scrimOpacity}`;
++        }
++        if (chrome.bar) {
++            chrome.bar.style.opacity = `${barOpacity}`;
++        }
++    }
++
++    function clearDismissChrome() {
++        const chrome = opts.chrome?.();
++        if (chrome?.scrim) {
++            chrome.scrim.style.opacity = "";
++        }
++        if (chrome?.bar) {
++            chrome.bar.style.opacity = "";
++        }
++    }
++
++    function endDismiss(now: number, dy: number) {
++        if (!geom) {
++            return;
++        }
++        const g = geom;
++        const vel = releaseVelocity(now);
++        const travel = Math.max(0, dy);
++        const projected = travel + vel.y * 0.499;
++        if (projected > 10 && opts.onDismissCommit) {
++            // Commit: ride the dismiss springs off the bottom
++            // (position spring to below-stage, size spring holds
++            // scale while fading), then remove the viewer. The
++            // caller suppresses the leave travel so it is not
++            // double-animated.
++            const commit = () => {
++                clearDismissChrome();
++                opts.onDismissCommit?.();
++            };
++            // Reconstruct the dismiss render model as the from state.
++            const travelNow = travel;
++            const shrink = Math.max(0, 1 - 4.91e-6 * travelNow * travelNow);
++            const fromModel: Model = {
++                x: (lastSample?.x ?? 0) + (g.fitW * (1 - shrink)) / 2,
++                y: travelNow + (g.fitH * (1 - shrink)) / 2,
++                s: shrink,
++            };
++            const curves = springCurves(
++                fromModel,
++                { x: vel.x, y: vel.y, s: 0 },
++                {
++                    x: fromModel.x,
++                    y: g.stageH - g.fitY,
++                    s: shrink,
++                },
++                SETTLE,
++            );
++            // Size spring (faster pair) for scale, position spring
++            // for translation.
++            curves.s = {
++                kind: "spring",
++                from: shrink,
++                vel: 0,
++                target: shrink,
++                ...SIZE_SPRING,
++                t0: performance.now(),
++            };
++            const chrome = opts.chrome?.();
++            const fadeAnims: Animation[] = [];
++            if (chrome?.scrim) {
++                fadeAnims.push(
++                    chrome.scrim.animate([{ opacity: chrome.scrim.style.opacity || "0.9" }, { opacity: "0" }], {
++                        duration: 210,
++                        easing: "ease-out",
++                        fill: "forwards",
++                    }),
++                );
++            }
++            if (chrome?.bar) {
++                fadeAnims.push(
++                    chrome.bar.animate([{ opacity: chrome.bar.style.opacity || "1" }, { opacity: "0" }], {
++                        duration: 210,
++                        easing: "ease-out",
++                        fill: "forwards",
++                    }),
++                );
++            }
++            const imgFade = el.animate([{ opacity: 1 }, { opacity: 0 }], {
++                duration: 210,
++                easing: "ease-out",
++                fill: "forwards",
++            });
++            fadeAnims.push(imgFade);
++            animateModel(curves, () => {
++                clearDismissChrome();
++                el.style.opacity = "";
++                commit();
++            });
++            return;
++        }
++        // Cancel: spring back to fitted resting from release
++        // velocity, starting at the dismissed presentation.
++        clearDismissChrome();
++        const shrink = Math.max(0, 1 - 4.91e-6 * travel * travel);
++        const fromModel: Model = {
++            x: (lastSample?.x ?? 0) + (g.fitW * (1 - shrink)) / 2,
++            y: travel + (g.fitH * (1 - shrink)) / 2,
++            s: shrink,
++        };
++        settleTo(
++            { x: 0, y: 0, s: 1 },
++            { x: vel.x, y: vel.y, s: vel.s },
++            () => {
++                model = { x: 0, y: 0, s: 1 };
++                shownScale = 1;
++            },
++            fromModel,
++        );
++    }
++
++    function onPointerUp(e: PointerEvent) {
++        const wasTracked = pointers.delete(e.pointerId);
++        if (!wasTracked || !gesture) {
++            return;
++        }
++        const now = performance.now();
++        const g = gesture;
++        const wasPinch = g.mode === "pinch";
++        const wasDismiss = g.mode === "dismiss";
++        const wasPan = g.mode === "pan";
++        const isTapCandidate =
++            g.mode === "possible-tap" &&
++            now - g.downTime < 400 &&
++            Math.hypot(
++                stagePoint(e).x - g.downPoint.x,
++                stagePoint(e).y - g.downPoint.y,
++            ) < 12;
++        gesture = null;
++
++        if (pointers.size > 0) {
++            // One finger lifted from a pinch: the remaining finger
++            // keeps panning from there without a jump.
++            if (wasPinch && pointers.size === 1) {
++                const remaining = [...pointers.values()][0];
++                gesture = {
++                    mode: "pan",
++                    startPointers: new Map(pointers),
++                    startModel: { ...model },
++                    startShown: shownScale,
++                    pinchStartSpan: 0,
++                    pinchAnchor: remaining,
++                    pinchU: { x: 0, y: 0 },
++                    pinchBegun: false,
++                    downTime: now,
++                    downPoint: remaining,
++                    pointerType: remaining.pointerType,
++                    moved: true,
++                };
++                resetTracker(now, { ...model, s: shownScale });
++            }
++            return;
++        }
++
++        if (isTapCandidate) {
++            onTapUp(e, now);
++            return;
++        }
++        if (!geom) {
++            return;
++        }
++        const geo = geom;
++        if (wasDismiss) {
++            const dy = stagePoint(e).y - g.downPoint.y;
++            endDismiss(now, dy);
++            return;
++        }
++        if (!opts.enabled()) {
++            return;
++        }
++        const vel = releaseVelocity(now);
++        const isCoarse = e.pointerType === "touch" || coarse();
++        if (wasPinch) {
++            // Settle overshot scale (or clamp) from pinch velocity.
++            const target = clampResting(geo, { ...model, s: model.s });
++            const shownVel = {
++                x: vel.x,
++                y: vel.y,
++                s: vel.s,
++            };
++            settleTo(
++                target,
++                shownVel,
++                () => {},
++            );
++            return;
++        }
++        if (wasPan) {
++            if (!isCoarse || reduced()) {
++                // Fine pointer (or reduced motion): stop dead at
++                // the clamped display value (already hard-clamped
++                // during drag for fine pointers; rubber-banded
++                // values spring back under reduced motion).
++                const target = clampResting(geo, model);
++                if (
++                    reduced() &&
++                    (model.x !== target.x || model.y !== target.y)
++                ) {
++                    settleTo(target, { x: 0, y: 0, s: 0 }, () => {});
++                } else {
++                    model = target;
++                    render(model, model.s);
++                }
++                return;
++            }
++            coastAfterPan(vel);
++        }
++    }
++
++    function coastAfterPan(vel: { x: number; y: number; s: number }) {
++        if (!geom) {
++            return;
++        }
++        const g = geom;
++        const range = restingRange(g, model.s);
++        const now = performance.now();
++        const t0 = now;
++        const makeAxis = (
++            value: number,
++            v: number,
++            r: { min: number; max: number },
++        ): Curve => {
++            if (r.min === r.max) {
++                return { kind: "static", value: r.min };
++            }
++            if (value < r.min || value > r.max) {
++                // Released past an edge: spring straight back with
++                // release velocity.
++                const target = Math.min(r.max, Math.max(r.min, value));
++                return {
++                    kind: "spring",
++                    from: value,
++                    vel: v,
++                    target,
++                    ...SETTLE,
++                    t0,
++                };
++            }
++            if (v === 0) {
++                return { kind: "static", value };
++            }
++            const rest = value + v / DECAY_LAMBDA;
++            if (rest >= r.min && rest <= r.max) {
++                return { kind: "decay", from: value, vel: v, t0 };
++            }
++            const edge = rest < r.min ? r.min : r.max;
++            const ratio = 1 - (DECAY_LAMBDA * (edge - value)) / v;
++            const edgeT =
++                ratio > 0 && ratio < 1
++                    ? (-Math.log(ratio) / DECAY_LAMBDA) * 1000
++                    : 0;
++            return {
++                kind: "decay",
++                from: value,
++                vel: v,
++                t0,
++                edgeAt: edge,
++                edgeT: edgeT || undefined,
++            };
++        };
++        const curves = {
++            x: makeAxis(model.x, vel.x, range.x),
++            y: makeAxis(model.y, vel.y, range.y),
++            s: { kind: "static", value: model.s } as Curve,
++        };
++        // Decay axes that hit an edge hand their contact velocity
++        // to a bounce spring at the edge. Bake that by converting
++        // such a decay curve into a composite: implemented in
++        // evaluateCurve via edgeAt (value holds at edge after
++        // contact), then we chain a spring onDone. For simplicity
++        // and catch-correctness, convert edge decays to springs
++        // seeded at edge contact *after* the decay phase by
++        // baking with a two-phase curve evaluation in bakeTimes.
++        animateModelWithEdgeHandoff(curves, () => {});
++    }
++
++    // Coast with edge handoff: decay phases bake to edge contact,
++    // then a spring phase settles on the edge. Implemented by
++    // chaining animateModel calls per phase boundary (axes bake
++    // independently but share the WAAPI timeline via offsets).
++    function animateModelWithEdgeHandoff(
++        curves: { x: Curve; y: Curve; s: Curve },
++        onDone: () => void,
++    ) {
++        // Find the earliest edge contact across decay axes.
++        let minEdgeT = Number.POSITIVE_INFINITY;
++        for (const axis of ["x", "y"] as const) {
++            const c = curves[axis];
++            if (c.kind === "decay" && c.edgeT !== undefined) {
++                minEdgeT = Math.min(minEdgeT, c.edgeT);
++            }
++        }
++        if (!Number.isFinite(minEdgeT)) {
++            animateModel(curves, onDone);
++            return;
++        }
++        // Phase 1: decay until the earliest contact, then phase 2
++        // springs from each axis' contact state.
++        const start = performance.now();
++        for (const axis of ["x", "y", "s"] as const) {
++            const c = curves[axis];
++            if (c.kind !== "static") {
++                c.t0 = start;
++            }
++        }
++        const phase1Times = bakeTimes(
++            {
++                x: curves.x,
++                y: curves.y,
++                s: curves.s,
++            },
++            start,
++        ).filter((t) => t <= minEdgeT + 32);
++        if (phase1Times[phase1Times.length - 1] < minEdgeT) {
++            phase1Times.push(minEdgeT);
++        }
++        // Bake phase 1 with evaluation clamped at edge contact.
++        const evalAt = (c: Curve, now: number) => {
++            if (c.kind === "decay" && c.edgeT !== undefined) {
++                const t = (now - c.t0) / 1000;
++                if (t >= c.edgeT / 1000) {
++                    return { value: c.edgeAt ?? c.from, vel: 0 };
++                }
++            }
++            return evaluateCurve(c, now);
++        };
++        activeCurves = curves;
++        const g = geom as Geom;
++        const translateFrames: Keyframe[] = [];
++        const scaleFrames: Keyframe[] = [];
++        const total1 = phase1Times[phase1Times.length - 1];
++        for (const dt of phase1Times) {
++            const now = start + dt;
++            const mx = evalAt(curves.x, now).value;
++            const my = evalAt(curves.y, now).value;
++            const ms = evalAt(curves.s, now).value;
++            translateFrames.push({
++                translate: `${g.fitX + mx - g.fitX * ms}px ${g.fitY + my - g.fitY * ms}px`,
++                offset: total1 ? dt / total1 : 1,
++            });
++            scaleFrames.push({ scale: `${ms}`, offset: total1 ? dt / total1 : 1 });
++        }
++        const a1 = el.animate(translateFrames, {
++            duration: total1,
++            easing: "linear",
++            fill: "forwards",
++        });
++        const a2 = el.animate(scaleFrames, {
++            duration: total1,
++            easing: "linear",
++            fill: "forwards",
++        });
++        animations = [a1, a2];
++        void a1.finished.then(
++            () => {
++                const contact = start + minEdgeT;
++                const phase2: { x: Curve; y: Curve; s: Curve } = {
++                    x: curves.x.kind === "decay" && curves.x.edgeT !== undefined
++                        ? {
++                              kind: "spring",
++                              from: curves.x.edgeAt as number,
++                              vel: decayVelocityAt(curves.x, contact),
++                              target: curves.x.edgeAt as number,
++                              ...SETTLE,
++                              t0: contact,
++                          }
++                        : curves.x,
++                    y: curves.y.kind === "decay" && curves.y.edgeT !== undefined
++                        ? {
++                              kind: "spring",
++                              from: curves.y.edgeAt as number,
++                              vel: decayVelocityAt(curves.y, contact),
++                              target: curves.y.edgeAt as number,
++                              ...SETTLE,
++                              t0: contact,
++                          }
++                        : curves.y,
++                    s: curves.s,
++                };
++                // Axes still decaying continue as decay curves with
++                // rebased t0 at contact.
++                for (const axis of ["x", "y"] as const) {
++                    const c = phase2[axis];
++                    if (c.kind === "decay") {
++                        const v = evaluateCurve(c, contact);
++                        phase2[axis] = {
++                            kind: "decay",
++                            from: v.value,
++                            vel: c.vel * Math.exp(-DECAY_LAMBDA * (minEdgeT / 1000)),
++                            t0: contact,
++                        };
++                    }
++                }
++                // Model at contact for catch-correctness.
++                model = {
++                    x: evalAt(curves.x, contact).value,
++                    y: evalAt(curves.y, contact).value,
++                    s: evalAt(curves.s, contact).value,
++                };
++                animateModel(phase2, onDone);
++            },
++            () => {},
++        );
++    }
++
++    function decayVelocityAt(curve: DecayCurve, now: number): number {
++        const t = (now - curve.t0) / 1000;
++        return curve.vel * Math.exp(-DECAY_LAMBDA * t);
++    }
++
++    let lastToggleAt = 0;
++
++    function onDblClick(e: MouseEvent) {
++        // Touch double-tap already toggled via pointer tracking;
++        // some mobile browsers also fire dblclick -- ignore it.
++        if (performance.now() - lastToggleAt < 400) {
++            return;
++        }
++        if (!opts.enabled() || opts.isBusy()) {
++            return;
++        }
++        if (!geom) {
++            geom = measure();
++        }
++        if (!geom) {
++            return;
++        }
++        const rect = stage.getBoundingClientRect();
++        toggleZoomAt(
++            { x: e.clientX - rect.left, y: e.clientY - rect.top },
++            "mouse",
++            performance.now(),
++        );
++    }
++
++    function onWheel(e: WheelEvent) {
++        if (!opts.enabled() || opts.isBusy() || (!e.ctrlKey && !e.metaKey)) {
++            return;
++        }
++        e.preventDefault();
++        if (!geom) {
++            geom = measure();
++        }
++        if (!geom) {
++            return;
++        }
++        catchFlight(performance.now());
++        const g = geom;
++        const rect = stage.getBoundingClientRect();
++        const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
++        const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
++        const ratio = Math.exp(-delta / 100);
++        const fromShown = shownScale;
++        const u = {
++            x: (point.x - g.fitX - model.x) / fromShown,
++            y: (point.y - g.fitY - model.y) / fromShown,
++        };
++        const rawS = model.s * ratio;
++        const shown = overshootScale(rawS, g);
++        model = {
++            x: point.x - g.fitX - u.x * shown,
++            y: point.y - g.fitY - u.y * shown,
++            s: rawS,
++        };
++        render(model, shown);
++        if (wheelSettleTimer) {
++            clearTimeout(wheelSettleTimer);
++        }
++        wheelSettleTimer = setTimeout(() => {
++            const target = clampResting(g, model);
++            settleTo(target, { x: 0, y: 0, s: 0 }, () => {});
++        }, 180);
++    }
++
++    let wheelSettleTimer: ReturnType<typeof setTimeout> | null = null;
++
++    function onResize() {
++        if (opts.isBusy() || activeCurves) {
++            return;
++        }
++        const prevGeom = geom;
++        const nextGeom = measure();
++        if (!prevGeom || !nextGeom) {
++            geom = nextGeom;
++            return;
++        }
++        // Keep the stage-centre point fixed across the resize.
++        const centreBefore = {
++            x: (prevGeom.stageW / 2 - prevGeom.fitX - model.x) / shownScale,
++            y: (prevGeom.stageH / 2 - prevGeom.fitY - model.y) / shownScale,
++        };
++        geom = nextGeom;
++        model = clampResting(nextGeom, {
++            x: nextGeom.stageW / 2 - nextGeom.fitX - centreBefore.x * model.s,
++            y: nextGeom.stageH / 2 - nextGeom.fitY - centreBefore.y * model.s,
++            s: model.s,
++        });
++        render(model, model.s);
++    }
++
++    const resizeObserver =
++        typeof ResizeObserver !== "undefined"
++            ? new ResizeObserver(() => onResize())
++            : null;
++    resizeObserver?.observe(stage);
++
++    el.addEventListener("pointerdown", onPointerDown);
++    el.addEventListener("pointermove", onPointerMove);
++    el.addEventListener("pointerup", onPointerUp);
++    el.addEventListener("pointercancel", onPointerUp);
++    el.addEventListener("dblclick", onDblClick);
++    el.addEventListener("wheel", onWheel, { passive: false });
++
++    return {
++        dispose() {
++            el.removeEventListener("pointerdown", onPointerDown);
++            el.removeEventListener("pointermove", onPointerMove);
++            el.removeEventListener("pointerup", onPointerUp);
++            el.removeEventListener("pointercancel", onPointerUp);
++            el.removeEventListener("dblclick", onDblClick);
++            el.removeEventListener("wheel", onWheel);
++            resizeObserver?.disconnect();
++            clearPendingTap();
++            if (wheelSettleTimer) {
++                clearTimeout(wheelSettleTimer);
++            }
++            cancelAnimations();
++            clearDismissChrome();
++            el.style.translate = "";
++            el.style.scale = "";
++            el.style.transformOrigin = "";
++            el.style.opacity = "";
++        },
++        reset() {
++            cancelAnimations();
++            clearDismissChrome();
++            model = { x: 0, y: 0, s: 1 };
++            shownScale = 1;
++            geom = measure();
++            pointers.clear();
++            gesture = null;
++            lastSample = null;
++            lastPanVel = { x: 0, y: 0, s: 0 };
++            prevPanVel = { x: 0, y: 0, s: 0 };
++            movedSamples = 0;
++            el.style.translate = "";
++            el.style.scale = "";
++            el.style.opacity = "";
++            if (geom) {
++                model = clampResting(geom, model);
++            }
++        },
++        getScale() {
++            return shownScale;
++        },
++    };
 +}
 diff --git a/client/src/composable.ts b/client/src/composable.ts
 index 8060174..2506ea1 100644
