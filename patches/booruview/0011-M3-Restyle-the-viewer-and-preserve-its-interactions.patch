@@ -1,4 +1,4 @@
-From 0f554063587076aeca777f5935873160f0fc5ce1 Mon Sep 17 00:00:00 2001
+From 7b894e1a326b18dff7af3dcdccad8547f4015374 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -11,15 +11,15 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |  82 ++--
  client/src/components/ProgressiveImage.vue    |  38 +-
  client/src/components/ScreenCover.vue         |   2 +-
- .../components/fullscreen-view/ContentTab.vue | 330 +++++++++++----
+ .../components/fullscreen-view/ContentTab.vue | 353 ++++++++++++----
  .../fullscreen-view/FullscreenView.vue        | 398 +++++++++++++-----
  .../components/fullscreen-view/InfoTab.vue    |  40 +-
  .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
- .../fullscreen-view/shared-element.ts         | 321 ++++++++++++++
+ .../fullscreen-view/shared-element.ts         | 318 ++++++++++++++
  client/src/composable.ts                      |   4 +
  client/src/opening-sample.ts                  |   3 +
  client/src/view-transition.ts                 |  48 +++
- 11 files changed, 1065 insertions(+), 276 deletions(-)
+ 11 files changed, 1079 insertions(+), 282 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
@@ -274,7 +274,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..51495d1 100644
+index abd188a..64d8ea5 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,33 @@
@@ -507,7 +507,7 @@ index abd188a..51495d1 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -90,65 +233,102 @@ onUnmounted(() => {
+@@ -90,65 +233,113 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -576,30 +576,19 @@ index abd188a..51495d1 100644
 +            loop
          />
 -        <div class="fill-container" v-else>
-+
-+        <template v-else>
-             <ProgressiveImage
-+                v-if="store.settings.enablePanZoom"
-                 ref="imgRef"
-                 class="fullscreen-content"
-                 :media="media"
-                 :previewUrls="previewUrls"
+-            <ProgressiveImage
+-                ref="imgRef"
+-                class="fullscreen-content"
+-                :media="media"
+-                :previewUrls="previewUrls"
 -                @mousedown="onImageStationaryClick.mouseDown"
 -                @mouseup="onImageStationaryClick.mouseUp"
-+                :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
-+                :holdSample="openingSample?.id === post.id && openingSample.held"
-+                :width="content.width"
-+                :height="content.height"
-+                :key="post.id"
-             />
+-            />
 -        </div>
 -    </template>
-+            <div
-+                class="fill-container"
-+                v-else
-+                @pointerdown.self="onBackgroundPointerDown"
-+                @pointerup.self="onBackgroundPointerUp"
-+            >
++
++        <template v-else>
++            <div v-if="store.settings.enablePanZoom" class="fullscreen-image-box">
 +                <ProgressiveImage
 +                    ref="imgRef"
 +                    class="fullscreen-content"
@@ -607,7 +596,27 @@ index abd188a..51495d1 100644
 +                    :previewUrls="previewUrls"
 +                    :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
 +                    :holdSample="openingSample?.id === post.id && openingSample.held"
++                    :width="content.width"
++                    :height="content.height"
++                    :key="post.id"
 +                />
++            </div>
++            <div
++                class="fill-container"
++                v-else
++                @pointerdown.self="onBackgroundPointerDown"
++                @pointerup.self="onBackgroundPointerUp"
++            >
++                <div class="fullscreen-image-box">
++                    <ProgressiveImage
++                        ref="imgRef"
++                        class="fullscreen-content"
++                        :media="media"
++                        :previewUrls="previewUrls"
++                        :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
++                        :holdSample="openingSample?.id === post.id && openingSample.held"
++                    />
++                </div>
 +            </div>
 +        </template>
 +    </div>
@@ -640,6 +649,14 @@ index abd188a..51495d1 100644
 +    touch-action: none;
 +}
 +
++/* The FLIP travel animates this wrapper (shared-element.ts); the
++   image and its contain clone inside it always share its rect, so
++   they stay aligned at every frame of the travel. */
++.fullscreen-image-box {
++    position: absolute;
++    inset: 0;
++}
++
 +/* Pin the fullscreen image box to its container: the FLIP travel,
 +   the settled live element, and the sample-to-full-resolution swap
 +   then all share one box, so panzoom never renders a frame against
@@ -652,7 +669,7 @@ index abd188a..51495d1 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +336,12 @@ onUnmounted(() => {
+@@ -156,26 +347,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -1488,31 +1505,34 @@ index 9f464b0..19937aa 100644
      </DropdownMenu>
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..77916b3
+index 0000000..d4edf03
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,321 @@
+@@ -0,0 +1,318 @@
 +import { openingSample } from "@/opening-sample";
 +
 +// Shared-element open/close for the fullscreen viewer, driven by
-+// Vue's built-in <Transition> JS hooks (see App.vue). The destination
-+// image morphs from the grid tile's rect to its fullscreen rect
-+// with WAAPI: it flies with object-fit: cover (like the tile) while
-+// a contain clone crossfades in over the second half of the travel,
-+// since the settled image is contained. One element animates -- no
-+// view-transition snapshots, scene crossfades, or pseudo-element
-+// customisation to fight. Scrim and toolbar fades are plain CSS
-+// transitions keyed off the Transition classes (ContentTab.vue,
-+// FullscreenView.vue).
++// Vue's built-in <Transition> JS hooks (see App.vue). A wrapper box
++// around the destination image (ContentTab.vue) is FLIP-travelled
++// between the grid tile's rect and its fullscreen rect with WAAPI.
++// Inside the travelling box the live image flies with
++// object-fit: cover (like the tile) while a contain clone crossfades
++// over it; because both share the box, they stay aligned at every
++// frame -- unlike a clone pinned at the final rect, which offsets
++// from the still-travelling image during the crossfade. One box
++// animates, no snapshots are captured. Scrim and toolbar fades are
++// plain CSS transitions keyed off the Transition classes
++// (ContentTab.vue, FullscreenView.vue).
 +//
 +// Enter/leave interruption is handled by Vue: a cancelled enter
 +// cleans up via the cancelled hooks below, then leave runs from the
-+// element's current visual rect.
++// box's current visual rect.
 +
 +type FlipState = {
 +    clone?: HTMLElement;
 +    animations: Animation[];
 +    destImg?: HTMLImageElement;
++    box?: HTMLElement;
 +};
 +
 +const states = new WeakMap<Element, FlipState>();
@@ -1542,13 +1562,14 @@ index 0000000..77916b3
 +        animation.cancel();
 +    }
 +    state.clone?.remove();
++    if (state.box) {
++        state.box.style.left = "";
++        state.box.style.top = "";
++        state.box.style.width = "";
++        state.box.style.height = "";
++    }
 +    const img = state.destImg;
 +    if (img) {
-+        img.style.position = "";
-+        img.style.left = "";
-+        img.style.top = "";
-+        img.style.width = "";
-+        img.style.height = "";
 +        img.style.objectFit = "";
 +        img.style.visibility = "";
 +    }
@@ -1602,6 +1623,10 @@ index 0000000..77916b3
 +    return rect.width > 0 && rect.height > 0 ? rect : null;
 +}
 +
++function findBox(viewer: Element): HTMLElement | null {
++    return viewer.querySelector<HTMLElement>(".fullscreen-image-box");
++}
++
 +function findDestImg(viewer: Element): HTMLImageElement | null {
 +    const img = viewer.querySelector<HTMLImageElement>(
 +        "img.fullscreen-content",
@@ -1609,25 +1634,13 @@ index 0000000..77916b3
 +    return img && img.clientWidth > 0 ? img : null;
 +}
 +
-+// Position the destination image (and its contain clone) in
-+// offsetParent coordinates for the flight.
-+function pinImage(
-+    img: HTMLImageElement,
-+    rect: { left: number; top: number; width: number; height: number },
-+) {
-+    img.style.position = "absolute";
-+    img.style.left = `${rect.left}px`;
-+    img.style.top = `${rect.top}px`;
-+    img.style.width = `${rect.width}px`;
-+    img.style.height = `${rect.height}px`;
-+}
++type BoxRect = { left: number; top: number; width: number; height: number };
 +
-+function relativeRect(
-+    img: HTMLImageElement,
-+    rect: DOMRect,
-+): { left: number; top: number; width: number; height: number } {
++// Rect coordinates relative to the box's offsetParent (the content
++// tab / fill container), which is what left/top/width/height use.
++function relativeRect(box: HTMLElement, rect: DOMRect): BoxRect {
 +    const parentRect = (
-+        img.offsetParent as HTMLElement | null
++        box.offsetParent as HTMLElement | null
 +    )?.getBoundingClientRect();
 +    return {
 +        left: rect.left - (parentRect?.left ?? 0),
@@ -1637,20 +1650,45 @@ index 0000000..77916b3
 +    };
 +}
 +
++function pinBox(box: HTMLElement, rect: BoxRect) {
++    box.style.left = `${rect.left}px`;
++    box.style.top = `${rect.top}px`;
++    box.style.width = `${rect.width}px`;
++    box.style.height = `${rect.height}px`;
++}
++
 +function makeContainClone(img: HTMLImageElement): HTMLElement {
 +    const clone = img.cloneNode(false) as HTMLElement;
 +    clone.removeAttribute("id");
++    clone.removeAttribute("class");
++    clone.removeAttribute("style");
 +    clone.setAttribute("aria-hidden", "true");
 +    clone.style.position = "absolute";
-+    clone.style.left = img.style.left;
-+    clone.style.top = img.style.top;
-+    clone.style.width = img.style.width;
-+    clone.style.height = img.style.height;
++    clone.style.inset = "0";
++    clone.style.width = "100%";
++    clone.style.height = "100%";
 +    clone.style.objectFit = "contain";
 +    clone.style.pointerEvents = "none";
 +    clone.style.opacity = "0";
 +    img.parentElement?.append(clone);
 +    return clone;
++}
++
++function boxKeyframes(from: BoxRect, to: BoxRect): Keyframe[] {
++    return [
++        {
++            left: `${from.left}px`,
++            top: `${from.top}px`,
++            width: `${from.width}px`,
++            height: `${from.height}px`,
++        },
++        {
++            left: `${to.left}px`,
++            top: `${to.top}px`,
++            width: `${to.width}px`,
++            height: `${to.height}px`,
++        },
++    ];
 +}
 +
 +export function viewerBeforeEnter(el: Element) {
@@ -1669,12 +1707,13 @@ index 0000000..77916b3
 +export function viewerEnter(el: Element, done: () => void) {
 +    const state = stateFor(el);
 +    const img = state.destImg ?? findDestImg(el);
++    const box = findBox(el);
 +    const finish = () => {
 +        cleanupFlip(el);
 +        releaseSample();
 +        done();
 +    };
-+    if (!img || reducedMotion()) {
++    if (!img || !box || reducedMotion()) {
 +        if (img) {
 +            img.style.visibility = "";
 +        }
@@ -1693,32 +1732,20 @@ index 0000000..77916b3
 +        finish();
 +        return;
 +    }
-+    const finalRect = relativeRect(img, img.getBoundingClientRect());
-+    const startRect = relativeRect(img, tileRect);
-+    pinImage(img, finalRect);
++    const finalRect = relativeRect(box, box.getBoundingClientRect());
++    const startRect = relativeRect(box, tileRect);
++    pinBox(box, finalRect);
 +    img.style.objectFit = "cover";
 +    img.style.visibility = "";
 +    state.destImg = img;
++    state.box = box;
 +    const clone = makeContainClone(img);
 +    state.clone = clone;
 +
-+    const flight = img.animate(
-+        [
-+            {
-+                left: `${startRect.left}px`,
-+                top: `${startRect.top}px`,
-+                width: `${startRect.width}px`,
-+                height: `${startRect.height}px`,
-+            },
-+            {
-+                left: `${finalRect.left}px`,
-+                top: `${finalRect.top}px`,
-+                width: `${finalRect.width}px`,
-+                height: `${finalRect.height}px`,
-+            },
-+        ],
-+        { duration, easing },
-+    );
++    const flight = box.animate(boxKeyframes(startRect, finalRect), {
++        duration,
++        easing,
++    });
 +    const crossfade = clone.animate(
 +        [
 +            { opacity: 0, offset: 0 },
@@ -1742,9 +1769,10 @@ index 0000000..77916b3
 +    cleanupFlip(el);
 +    const state = stateFor(el);
 +    const img = findDestImg(el);
-+    const tileRect = img ? findTileRect(el) : null;
++    const box = findBox(el);
++    const tileRect = img && box ? findTileRect(el) : null;
 +    const { duration, easing, standardEasing } = motionTokens(el);
-+    if (!img || !tileRect || reducedMotion() || duration <= 0) {
++    if (!img || !box || !tileRect || reducedMotion() || duration <= 0) {
 +        // No shared-element target: fade the whole viewer out. The
 +        // scrim/toolbar CSS leave transitions run alongside.
 +        const fade = (el as HTMLElement).animate(
@@ -1755,37 +1783,25 @@ index 0000000..77916b3
 +        void fade.finished.then(done, done);
 +        return;
 +    }
-+    // Morph from the image's current visual rect (zoom included)
-+    // back into the tile; panzoom's transform is dropped, as the
-+    // viewer is going away.
-+    const currentRect = relativeRect(img, img.getBoundingClientRect());
-+    const startRect = relativeRect(img, img.getBoundingClientRect());
++    // Morph from the box's current visual rect back into the tile.
++    // Panzoom's transform on the image is dropped (it is inside the
++    // travelling box, and the viewer is going away), so the flight
++    // starts from the unzoomed settled presentation.
++    const startRect = relativeRect(box, box.getBoundingClientRect());
 +    img.style.transform = "";
-+    pinImage(img, currentRect);
++    pinBox(box, startRect);
 +    img.style.objectFit = "cover";
 +    state.destImg = img;
++    state.box = box;
 +    const clone = makeContainClone(img);
 +    clone.style.opacity = "1";
 +    state.clone = clone;
-+    const targetRect = relativeRect(img, tileRect);
++    const targetRect = relativeRect(box, tileRect);
 +
-+    const flight = img.animate(
-+        [
-+            {
-+                left: `${startRect.left}px`,
-+                top: `${startRect.top}px`,
-+                width: `${startRect.width}px`,
-+                height: `${startRect.height}px`,
-+            },
-+            {
-+                left: `${targetRect.left}px`,
-+                top: `${targetRect.top}px`,
-+                width: `${targetRect.width}px`,
-+                height: `${targetRect.height}px`,
-+            },
-+        ],
-+        { duration, easing },
-+    );
++    const flight = box.animate(boxKeyframes(startRect, targetRect), {
++        duration,
++        easing,
++    });
 +    const crossfade = clone.animate(
 +        [
 +            { opacity: 1, offset: 0 },
@@ -1796,13 +1812,11 @@ index 0000000..77916b3
 +        { duration, easing: standardEasing },
 +    );
 +    state.animations.push(flight, crossfade);
-+    void flight.finished.then(() => {
++    const finish = () => {
 +        cleanupFlip(el);
 +        done();
-+    }, () => {
-+        cleanupFlip(el);
-+        done();
-+    });
++    };
++    void flight.finished.then(finish, finish);
 +}
 +
 +export function viewerEnterCancelled(el: Element) {
