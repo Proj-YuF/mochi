@@ -152,3 +152,108 @@ Built with Material Web dialogs and GB selectable list item action components us
 - **Text before spoiler:** `Tags may be controversial or extreme. Be warned.`
 - **Spoiler label:** `Show excluded tags` (reveals only the controversial preset's tag names)
 - **Action:** `OK` (returns to parent dialog with draft preserved and restores focus to the invoker)
+
+---
+
+## 7. Post-mortem: blank live site after the rebase (2026-12-14)
+
+### Summary
+
+After the Booruview rebase push (`9c156d0`), https://mochi.yuri.foundation/
+served a blank white page. The deployed JavaScript bundle contained raw
+TypeScript decorator syntax (`@H({…})`) that browsers reject with
+`SyntaxError: Invalid or unexpected token`, so the app never mounted.
+Restoring one deleted configuration file fixed it (`bcabdfc`). The site
+was down from the rebase deploy until the fix deploy, roughly half an
+hour including investigation.
+
+### Timeline (UTC, 2026-12-14)
+
+- ~01:41 — Rebase and slimming complete; verification builds and tests pass.
+- ~01:5x — `9c156d0` pushed; Cloudflare Pages deploys it automatically.
+- ~02:05 — Asked to check the live site, I confirmed HTTP 200, asset
+  loads, a matching CSP hash, and a 200 from `/api/version`. All of
+  that was true, and none of it meant the app ran.
+- ~02:10 — Headless Chromium screenshot: blank page. Console:
+  `Uncaught SyntaxError: Invalid or unexpected token` in the main
+  bundle at line 59, plus a pre-existing CSP warning about Cloudflare
+  Rocket Loader's own inline bootstrap script (unrelated noise).
+- ~02:11 — Local rebuild from the pushed commit reproduced the syntax
+  error. Parsing the bundle pinpointed `Unexpected character '@'`
+  inside a vendored Lit class: decorators had passed through the
+  bundler untransformed.
+- ~02:12 — Fix verified locally: bundle parses as a module, and a
+  headless render of the local build mounts the app.
+- ~02:13 — Fix pushed (`bcabdfc`). The first post-deploy check hit a
+  stale edge serving the previous HTML/bundle pair, which looked
+  identical to the breakage; the next check showed the new version
+  (`mochi-version.json`) and the new bundle, rendering correctly.
+
+### Root cause
+
+The slimming audit deleted `client/src/material-web/tsconfig.json`,
+reasoning that no tsconfig references it and the vendored files carry
+`// @ts-nocheck`. Both facts are true for type-checking and irrelevant
+for transpilation: vite/rolldown (esbuild) discovers the nearest
+`tsconfig.json` per source file and reads `experimentalDecorators`
+(and `useDefineForClassFields`) from it. The vendored `@material/web`
+Lit components rely on that file to compile legacy decorators.
+Without it, rolldown emitted the decorator syntax verbatim. The build
+still succeeded because the bundler transforms inputs without
+re-parsing its own output, and `vue-tsc` was unaffected
+(`@ts-nocheck`).
+
+### Why verification missed it
+
+1. **Builds validate inputs, not outputs.** Nothing in the pipeline
+   parse-checked the emitted bundle as a browser module.
+2. **Tests never executed the affected code.** The jsdom suite mocks
+   the material-web entry points, and 25–26 test files already fail
+   at import on pristine upstream (top-level `localStorage` access in
+   `store.ts`), which normalized file-level failures and hid signal.
+   The one suite that imports `main.ts` mocks the icon module.
+3. **No render check before pushing.** I noted the view-transition
+   fixes were build-verified only, but did not generalize that caveat
+   to the deployment as a whole, and did not render the built site
+   before pushing a deploy-triggering commit.
+
+Two other defects in the same rebase were caught by the pipeline and
+are worth contrasting: a stray `"` merged into a stylesheet (Sass
+error) and an unreachable-looking guard whose removal broke
+`vue-tsc` narrowing. Both failed loudly at build time. This one was
+silent precisely because every check ran on the input side.
+
+### Fix
+
+Restore `client/src/material-web/tsconfig.json` byte-identical to the
+original (blob `f5b81c2`) inside patch 0004, re-export the queue, and
+push. The resulting bundle parses cleanly (`node --check` on an `.mjs`
+copy, and an acorn parse) and renders logged-out home content with
+the Paper/Soft theme.
+
+### Lessons and preventive actions
+
+- **Never delete a configuration file on reference-grep evidence
+  alone.** Bundlers and compilers discover per-directory config
+  (`tsconfig.json`, Babel, Sass load paths, browserslist) that no
+  import graph mentions. Treat unknown-purpose config as load-bearing
+  until a build *and* a runtime render prove otherwise.
+- **Parse-check the emitted bundle** as an ES module after every
+  build that touches vendoring or transforms (e.g. `node --check` on
+  an `.mjs` copy). A bundler exit code is not evidence the output is
+  valid JavaScript for a browser.
+- **Render before deploy.** Screenshot the built site headlessly and
+  check the console before pushing anything that triggers a deploy.
+  HTTP 200 plus asset 200s plus API 200s are compatible with a blank
+  page.
+- **Compare test failures to baseline, but also ask what executed.**
+  Matching the pristine-upstream failure count showed no regression
+  in runnable tests; it did not show that the vendored components
+  ever ran.
+- **Verify deploys by asset, not version alone.** Edge caches can
+  serve the previous HTML/bundle pair after `mochi-version.json`
+  flips; check which bundle the served HTML references.
+- The Rocket Loader inline-script CSP console warning is pre-existing
+  and benign here (Cloudflare injects that script; the app bundle
+  itself is trusted via `strict-dynamic`). It was a red herring
+  during diagnosis.
