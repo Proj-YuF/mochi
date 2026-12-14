@@ -1,4 +1,4 @@
-From c5675e1f8c665f9db5132b67d59a528cdaa345a9 Mon Sep 17 00:00:00 2001
+From 6578b292f64e6a0b7417cefddf65b7f1974b8369 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -8,24 +8,22 @@ media gestures, favorites and opening transitions.
 
 Assisted-By: OpenAI, Meta, DeepSeek
 ---
- client/src/components/PostContent.vue         | 112 ++++-
- client/src/components/ProgressiveImage.vue    |  61 ++-
+ client/src/components/PostContent.vue         | 117 ++++-
+ client/src/components/ProgressiveImage.vue    |  38 +-
  client/src/components/ScreenCover.vue         |   2 +-
- client/src/components/fade-image.ts           |  51 ++
- .../components/fullscreen-view/ContentTab.vue | 397 ++++++++++++----
- .../fullscreen-view/FullscreenView.vue        | 441 +++++++++++++-----
+ .../components/fullscreen-view/ContentTab.vue | 482 +++++++++++++++---
+ .../fullscreen-view/FullscreenView.vue        | 444 +++++++++++-----
  .../components/fullscreen-view/InfoTab.vue    |  40 +-
- .../fullscreen-view/ViewSourceButton.vue      |  75 +--
+ .../fullscreen-view/ViewSourceButton.vue      |  75 ++-
  client/src/composable.ts                      |   4 +
  client/src/opening-sample.ts                  |   3 +
- client/src/view-transition.ts                 |  27 ++
- 11 files changed, 932 insertions(+), 281 deletions(-)
- create mode 100644 client/src/components/fade-image.ts
+ client/src/view-transition.ts                 |  48 ++
+ 10 files changed, 973 insertions(+), 280 deletions(-)
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..c4bc31e 100644
+index 584571a..1b9fafe 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,10 @@
@@ -43,7 +41,7 @@ index 584571a..c4bc31e 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -43,6 +42,52 @@ const media = computed(() => [
+@@ -43,6 +42,57 @@ const media = computed(() => [
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
@@ -85,18 +83,23 @@ index 584571a..c4bc31e 100644
 +        scope.classList.add("opening-post");
 +        await nextTick();
 +    });
-+    void transition?.finished
-+        .finally(() => {
-+            scope.classList.remove("opening-post");
-+            if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
-+        })
-+        .catch(() => {});
++    const cleanup = () => {
++        scope.classList.remove("opening-post");
++        if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
++    };
++    if (transition) {
++        void transition.finished.finally(cleanup).catch(() => {});
++    } else {
++        // Transition skipped (busy scope or unsupported): the update
++        // already ran without animation, so clean up right away.
++        cleanup();
++    }
 +}
 +
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -79,35 +124,55 @@ onUnmounted(() => {
+@@ -79,35 +129,55 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -164,7 +167,7 @@ index 584571a..c4bc31e 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -129,14 +194,13 @@ onUnmounted(() => {
+@@ -129,14 +199,13 @@ onUnmounted(() => {
      opacity: 0.5;
      border-radius: 9999px;
      padding: 0.5em 0.5em;
@@ -182,7 +185,7 @@ index 584571a..c4bc31e 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -148,21 +212,19 @@ onUnmounted(() => {
+@@ -148,21 +217,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
@@ -208,22 +211,10 @@ index 584571a..c4bc31e 100644
      top: 50%;
      transform: translateX(-50%) translateY(-50%);
 diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
-index f6b50b0..f4db627 100644
+index f6b50b0..2bd8ab1 100644
 --- a/client/src/components/ProgressiveImage.vue
 +++ b/client/src/components/ProgressiveImage.vue
-@@ -5,9 +5,10 @@
-     When the high res loads it seamlessly swaps it out
- */
- 
--import { computed, ref, useTemplateRef, watch } from "vue";
-+import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
- import { useFilterMediaURLs } from "@/composable";
- import store from "@/store";
-+import { fadeImageFallback } from "@/components/fade-image";
- 
- defineOptions({ inheritAttrs: false });
- 
-@@ -15,6 +16,8 @@ const img = useTemplateRef("img");
+@@ -15,6 +15,8 @@ const img = useTemplateRef("img");
  const props = defineProps<{
      media: { url: string; width: number; height: number }[];
      previewUrls: string[];
@@ -232,7 +223,7 @@ index f6b50b0..f4db627 100644
  }>();
  
  const loaded = ref(false);
-@@ -39,17 +42,42 @@ const previewUrl = computed(
+@@ -39,17 +41,29 @@ const previewUrl = computed(
  );
  
  const src = computed(() => {
@@ -249,23 +240,10 @@ index f6b50b0..f4db627 100644
      return previewUrl.value || fullUrl.value;
  });
  
-+let stopFade: (() => void) | undefined;
-+onUnmounted(() => stopFade?.());
-+watch(src, (next, previous) => {
-+    if (!props.openingSample || !previous || next === previous || !loaded.value) return;
-+    const scope = img.value?.parentElement;
-+    stopFade?.();
-+    if (!scope || window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) return;
-+    if (!("startViewTransition" in scope)) {
-+        if (img.value) stopFade = fadeImageFallback(img.value);
-+        return;
-+    }
-+    scope.classList.add("progressive-image-fading");
-+    const transition = (scope as HTMLElement & { startViewTransition: Document["startViewTransition"] })
-+        .startViewTransition(() => nextTick());
-+    void transition.ready.catch(() => {});
-+    void transition.finished.finally(() => scope.classList.remove("progressive-image-fading")).catch(() => {});
-+}, { flush: "sync" });
++// No crossfade for the sample-to-full swap: the fullscreen image box
++// is pinned (see ContentTab.vue), so swapping sources is seamless
++// and a second view transition here only adds jank right after the
++// shared-element travel (and can collide with it).
 +
  const showPreload = computed(
      () =>
@@ -277,7 +255,7 @@ index f6b50b0..f4db627 100644
  );
  
  const urlKey = computed(
-@@ -73,8 +101,21 @@ function onVisibleError(e: Event) {
+@@ -73,8 +87,21 @@ function onVisibleError(e: Event) {
      }
  }
  
@@ -301,7 +279,7 @@ index f6b50b0..f4db627 100644
  }
  
  defineExpose({ img });
-@@ -105,7 +146,7 @@ defineExpose({ img });
+@@ -105,7 +132,7 @@ defineExpose({ img });
          v-if="!loaded && showPreload"
          class="progressive-image-preload"
          :src="fullUrl"
@@ -310,18 +288,11 @@ index f6b50b0..f4db627 100644
          @error="onPreloadError"
          style="display: none"
      />
-@@ -120,3 +161,11 @@ img {
+@@ -120,3 +147,4 @@ img {
      object-fit: fill;
  }
  </style>
 +
-+<style>
-+.progressive-image-fading::view-transition-old(root),
-+.progressive-image-fading::view-transition-new(root) {
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-spatial-spring);
-+}
-+</style>
 diff --git a/client/src/components/ScreenCover.vue b/client/src/components/ScreenCover.vue
 index 0a9f084..5828f33 100644
 --- a/client/src/components/ScreenCover.vue
@@ -335,65 +306,8 @@ index 0a9f084..5828f33 100644
      opacity: 0.9;
  
      &.blackout {
-diff --git a/client/src/components/fade-image.ts b/client/src/components/fade-image.ts
-new file mode 100644
-index 0000000..8263a9b
---- /dev/null
-+++ b/client/src/components/fade-image.ts
-@@ -0,0 +1,51 @@
-+/** Fade a decoded image over its previous pixels without moving the pan/zoom target. */
-+export function fadeImageFallback(image: HTMLImageElement): () => void {
-+    const parent = image.offsetParent as HTMLElement | null;
-+    if (!parent || typeof image.animate !== "function") return () => {};
-+    const sample = image.cloneNode(false) as HTMLImageElement;
-+    sample.removeAttribute("id");
-+    sample.removeAttribute("class");
-+    sample.setAttribute("aria-hidden", "true");
-+    sample.removeAttribute("srcset");
-+    sample.src = image.currentSrc || image.src;
-+    sample.style.cssText = "position:absolute;z-index:3;pointer-events:none;object-fit:fill;";
-+
-+    const align = () => {
-+        sample.style.left = `${image.offsetLeft}px`;
-+        sample.style.top = `${image.offsetTop}px`;
-+        sample.style.width = `${image.offsetWidth}px`;
-+        sample.style.height = `${image.offsetHeight}px`;
-+        sample.style.transform = image.style.transform;
-+        sample.style.transformOrigin = image.style.transformOrigin;
-+    };
-+    align();
-+    parent.append(sample);
-+    const mutation = new MutationObserver(align);
-+    mutation.observe(image, { attributes: true, attributeFilter: ["style"] });
-+    const resize = typeof ResizeObserver === "undefined" ? null : new ResizeObserver(align);
-+    resize?.observe(image);
-+    let animation: Animation | undefined;
-+    let frame = 0;
-+    const cleanup = () => {
-+        cancelAnimationFrame(frame);
-+        mutation.disconnect();
-+        resize?.disconnect();
-+        animation?.cancel();
-+        sample.remove();
-+    };
-+    const tokens = getComputedStyle(image);
-+    const durationToken = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial-duration").trim();
-+    const duration = parseFloat(durationToken) * (durationToken.endsWith("ms") ? 1 : 1000);
-+    const easing = tokens.getPropertyValue("--md-sys-motion-spring-default-spatial").trim();
-+    if (!Number.isFinite(duration) || !easing) {
-+        cleanup();
-+        return cleanup;
-+    }
-+    // Vue replaces the image source before the next frame.
-+    frame = requestAnimationFrame(() => {
-+        if (!sample.isConnected) return;
-+        animation = sample.animate([{ opacity: 1 }, { opacity: 0 }], { duration, easing });
-+        void animation.finished.then(cleanup, cleanup);
-+    });
-+    return cleanup;
-+}
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..dce0f97 100644
+index abd188a..600bb30 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,33 @@
@@ -530,7 +444,8 @@ index abd188a..dce0f97 100644
 +        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10
 +    ) {
 +        emit("dismiss");
-+    }
+     }
+-});
 +}
 +
 +function onImageTouchMove(e: TouchEvent) {
@@ -557,8 +472,7 @@ index abd188a..dce0f97 100644
 +        e.changedTouches.length !== 1
 +    ) {
 +        return;
-     }
--});
++    }
 +
 +    const x = e.changedTouches[0].clientX;
 +    if (x < window.innerWidth / 2) {
@@ -626,7 +540,7 @@ index abd188a..dce0f97 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -90,65 +233,169 @@ onUnmounted(() => {
+@@ -90,65 +233,254 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -737,8 +651,39 @@ index abd188a..dce0f97 100644
 +    view-transition-name: opened-post;
 +}
 +
-+.app:is(.opening-post, .closing-post)::view-transition-group(root) {
++.app:is(.opening-post, .closing-post) .screen-cover {
++    view-transition-name: opened-post-scrim;
++}
++
++/* No scene crossfade: the root snapshots stay fully opaque and only
++   the named layers animate (scrim fade, shared image travel,
++   toolbar fade), so nothing muddies or double-fades behind the
++   morph. Longhand animation properties only -- var() references in
++   the animation shorthand are unreliable in some engines. */
++.app:is(.opening-post, .closing-post)::view-transition-group(root),
++.app:is(.opening-post, .closing-post)::view-transition-old(root),
++.app:is(.opening-post, .closing-post)::view-transition-new(root) {
 +    animation: none;
++}
++
++.app:is(.opening-post, .closing-post)::view-transition-group(opened-post-scrim) {
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    z-index: 0;
++}
++
++.app.opening-post::view-transition-new(opened-post-scrim) {
++    animation-name: scrim-fade-in;
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
++}
++
++.app.closing-post::view-transition-old(opened-post-scrim) {
++    animation-name: scrim-fade-out;
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
 +}
 +
 +/* The shared image travels below the toolbar's own named group, so
@@ -750,6 +695,24 @@ index abd188a..dce0f97 100644
 +    z-index: 1;
 +}
 +
++/* The tile snapshot is cover-cropped and the fullscreen snapshot is
++   contained, so the group's default full-duration crossfade between
++   them ghosts badly. Concentrate the swap into the middle of the
++   travel, where the morphing box is already near its final aspect. */
++.app:is(.opening-post, .closing-post)::view-transition-old(opened-post) {
++    animation-name: image-snapshot-out;
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
++}
++
++.app:is(.opening-post, .closing-post)::view-transition-new(opened-post) {
++    animation-name: image-snapshot-in;
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
++}
++
 +.app:is(.opening-post, .closing-post)::view-transition-group(opened-post-toolbar) {
 +    z-index: 2;
 +}
@@ -759,25 +722,61 @@ index abd188a..dce0f97 100644
 +}
 +
 +.app.opening-post::view-transition-new(opened-post-toolbar) {
-+    animation: toolbar-fade-in var(--md-sys-motion-duration-long2)
-+        var(--md-sys-motion-easing-standard) both;
++    animation-name: toolbar-fade-in;
++    animation-duration: var(--md-sys-motion-duration-long2);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
 +}
 +
 +.app.closing-post::view-transition-old(opened-post-toolbar) {
-+    animation: toolbar-fade-out var(--md-sys-motion-duration-short4)
-+        var(--md-sys-motion-easing-standard) both;
++    animation-name: toolbar-fade-out;
++    animation-duration: var(--md-sys-motion-duration-short4);
++    animation-timing-function: var(--md-sys-motion-easing-standard);
++    animation-fill-mode: both;
 +}
 +
 +.app.closing-post::view-transition-new(opened-post-toolbar) {
 +    opacity: 0;
 +}
 +
-+/* Crossfade the whole scene (including the viewer's scrim) in sync
-+   with the shared-image travel instead of the UA's shorter fade. */
-+.app:is(.opening-post, .closing-post)::view-transition-old(root),
-+.app:is(.opening-post, .closing-post)::view-transition-new(root) {
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
++@keyframes image-snapshot-out {
++    0%,
++    35% {
++        opacity: 1;
++    }
++    65%,
++    100% {
++        opacity: 0;
++    }
++}
++
++@keyframes image-snapshot-in {
++    0%,
++    35% {
++        opacity: 0;
++    }
++    65%,
++    100% {
++        opacity: 1;
++    }
++}
++
++@keyframes scrim-fade-in {
++    from {
++        opacity: 0;
++    }
++    to {
++        opacity: 1;
++    }
++}
++
++@keyframes scrim-fade-out {
++    from {
++        opacity: 1;
++    }
++    to {
++        opacity: 0;
++    }
 +}
 +
 +@keyframes toolbar-fade-in {
@@ -838,7 +837,7 @@ index abd188a..dce0f97 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +403,12 @@ onUnmounted(() => {
+@@ -156,26 +488,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -870,7 +869,7 @@ index abd188a..dce0f97 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..5d7de52 100644
+index 3341518..bb4ea64 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,23 +1,16 @@
@@ -900,7 +899,7 @@ index 3341518..5d7de52 100644
  import ScreenCover from "../ScreenCover.vue";
  import ContentTab from "./ContentTab.vue";
  import InfoTab from "./InfoTab.vue";
-@@ -39,70 +32,138 @@ const post = computed(() => viewPosts.value[postIndex]);
+@@ -39,70 +32,141 @@ const post = computed(() => viewPosts.value[postIndex]);
  
  const currentTab = ref<Tab>("content");
  const favAnimation = ref(false);
@@ -1022,13 +1021,16 @@ index 3341518..5d7de52 100644
 +            await nextTick();
 +        },
 +    );
-+    void transition?.finished
-+        .finally(() => {
-+            scope.classList.remove("closing-post");
-+            tile.style.viewTransitionName = "";
-+            closing = false;
-+        })
-+        .catch(() => {});
++    const cleanup = () => {
++        scope.classList.remove("closing-post");
++        tile.style.viewTransitionName = "";
++        closing = false;
++    };
++    if (transition) {
++        void transition.finished.finally(cleanup).catch(() => {});
++    } else {
++        cleanup();
++    }
  }
  
 +// Close immediately if the viewed post becomes excluded (for example
@@ -1089,7 +1091,7 @@ index 3341518..5d7de52 100644
      let caught = false;
  
      if (e.key === "Escape") {
-@@ -136,7 +197,27 @@ const tabClasses = computed(() => {
+@@ -136,7 +200,27 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -1118,7 +1120,7 @@ index 3341518..5d7de52 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +231,14 @@ async function showNextPost() {
+@@ -150,7 +234,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1134,7 +1136,7 @@ index 3341518..5d7de52 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +257,12 @@ async function showPrevPost() {
+@@ -169,7 +260,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1148,7 +1150,7 @@ index 3341518..5d7de52 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +272,87 @@ async function showPrevPost() {
+@@ -179,21 +275,87 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1241,7 +1243,7 @@ index 3341518..5d7de52 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -235,22 +394,24 @@ onUnmounted(() => {
+@@ -235,22 +397,24 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1269,7 +1271,7 @@ index 3341518..5d7de52 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +423,32 @@ onUnmounted(() => {
+@@ -262,22 +426,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1304,7 +1306,7 @@ index 3341518..5d7de52 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +456,30 @@ onUnmounted(() => {
+@@ -285,14 +459,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1339,7 +1341,7 @@ index 3341518..5d7de52 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +487,44 @@ onUnmounted(() => {
+@@ -300,29 +490,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1387,7 +1389,7 @@ index 3341518..5d7de52 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +535,7 @@ onUnmounted(() => {
+@@ -333,6 +538,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1395,7 +1397,7 @@ index 3341518..5d7de52 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +552,7 @@ onUnmounted(() => {
+@@ -349,6 +555,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1403,7 +1405,7 @@ index 3341518..5d7de52 100644
  }
  
  .tab {
-@@ -363,52 +567,52 @@ onUnmounted(() => {
+@@ -363,52 +570,52 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1489,7 +1491,7 @@ index 3341518..5d7de52 100644
  }
  
  @keyframes fav-thump {
-@@ -424,20 +628,17 @@ onUnmounted(() => {
+@@ -424,20 +631,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1740,15 +1742,17 @@ index 0000000..e0c2ade
 +export const openingSample = shallowRef<{ id: number; url: string; held: boolean } | null>(null);
 diff --git a/client/src/view-transition.ts b/client/src/view-transition.ts
 new file mode 100644
-index 0000000..d367391
+index 0000000..5aa3175
 --- /dev/null
 +++ b/client/src/view-transition.ts
-@@ -0,0 +1,27 @@
+@@ -0,0 +1,48 @@
 +import { nextTick } from "vue";
 +
 +type TransitionScope = Element & {
 +    startViewTransition?: Document["startViewTransition"];
 +};
++
++const activeScopes = new WeakSet<object>();
 +
 +export function runViewTransition(
 +    scope: TransitionScope | Document | null,
@@ -1762,13 +1766,32 @@ index 0000000..d367391
 +        return;
 +    }
 +
-+    const transition = scope.startViewTransition(async () => {
-+        await update();
-+        await nextTick();
-+    });
++    // A transition is already running on this scope (for example a
++    // rapid close during the opening travel): applying the update
++    // without animation beats throwing InvalidStateError and
++    // stranding the caller between states.
++    if (activeScopes.has(scope)) {
++        void update();
++        return;
++    }
++
++    let transition: ViewTransition;
++    try {
++        transition = scope.startViewTransition(async () => {
++            await update();
++            await nextTick();
++        });
++    } catch {
++        void update();
++        return;
++    }
++    activeScopes.add(scope);
++    const settled = () => {
++        activeScopes.delete(scope);
++    };
 +    // Rapid input can supersede a transition before it captures its snapshots.
 +    void transition.ready.catch(() => {});
-+    void transition.finished.catch(() => {});
++    void transition.finished.then(settled, settled);
 +    return transition;
 +}
 -- 
