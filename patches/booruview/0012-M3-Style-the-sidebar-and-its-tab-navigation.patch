@@ -1,4 +1,4 @@
-From 8f9d0a4858a8709174e16a8d9b2a8cefc7807bc1 Mon Sep 17 00:00:00 2001
+From 25fb9dad491e3ce24ecde63018b5f28c44a95fe8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -8,25 +8,27 @@ the Material surfaces.
 
 Assisted-By: OpenAI, Xiaomi
 ---
- client/src/components/sidebar/Sidebar.vue     | 188 +++++++---
+ client/src/components/sidebar/Sidebar.vue     | 297 +++++++++++----
  .../sidebar/footer/SidebarFooter.vue          | 343 +++++++++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 147 ++++++--
+ .../components/sidebar/main/SidebarMain.vue   | 149 ++++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 5 files changed, 615 insertions(+), 136 deletions(-)
+ 5 files changed, 699 insertions(+), 163 deletions(-)
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..839f98c 100644
+index 3a9be0f..90f98ed 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,36 +1,59 @@
+@@ -1,10 +1,48 @@
  <script setup lang="ts">
-+import { nextTick, useTemplateRef } from "vue";
++import { computed, nextTick } from "vue";
++import { useRoute, useRouter } from "vue-router";
++import "@/material-web/labs/gb/components/button/md-gb-button";
++import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
 +import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
 +import "@/material-web/labs/gb/styles/icon/md-gb-icon";
-+import { runViewTransition } from "@/view-transition";
  import store from "@/store";
 -import IconHeart from "~icons/bi/heart";
 -import IconList from "~icons/bi/list";
@@ -34,25 +36,44 @@ index 3a9be0f..839f98c 100644
  import SidebarFooter from "./footer/SidebarFooter.vue";
  import SidebarMain from "./main/SidebarMain.vue";
 +
-+const sidebar = useTemplateRef("sidebar");
++const route = useRoute();
++const router = useRouter();
++const searchActive = computed(
++    () => route.name === "search" || route.name === "landing",
++);
++const favoritesActive = computed(() => route.name === "favorites");
++
 +function toggleSidebar(event: MouseEvent) {
-+    const toggle =
-+        event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
-+    runViewTransition(sidebar.value, async () => {
-+        store.settings.sidebarClosed = !store.settings.sidebarClosed;
-+        store.saveSettings();
-+        if (event.detail === 0) {
-+            await nextTick();
-+            toggle.focus();
-+        }
-+    });
++    store.settings.sidebarClosed = !store.settings.sidebarClosed;
++    store.saveSettings();
++    if (event.detail === 0) {
++        const toggle =
++            event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
++        void nextTick(() => toggle.focus());
++    }
++}
++
++function closeSidebar() {
++    store.settings.sidebarClosed = true;
++    store.saveSettings();
++}
++
++function goSearch() {
++    void router.push(store.lastSearchRoute || { name: "landing" });
++}
++
++function goFavorites() {
++    void router.push(
++        store.routes.favorites.lastRoute || {
++            name: "favorites",
++            params: { page: "1" },
++        },
++    );
 +}
  </script>
  
  <template>
-     <header
-+        ref="sidebar"
-         class="sidebar-container"
+@@ -13,44 +51,69 @@ import SidebarMain from "./main/SidebarMain.vue";
          :class="{ closed: store.settings.sidebarClosed }"
      >
          <div class="buttons">
@@ -86,55 +107,89 @@ index 3a9be0f..839f98c 100644
 -                <button class="btn-sidebar btn-nav" title="view search results">
 -                    <IconSearch class="bi" />
 -                </button>
-+            <RouterLink
-+                :to="store.lastSearchRoute || { name: 'landing' }"
-+                class="btn-sidebar btn-nav"
-+                aria-label="View search results"
-+                title="View search results"
-+            >
-+                <md-gb-icon class="ui-icon" aria-hidden="true"
-+                    >search</md-gb-icon
-+                >
-             </RouterLink>
-             <RouterLink
-                 :to="
-@@ -39,18 +62,21 @@ import SidebarMain from "./main/SidebarMain.vue";
-                         params: { page: '1' },
-                     }
-                 "
-+                class="btn-sidebar btn-nav"
-+                aria-label="View favorites"
-+                title="View favorites"
+-            </RouterLink>
+-            <RouterLink
+-                :to="
+-                    store.routes.favorites.lastRoute || {
+-                        name: 'favorites',
+-                        params: { page: '1' },
+-                    }
+-                "
++            <md-gb-button-group
++                class="nav-button-group"
++                variant="connected"
++                selection="single"
++                required
++                aria-label="Primary"
              >
 -                <button
 -                    class="btn-sidebar btn-nav"
 -                    title="view favorites"
 -                    ref="favorites-btn"
-+                <md-gb-icon class="ui-icon" aria-hidden="true"
-+                    >favorite</md-gb-icon
++                <md-gb-button
++                    color="text"
++                    size="sm"
++                    square
++                    :selected="searchActive"
++                    aria-label="View search results"
++                    title="View search results"
++                    @click="goSearch"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >search</md-gb-icon
++                    >
++                </md-gb-button>
++                <md-gb-button
++                    color="text"
++                    size="sm"
++                    square
++                    :selected="favoritesActive"
++                    aria-label="View favorites"
++                    title="View favorites"
++                    @click="goFavorites"
                  >
 -                    <IconHeart class="bi" />
 -                </button>
-             </RouterLink>
+-            </RouterLink>
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
++                </md-gb-button>
++            </md-gb-button-group>
          </div>
  
 -        <div class="content" v-show="!store.settings.sidebarClosed">
 +        <div
++            class="sidebar-scrim"
++            aria-hidden="true"
++            @click="closeSidebar"
++        ></div>
++
++        <div
 +            id="sidebar-content"
 +            class="content"
-+            v-show="!store.settings.sidebarClosed"
++            :inert="store.settings.sidebarClosed"
 +        >
              <SidebarMain />
              <SidebarFooter />
          </div>
-@@ -61,16 +87,26 @@ import SidebarMain from "./main/SidebarMain.vue";
- @import "@/assets/buttons";
+@@ -58,44 +121,112 @@ import SidebarMain from "./main/SidebarMain.vue";
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
  @import "@/assets/breakpoints";
  @import "@/assets/colors";
 +@import "@/assets/md-app-bar";
-+@import "@/assets/md-icon-button";
  
  .sidebar-container {
++    --scrim-opacity: 32%;
++    // Drawer width: 40 space units, capped to leave a
++    // --md-sys-space-200 gap (with scrim) at the inline-end edge.
++    --sidebar-drawer-inline-size: min(
++        calc(var(--md-sys-space-unit) * 40),
++        calc(100vw - var(--md-sys-space-200))
++    );
      display: flex;
      flex-direction: column;
 -    background-color: $color-sidebar;
@@ -149,13 +204,36 @@ index 3a9be0f..839f98c 100644
 +    }
 +
      @media (max-width: $mobile-width) {
-         .sidebar-open & {
-             position: absolute;
-+            width: auto;
-             top: 0;
-             left: 0;
-             right: 0;
-@@ -86,12 +122,12 @@ import SidebarMain from "./main/SidebarMain.vue";
+-        .sidebar-open & {
+-            position: absolute;
+-            top: 0;
+-            left: 0;
+-            right: 0;
+-            bottom: 0;
+-            z-index: 1;
+-        }
++        // On small screens the sidebar never pushes the main content:
++        // it is a fixed overlay (app-bar row, scrim, and drawer panel)
++        // above a main region that always fills the viewport, so
++        // opening or closing it cannot shift the scroll position.
++        position: fixed;
++        inset: 0;
++        z-index: 1;
++        width: auto;
++        height: auto;
++        background-color: transparent;
++        container-type: normal;
++        pointer-events: none;
+ 
+-        .sidebar-closed & {
+-            height: auto;
++        .buttons,
++        .sidebar-scrim,
++        .content {
++            pointer-events: auto;
+         }
+     }
+ }
  
  .content {
      width: 450px;
@@ -166,14 +244,71 @@ index 3a9be0f..839f98c 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
++
++    @media (max-width: $mobile-width) {
++        position: fixed;
++        top: 0;
++        bottom: 0;
++        left: 0;
++        z-index: 1;
++        inline-size: var(--sidebar-drawer-inline-size);
++        padding-top: var(--md-sys-space-800);
++        box-sizing: border-box;
++        background-color: var(--md-sys-color-surface-container);
++        border-start-end-radius: var(--md-sys-shape-corner-xl);
++        border-end-end-radius: var(--md-sys-shape-corner-xl);
++        box-shadow: var(--md-sys-elevation-shadow-2);
++        transform: translateX(0);
++
++        .closed & {
++            transform: translateX(-100%);
++            box-shadow: none;
++        }
++
++        @media (prefers-reduced-motion: no-preference) {
++            transition: transform var(--md-sys-motion-duration-long2)
++                var(--md-sys-motion-easing-spatial-spring);
++        }
++    }
++}
++
++.sidebar-scrim {
++    display: none;
  
      @media (max-width: $mobile-width) {
-         .sidebar-open & {
-@@ -103,49 +139,50 @@ import SidebarMain from "./main/SidebarMain.vue";
+-        .sidebar-open & {
+-            width: 100%;
++        display: block;
++        position: fixed;
++        inset: 0;
++        z-index: 0;
++        background-color: var(--md-sys-color-scrim);
++        opacity: 0;
++        visibility: hidden;
++        pointer-events: none;
++
++        .sidebar-container:not(.closed) & {
++            opacity: var(--scrim-opacity);
++            visibility: visible;
++            pointer-events: auto;
++        }
++
++        @media (prefers-reduced-motion: no-preference) {
++            transition:
++                opacity var(--md-sys-motion-duration-long2)
++                    var(--md-sys-motion-easing-spatial-spring),
++                visibility var(--md-sys-motion-duration-long2);
+         }
+     }
+ }
+@@ -103,58 +234,72 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
 +    @include md-app-bar-root;
++    --container-height: var(--md-sys-space-800);
++    --leading-space: var(--md-sys-space-200);
++    --trailing-space: var(--md-sys-space-200);
 +    --container-color: var(--md-sys-color-surface-container);
 +    @include md-app-bar-base;
      display: flex;
@@ -186,128 +321,87 @@ index 3a9be0f..839f98c 100644
          width: 100%;
      }
  
-     .router-link-active {
+-    .router-link-active {
 -        .btn-sidebar {
 -            color: $color-primary-light;
 -            filter: drop-shadow(
 -                0 0 5px transparentize($color-primary-light, 0.6)
 -            );
--        }
-+        --icon-color: var(--md-sys-color-on-surface);
++    @media (max-width: $mobile-width) {
++        position: fixed;
++        top: 0;
++        left: 0;
++        z-index: 2;
++        inline-size: 100%;
++
++        .sidebar-container:not(.closed) & {
++            inline-size: var(--sidebar-drawer-inline-size);
++            border-start-end-radius: var(--md-sys-shape-corner-xl);
++            border-end-end-radius: var(--md-sys-shape-corner-xl);
++        }
++
++        @media (prefers-reduced-motion: no-preference) {
++            transition: inline-size var(--md-sys-motion-duration-long2)
++                var(--md-sys-motion-easing-spatial-spring);
+         }
      }
  }
  
- .btn-sidebar {
+-.btn-sidebar {
 -    background: none;
 -    border: none;
 -    cursor: pointer;
-+    @include md-icon-btn-root;
-+    @include md-icon-btn-sm;
-+    @include md-icon-btn-base;
-     font-size: 0;
+-    font-size: 0;
 -    width: 60px;
 -    height: 60px;
 -    color: $color-primary-lighter;
-+    // The app bar buttons use the small standard icon button:
-+    // no container color, and the icon takes the app bar's leading
-+    // icon color (press feedback is the ripple and the gb pressed
-+    // shape, as in labs/gb).
-+    --icon-color: var(--leading-icon-color);
- 
+-
 -    .bi {
 -        width: 100%;
 -        height: 100%;
 -        vertical-align: baseline;
-+    &:is(:active, .active):where(
-+            :not(:disabled, .disabled, [aria-disabled="true"])
-+        ) {
-+        @include md-icon-btn-pressed;
++.nav-button-group {
++    md-gb-button::part(btn) {
++        --container-color: var(--md-sys-color-surface);
++        --icon-color: var(--md-sys-color-on-surface-variant);
      }
 -}
  
 -.btn-toggle {
 -    padding: 6px;
+-}
++    md-gb-button[selected]::part(btn) {
++        --container-color: var(--md-sys-color-tertiary-container);
++        --icon-color: var(--md-sys-color-on-tertiary-container);
++    }
+ 
+-.btn-nav {
+-    padding: 14px 9px;
+-    width: $sidebar-btn-width - 10px;
 +    .ui-icon {
 +        font-size: var(--icon-size);
 +    }
  }
  
- .btn-nav {
--    padding: 14px 9px;
--    width: $sidebar-btn-width - 10px;
-+    text-decoration: none;
-+    // Trailing app bar icons take the variant color; the active
-+    // route's button overrides it via .router-link-active above.
-+    --icon-color: var(--trailing-icon-color);
- }
- 
  @media (min-width: $mobile-width) {
-@@ -154,7 +191,7 @@ $sidebar-btn-width: 60px;
+     .closed {
++        .content {
++            display: none;
++        }
++
+         .buttons {
              flex-direction: column;
              height: 100%;
              width: $sidebar-btn-width;
 -            padding-right: 0;
 +            padding-inline: 0;
++        }
++
++        .nav-button-group {
++            flex-direction: column;
          }
  
          .btn-small {
-@@ -167,3 +204,56 @@ $sidebar-btn-width: 60px;
-     margin: auto;
- }
- </style>
-+
-+<style lang="scss">
-+@import "@/assets/breakpoints";
-+
-+// Material 3 Expressive default spatial web curve: 500ms, (0.38, 1.21, 0.22, 1).
-+@media (max-width: $mobile-width) and (prefers-reduced-motion: no-preference) {
-+    .sidebar-container .content {
-+        view-transition-name: sidebar-mobile-content;
-+    }
-+
-+    // Keep the app bar in its final position while only the panel travels.
-+    .sidebar-container::view-transition-old(root) {
-+        animation: none;
-+        display: none;
-+    }
-+    .sidebar-container::view-transition-new(root) {
-+        animation: none;
-+    }
-+    .sidebar-container::view-transition-group(sidebar-mobile-content) {
-+        animation-duration: var(
-+            --md-sys-motion-spring-default-spatial-duration
-+        );
-+        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
-+    }
-+    .sidebar-container::view-transition-old(sidebar-mobile-content) {
-+        animation: sidebar-slide-out
-+            var(--md-sys-motion-spring-default-spatial-duration)
-+            var(--md-sys-motion-spring-default-spatial) both;
-+    }
-+    .sidebar-container::view-transition-new(sidebar-mobile-content) {
-+        animation: sidebar-slide-in
-+            var(--md-sys-motion-spring-default-spatial-duration)
-+            var(--md-sys-motion-spring-default-spatial) both;
-+    }
-+}
-+
-+@keyframes sidebar-slide-in {
-+    from {
-+        transform: translateX(-100%);
-+    }
-+    to {
-+        transform: translateX(0);
-+    }
-+}
-+@keyframes sidebar-slide-out {
-+    from {
-+        transform: translateX(0);
-+    }
-+    to {
-+        transform: translateX(-100%);
-+    }
-+}
-+</style>
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
 index c9c5cad..7ada6fa 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
@@ -717,7 +811,7 @@ index c9c5cad..7ada6fa 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
-index 46285e8..928f190 100644
+index 46285e8..0b6ae0f 100644
 --- a/client/src/components/sidebar/main/SidebarMain.vue
 +++ b/client/src/components/sidebar/main/SidebarMain.vue
 @@ -1,7 +1,9 @@
@@ -846,7 +940,16 @@ index 46285e8..928f190 100644
          }
      }
  }
-@@ -112,24 +147,10 @@ const numUnreadNews = computed(() => {
+@@ -105,31 +140,19 @@ const numUnreadNews = computed(() => {
+     display: flex;
+     padding: 0 0.8rem;
+     gap: 0.4rem;
++    overflow-x: auto;
+ 
+     .spacer {
+         flex: 1;
++        min-width: 0;
+     }
  }
  
  .tab-btn {
@@ -871,7 +974,7 @@ index 46285e8..928f190 100644
      }
  }
  
-@@ -140,17 +161,89 @@ const numUnreadNews = computed(() => {
+@@ -140,17 +163,89 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-content {
