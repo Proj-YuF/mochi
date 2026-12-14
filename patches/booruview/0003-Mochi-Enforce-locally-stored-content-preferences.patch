@@ -1,4 +1,4 @@
-From 94ee14f33c742e84213c3e988ae43262f0238628 Mon Sep 17 00:00:00 2001
+From 9e3c479922b48bcc7526d0d064c6b6d998ebaba9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences

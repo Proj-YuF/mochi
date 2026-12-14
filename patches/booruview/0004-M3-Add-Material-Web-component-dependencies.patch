@@ -1,4 +1,4 @@
-From 277634690563d0b3b71810184894f2887a221832 Mon Sep 17 00:00:00 2001
+From 4473c4ffa9fc3fd273951b5a2827e2c81d4d9870 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:17 -0500
 Subject: [PATCH] [M3] Add Material Web component dependencies
@@ -68,7 +68,8 @@ Assisted-By: OpenAI
  .../labs/gb/styles/icon/icon-element.ts       |   28 +
  .../labs/gb/styles/icon/md-gb-icon.ts         |   17 +
  .../labs/gb/styles/icon/md-icon.cssresult.ts  |   63 +
- 60 files changed, 9255 insertions(+), 23 deletions(-)
+ client/src/material-web/tsconfig.json         |    6 +
+ 61 files changed, 9261 insertions(+), 23 deletions(-)
  create mode 100644 client/patches/@material__material-color-utilities@0.4.0.patch
  create mode 100644 client/src/material-web/LICENSE
  create mode 100644 client/src/material-web/dialog/dialog.ts
@@ -126,6 +127,7 @@ Assisted-By: OpenAI
  create mode 100644 client/src/material-web/labs/gb/styles/icon/icon-element.ts
  create mode 100644 client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts
  create mode 100644 client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
+ create mode 100644 client/src/material-web/tsconfig.json
 
 diff --git a/client/package.json b/client/package.json
 index 43a0dae..f13981a 100644
@@ -9910,6 +9912,18 @@ index 0000000..5178f6c
 +}`;
 +
 +export default styles;
+diff --git a/client/src/material-web/tsconfig.json b/client/src/material-web/tsconfig.json
+new file mode 100644
+index 0000000..f5b81c2
+--- /dev/null
++++ b/client/src/material-web/tsconfig.json
+@@ -0,0 +1,6 @@
++{
++    "compilerOptions": {
++        "experimentalDecorators": true,
++        "useDefineForClassFields": false
++    }
++}
 -- 
 2.47.3
 
