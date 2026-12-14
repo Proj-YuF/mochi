@@ -1,4 +1,4 @@
-From 16f14a11b5d83e8f2a37bf67f6c6a965848f5fc2 Mon Sep 17 00:00:00 2001
+From 3c7c8ecad988c17e6ed7233e4ea231f0f89545bc Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -12,16 +12,18 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../components/fullscreen-view/ContentTab.vue |  311 ++--
- .../fullscreen-view/FullscreenView.vue        |  398 +++--
+ .../fullscreen-view/FullscreenView.vue        |  406 +++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
- .../fullscreen-view/shared-element.ts         |  345 +++++
- .../fullscreen-view/zoom-gestures.ts          | 1375 +++++++++++++++++
+ .../fullscreen-view/shared-element.ts         |  358 ++++
+ .../fullscreen-view/zoom-gestures.test.ts     |  231 +++
+ .../fullscreen-view/zoom-gestures.ts          | 1448 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 12 files changed, 2429 insertions(+), 292 deletions(-)
+ 13 files changed, 2754 insertions(+), 292 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
+ create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
@@ -655,7 +657,7 @@ index abd188a..5d7ff59 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..cf57103 100644
+index 3341518..c06c2c0 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -6,18 +6,11 @@ import {
@@ -1133,7 +1135,7 @@ index 3341518..cf57103 100644
  }
  
  .tab {
-@@ -363,54 +519,67 @@ onUnmounted(() => {
+@@ -363,54 +519,75 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1216,6 +1218,14 @@ index 3341518..cf57103 100644
      }
  }
  
++/* Repainting a 16px backdrop blur under every gesture frame drops
++   frames (Astryx removes it during drag for the same reason); the
++   class is held by the gesture controller and the FLIP hooks
++   while anything is moving. */
++.viewer-gesturing .tab-menu {
++    backdrop-filter: none;
++}
++
 +.menu-btn {
 +    @include md-toolbar-action;
 +}
@@ -1232,7 +1242,7 @@ index 3341518..cf57103 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +593,17 @@ onUnmounted(() => {
+@@ -424,20 +601,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1459,10 +1469,10 @@ index 9f464b0..19937aa 100644
      </DropdownMenu>
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..06bfefe
+index 0000000..181028f
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,358 @@
 +import { openingSample } from "@/opening-sample";
 +
 +// Shared-element open/close for the fullscreen viewer, driven by
@@ -1517,6 +1527,7 @@ index 0000000..06bfefe
 +    for (const animation of state.animations) {
 +        animation.cancel();
 +    }
++    el.classList.remove("viewer-gesturing");
 +    if (state.box) {
 +        state.box.style.left = "";
 +        state.box.style.top = "";
@@ -1733,6 +1744,7 @@ index 0000000..06bfefe
 +    pinBox(box, finalRect);
 +    img.style.objectFit = "cover";
 +    img.style.visibility = "";
++    el.classList.add("viewer-gesturing");
 +    state.destImg = img;
 +    state.box = box;
 +
@@ -1764,8 +1776,18 @@ index 0000000..06bfefe
 +            [{ opacity: 1 }, { opacity: 0 }],
 +            { duration: duration || 0, easing: standardEasing },
 +        );
++        el.classList.add("viewer-gesturing");
 +        state.animations.push(fade);
-+        void fade.finished.then(done, done);
++        void fade.finished.then(
++            () => {
++                el.classList.remove("viewer-gesturing");
++                done();
++            },
++            () => {
++                el.classList.remove("viewer-gesturing");
++                done();
++            },
++        );
 +        return;
 +    }
 +    // Morph from the image's current visual content rect (panzoom
@@ -1784,6 +1806,7 @@ index 0000000..06bfefe
 +    img.style.scale = "";
 +    pinBox(box, startRect);
 +    img.style.objectFit = "cover";
++    el.classList.add("viewer-gesturing");
 +    state.destImg = img;
 +    state.box = box;
 +    const targetRect = relativeRect(box, tileRect);
@@ -1808,12 +1831,249 @@ index 0000000..06bfefe
 +export function viewerLeaveCancelled(el: Element) {
 +    cleanupFlip(el);
 +}
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
+new file mode 100644
+index 0000000..9e80e42
+--- /dev/null
++++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
+@@ -0,0 +1,231 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
++
++// Public-interface tests for the Astryx-modelled pan/zoom gestures:
++// synthetic pointer events in, rendered transform and callbacks out.
++// Geometry is stubbed at the platform boundary (stage 400x800,
++// image 800x1000 at dpr 3, so fitW=400, fitH=500, fy=150 and
++// maxScale = max(2, 6*800/(400*3)) = 4).
++
++const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
++
++let viewer: HTMLElement;
++let stage: HTMLElement;
++let img: HTMLImageElement;
++let scrim: HTMLElement;
++let bar: HTMLElement;
++let onTap = vi.fn<(x: number, pointerType: string) => void>();
++let onDismissCommit = vi.fn<() => void>();
++let gestures: ZoomGestures;
++
++function rect(width: number, height: number): DOMRect {
++    return {
++        x: 0,
++        y: 0,
++        left: 0,
++        top: 0,
++        width,
++        height,
++        right: width,
++        bottom: height,
++        toJSON() {},
++    } as DOMRect;
++}
++
++function fire(
++    type: "pointerdown" | "pointermove" | "pointerup",
++    id: number,
++    x: number,
++    y: number,
++    pointerType = "touch",
++) {
++    img.dispatchEvent(
++        new PointerEvent(type, {
++            pointerId: id,
++            pointerType,
++            clientX: x,
++            clientY: y,
++            bubbles: true,
++            isPrimary: id === 1,
++        }),
++    );
++}
++
++async function tap(x: number, y: number) {
++    fire("pointerdown", 1, x, y);
++    await sleep(50);
++    fire("pointerup", 1, x, y);
++}
++
++async function doubleTap(x: number, y: number) {
++    await tap(x, y);
++    await sleep(120);
++    await tap(x, y);
++    await sleep(650);
++}
++
++beforeEach(() => {
++    vi.stubGlobal(
++        "matchMedia",
++        (query: string) => ({
++            matches: query.includes("pointer: coarse"),
++            media: query,
++            onchange: null,
++            addListener() {},
++            removeListener() {},
++            addEventListener() {},
++            removeEventListener() {},
++            dispatchEvent: () => false,
++        }),
++    );
++    Object.defineProperty(window, "devicePixelRatio", {
++        value: 3,
++        configurable: true,
++    });
++    viewer = document.createElement("div");
++    viewer.className = "fullscreen-viewer";
++    scrim = document.createElement("div");
++    scrim.className = "screen-cover";
++    stage = document.createElement("div");
++    stage.className = "fullscreen-image-box";
++    img = document.createElement("img");
++    img.className = "fullscreen-content";
++    Object.defineProperty(img, "naturalWidth", { value: 800 });
++    Object.defineProperty(img, "naturalHeight", { value: 1000 });
++    bar = document.createElement("footer");
++    bar.className = "tab-menu";
++    stage.append(img);
++    viewer.append(scrim, stage, bar);
++    document.body.append(viewer);
++    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(rect(400, 800));
++    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(400, 800));
++
++    onTap.mockClear();
++    onDismissCommit.mockClear();
++    gestures = createZoomGestures({
++        el: img,
++        enabled: () => true,
++        isBusy: () => false,
++        onTap,
++        onDismissCommit,
++        chrome: () => ({ scrim, bar }),
++    });
++});
++
++afterEach(() => {
++    gestures.dispose();
++    viewer.remove();
++    vi.restoreAllMocks();
++    vi.unstubAllGlobals();
++});
++
++describe("zoom-gestures", () => {
++    it("double-tap zooms to 2x about the tap and toggles back to fitted", async () => {
++        await doubleTap(200, 400);
++        expect(gestures.getScale()).toBeCloseTo(2, 1);
++        await doubleTap(200, 400);
++        expect(gestures.getScale()).toBeCloseTo(1, 1);
++    });
++
++    it("pinch overshoot past max follows the limitFactor 2 curve", async () => {
++        // Two fingers, 100px apart, begun with an 8px hysteresis
++        // then spread to raw scale 4.5 (span ratio 4.5 from
++        // effective start 104px): shown = 4*(2 - 4/4.5) = 4.444.
++        fire("pointerdown", 1, 150, 400);
++        fire("pointerdown", 2, 250, 400);
++        fire("pointermove", 2, 262, 400);
++        fire("pointermove", 1, -34, 400);
++        fire("pointermove", 2, 434, 400);
++        expect(parseFloat(img.style.scale)).toBeCloseTo(4.444, 2);
++        fire("pointerup", 1, -34, 400);
++        fire("pointerup", 2, 434, 400);
++    });
++
++    it("dragging while zoomed does not read layout after the gesture begins", async () => {
++        await doubleTap(200, 400);
++        const spy = vi.spyOn(stage, "getBoundingClientRect");
++        fire("pointerdown", 1, 200, 400);
++        spy.mockClear();
++        for (const [x, y] of [
++            [190, 395],
++            [180, 390],
++            [170, 385],
++            [160, 380],
++            [150, 375],
++        ]) {
++            fire("pointermove", 1, x, y);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 150, 375);
++        expect(spy.mock.calls.length).toBe(0);
++    });
++
++    it("dismiss drag does not query the chrome elements per move", async () => {
++        // chrome() in the real wiring queries the DOM (closest +
++        // two querySelectors); the controller must cache its result
++        // instead of calling it on every move.
++        const chromeSpy = vi.fn(() => ({ scrim, bar }));
++        gestures.dispose();
++        gestures = createZoomGestures({
++            el: img,
++            enabled: () => true,
++            isBusy: () => false,
++            onTap,
++            onDismissCommit,
++            chrome: chromeSpy,
++        });
++        fire("pointerdown", 1, 200, 300);
++        fire("pointermove", 1, 200, 340);
++        fire("pointermove", 1, 200, 400);
++        chromeSpy.mockClear();
++        fire("pointermove", 1, 200, 450);
++        fire("pointermove", 1, 200, 500);
++        expect(chromeSpy.mock.calls.length).toBe(0);
++        fire("pointerup", 1, 200, 500);
++        await sleep(700);
++    });
++
++    it("promotes the image with will-change during a gesture and releases it after", async () => {
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 200, 400);
++        fire("pointermove", 1, 180, 390);
++        expect(img.style.willChange).toContain("transform");
++        fire("pointerup", 1, 180, 390);
++        await sleep(800);
++        expect(img.style.willChange).toBe("");
++    });
++
++    it("marks the viewer as gesturing only while a gesture is active", async () => {
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 200, 400);
++        fire("pointermove", 1, 180, 390);
++        expect(viewer.classList.contains("viewer-gesturing")).toBe(true);
++        fire("pointerup", 1, 180, 390);
++        await sleep(800);
++        expect(viewer.classList.contains("viewer-gesturing")).toBe(false);
++    });
++
++    it("commits drag-to-dismiss on a fast downward flick, and cancels a short pull", async () => {
++        // Short pull that returns near the start and holds still
++        // (stillness zeroes release velocity): no commit.
++        fire("pointerdown", 1, 200, 300);
++        fire("pointermove", 1, 200, 360);
++        await sleep(16);
++        fire("pointermove", 1, 200, 306);
++        await sleep(80);
++        fire("pointerup", 1, 200, 306);
++        await sleep(700);
++        expect(onDismissCommit).not.toHaveBeenCalled();
++
++        // Fast flick down: projected travel commits.
++        onDismissCommit.mockClear();
++        fire("pointerdown", 1, 200, 300);
++        for (const y of [340, 400, 470, 545]) {
++            fire("pointermove", 1, 200, y);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 200, 545);
++        await sleep(800);
++        expect(onDismissCommit).toHaveBeenCalledTimes(1);
++    });
++});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..245bb55
+index 0000000..5c7d83d
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,1375 @@
+@@ -0,0 +1,1448 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx v0.7.24, Lightbox + motion/):
 +//
@@ -1865,6 +2125,8 @@ index 0000000..245bb55
 +
 +type Model = { x: number; y: number; s: number };
 +type Geom = {
++    originX: number;
++    originY: number;
 +    stageW: number;
 +    stageH: number;
 +    fitX: number;
@@ -2002,6 +2264,8 @@ index 0000000..245bb55
 +        const fitW = naturalW * fitScale;
 +        const fitH = naturalH * fitScale;
 +        return {
++            originX: rect.left,
++            originY: rect.top,
 +            stageW: rect.width,
 +            stageH: rect.height,
 +            fitX: (rect.width - fitW) / 2,
@@ -2236,6 +2500,7 @@ index 0000000..245bb55
 +                render(model, model.s);
 +                animations = [];
 +                activeCurves = null;
++                maybeReleasePromotion();
 +                onDone();
 +            },
 +            () => {
@@ -2275,6 +2540,7 @@ index 0000000..245bb55
 +            model = target;
 +            shownScale = target.s;
 +            render(model, model.s);
++            maybeReleasePromotion();
 +            onDone();
 +            return;
 +        }
@@ -2326,9 +2592,53 @@ index 0000000..245bb55
 +        movedSamples = 0;
 +    }
 +
-+    function stagePoint(e: PointerEvent): { x: number; y: number } {
-+        const rect = stage.getBoundingClientRect();
-+        return { x: e.clientX - rect.left, y: e.clientY - rect.top };
++    // Geometry is measured once per gesture session (and on
++    // resize), never per move event: reading layout mid-drag --
++    // after the previous move's style writes -- is the classic
++    // write/read/write thrash that drops frames.
++    function ensureGeom(): Geom | null {
++        if (!geom) {
++            geom = measure();
++        }
++        return geom;
++    }
++
++    function stagePoint(e: {
++        clientX: number;
++        clientY: number;
++    }): { x: number; y: number } {
++        const g = ensureGeom();
++        return {
++            x: e.clientX - (g?.originX ?? 0),
++            y: e.clientY - (g?.originY ?? 0),
++        };
++    }
++
++    // Promotion lifecycle: will-change + the viewer-gesturing
++    // class (which drops the toolbar backdrop blur) are held from
++    // first touch until the gesture and any release animation end.
++    let promotionHeld = false;
++
++    function beginPromotion() {
++        if (promotionHeld) {
++            return;
++        }
++        promotionHeld = true;
++        el.style.willChange = "transform, translate, scale";
++        el.closest(".fullscreen-viewer")?.classList.add(
++            "viewer-gesturing",
++        );
++    }
++
++    function maybeReleasePromotion() {
++        if (!promotionHeld || pointers.size > 0 || activeCurves) {
++            return;
++        }
++        promotionHeld = false;
++        el.style.willChange = "";
++        el.closest(".fullscreen-viewer")?.classList.remove(
++            "viewer-gesturing",
++        );
 +    }
 +
 +    function centroid(): { x: number; y: number } {
@@ -2426,12 +2736,7 @@ index 0000000..245bb55
 +            lastTapUp = null;
 +            const g = geom;
 +            if (g) {
-+                const rect = stage.getBoundingClientRect();
-+                toggleZoomAt(
-+                    { x: e.clientX - rect.left, y: e.clientY - rect.top },
-+                    e.pointerType,
-+                    now,
-+                );
++                toggleZoomAt(stagePoint(e), e.pointerType, now);
 +            }
 +            return;
 +        }
@@ -2461,6 +2766,10 @@ index 0000000..245bb55
 +        }
 +        const now = performance.now();
 +        catchFlight(now);
++        if (pointers.size === 0) {
++            geom = measure();
++            beginPromotion();
++        }
 +        const point = stagePoint(e);
 +        pointers.set(e.pointerId, {
 +            x: point.x,
@@ -2472,9 +2781,6 @@ index 0000000..245bb55
 +        } catch {
 +            // Synthetic events may not be capturable; tracking via
 +            // listeners on the element still works for real ones.
-+        }
-+        if (!geom) {
-+            geom = measure();
 +        }
 +        if (pointers.size === 1) {
 +            resetTracker(now, { ...model, s: shownScale });
@@ -2507,6 +2813,20 @@ index 0000000..245bb55
 +        if (!pointers.has(e.pointerId) || !gesture || !geom) {
 +            return;
 +        }
++        // Feed every coalesced sample to the velocity tracker, but
++        // the browser will paint only the final write per frame.
++        // (Some engines return [] for discrete events; fall back.)
++        const coalesced = e.getCoalescedEvents?.();
++        const samples = coalesced && coalesced.length > 0 ? coalesced : [e];
++        for (const sample of samples) {
++            handleMoveSample(sample);
++        }
++    }
++
++    function handleMoveSample(e: PointerEvent) {
++        if (!gesture) {
++            return;
++        }
 +        const now = performance.now();
 +        const point = stagePoint(e);
 +        pointers.set(e.pointerId, {
@@ -2515,6 +2835,9 @@ index 0000000..245bb55
 +            pointerType: e.pointerType,
 +        });
 +        const g = geom;
++        if (!g) {
++            return;
++        }
 +        const enabledNow = opts.enabled();
 +
 +        if (gesture.mode === "pinch" && pointers.size >= 2) {
@@ -2616,11 +2939,16 @@ index 0000000..245bb55
 +        trackSample(now, { ...dragged, s: shown });
 +    }
 +
++    let dismissChrome: { scrim: HTMLElement | null; bar: HTMLElement | null } | null =
++        null;
++
++    function getChrome() {
++        dismissChrome ??= opts.chrome?.() ?? { scrim: null, bar: null };
++        return dismissChrome;
++    }
++
 +    function applyDismissChrome(travel: number) {
-+        const chrome = opts.chrome?.();
-+        if (!chrome) {
-+            return;
-+        }
++        const chrome = getChrome();
 +        const scrimOpacity = Math.max(0, 1 - 1.35e-5 * travel * travel);
 +        const barOpacity = Math.min(
 +            1,
@@ -2635,7 +2963,8 @@ index 0000000..245bb55
 +    }
 +
 +    function clearDismissChrome() {
-+        const chrome = opts.chrome?.();
++        const chrome = dismissChrome ?? opts.chrome?.();
++        dismissChrome = null;
 +        if (chrome?.scrim) {
 +            chrome.scrim.style.opacity = "";
 +        }
@@ -2690,7 +3019,7 @@ index 0000000..245bb55
 +                ...SIZE_SPRING,
 +                t0: performance.now(),
 +            };
-+            const chrome = opts.chrome?.();
++            const chrome = dismissChrome ?? opts.chrome?.();
 +            const fadeAnims: Animation[] = [];
 +            if (chrome?.scrim) {
 +                fadeAnims.push(
@@ -2788,15 +3117,18 @@ index 0000000..245bb55
 +
 +        if (isTapCandidate) {
 +            onTapUp(e, now);
++            maybeReleasePromotion();
 +            return;
 +        }
 +        if (!geom) {
++            maybeReleasePromotion();
 +            return;
 +        }
 +        const geo = geom;
 +        if (wasDismiss) {
 +            const dy = stagePoint(e).y - g.downPoint.y;
 +            endDismiss(now, dy);
++            maybeReleasePromotion();
 +            return;
 +        }
 +        if (!opts.enabled()) {
@@ -2817,6 +3149,7 @@ index 0000000..245bb55
 +                shownVel,
 +                () => {},
 +            );
++            maybeReleasePromotion();
 +            return;
 +        }
 +        if (wasPan) {
@@ -2839,6 +3172,7 @@ index 0000000..245bb55
 +            }
 +            coastAfterPan(vel);
 +        }
++        maybeReleasePromotion();
 +    }
 +
 +    function coastAfterPan(vel: { x: number; y: number; s: number }) {
@@ -3059,12 +3393,7 @@ index 0000000..245bb55
 +        if (!geom) {
 +            return;
 +        }
-+        const rect = stage.getBoundingClientRect();
-+        toggleZoomAt(
-+            { x: e.clientX - rect.left, y: e.clientY - rect.top },
-+            "mouse",
-+            performance.now(),
-+        );
++        toggleZoomAt(stagePoint(e), "mouse", performance.now());
 +    }
 +
 +    function onWheel(e: WheelEvent) {
@@ -3080,8 +3409,7 @@ index 0000000..245bb55
 +        }
 +        catchFlight(performance.now());
 +        const g = geom;
-+        const rect = stage.getBoundingClientRect();
-+        const point = { x: e.clientX - rect.left, y: e.clientY - rect.top };
++        const point = stagePoint(e);
 +        const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 +        const ratio = Math.exp(-delta / 100);
 +        const fromShown = shownScale;
@@ -3160,6 +3488,11 @@ index 0000000..245bb55
 +            }
 +            cancelAnimations();
 +            clearDismissChrome();
++            promotionHeld = false;
++            el.style.willChange = "";
++            el.closest(".fullscreen-viewer")?.classList.remove(
++                "viewer-gesturing",
++            );
 +            el.style.translate = "";
 +            el.style.scale = "";
 +            el.style.transformOrigin = "";
