@@ -1,4 +1,4 @@
-From 5cab88d9d58254425af1a9b22091980cdfd42259 Mon Sep 17 00:00:00 2001
+From c7e3d1cbe6529ad5a1683465e7bdd7519e50b830 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -8,13 +8,13 @@ Material controls.
 
 Assisted-By: OpenAI, Meta
 ---
- client/src/App.vue                       | 105 +++++++++++------------
- client/src/components/LoadingResults.vue |  56 ------------
- 2 files changed, 52 insertions(+), 109 deletions(-)
+ client/src/App.vue                       | 117 +++++++++++++----------
+ client/src/components/LoadingResults.vue |  56 -----------
+ 2 files changed, 66 insertions(+), 107 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/src/App.vue b/client/src/App.vue
-index f8f8439..b28a55b 100644
+index f8f8439..452f79b 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -24,15 +24,22 @@ index f8f8439..b28a55b 100644
      onMounted,
      onUnmounted,
      provide,
-@@ -15,7 +14,6 @@ import store from "@/store";
+@@ -15,7 +14,13 @@ import store from "@/store";
  import Banner from "./components/Banner.vue";
  import FeedbackModal from "./components/FeedbackModal.vue";
  import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
 -import LoadingResults from "./components/LoadingResults.vue";
++import {
++    viewerBeforeEnter,
++    viewerEnter,
++    viewerEnterCancelled,
++    viewerLeave,
++    viewerLeaveCancelled,
++} from "./components/fullscreen-view/shared-element";
  import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue";
  import Toast from "./components/Toast.vue";
  import ChipMenu from "./components/tag-chip/ChipMenu.vue";
-@@ -79,56 +77,55 @@ onUnmounted(() =>
+@@ -79,56 +84,64 @@ onUnmounted(() =>
  
  <template>
      <div class="app-outer">
@@ -42,6 +49,10 @@ index f8f8439..b28a55b 100644
 -
 -            <div
 -                class="app"
+-                :class="{
+-                    'sidebar-closed': store.settings.sidebarClosed,
+-                    'sidebar-open': !store.settings.sidebarClosed,
+-                }"
 +        <NightlyMaintenanceBanner />
 +
 +        <!-- banners go here -->
@@ -62,26 +73,13 @@ index f8f8439..b28a55b 100644
 +                >
 +            </Transition>
 +
-+            <FullscreenView
-+                v-if="store.fullscreenPostIndex !== null"
-+                :postIndex="store.fullscreenPostIndex"
-+                :pushExtraRoute="!store.viewingSinglePost"
-+            />
-+            <Sidebar />
-+            <ChipMenu />
-+            <main
-+                id="scroll-container"
-+                ref="main"
-+                tabindex="-1"
-                 :class="{
--                    'sidebar-closed': store.settings.sidebarClosed,
--                    'sidebar-open': !store.settings.sidebarClosed,
-+                    'prevent-pull-to-refresh':
-+                        store.userIsSwipingToChangePage,
-+                    'hide-overflow':
-+                        store.fetchingPosts ||
-+                        store.userIsSwipingToChangePage,
-                 }"
++            <Transition
++                name="viewer"
++                @before-enter="viewerBeforeEnter"
++                @enter="viewerEnter"
++                @enter-cancelled="viewerEnterCancelled"
++                @leave="viewerLeave"
++                @leave-cancelled="viewerLeaveCancelled"
              >
 -                <Transition>
 -                    <Toast
@@ -92,17 +90,10 @@ index f8f8439..b28a55b 100644
 -                    >
 -                </Transition>
 -
--                <FullscreenView
--                    v-if="store.fullscreenPostIndex !== null"
--                    :postIndex="store.fullscreenPostIndex"
--                    :pushExtraRoute="!store.viewingSinglePost"
-+                <RouterView />
-+            </main>
-+
-+            <Teleport to="body">
-+                <FeedbackModal
-+                    v-if="showFeedbackModal"
-+                    @close="showFeedbackModal = false"
+                 <FullscreenView
+                     v-if="store.fullscreenPostIndex !== null"
+                     :postIndex="store.fullscreenPostIndex"
+                     :pushExtraRoute="!store.viewingSinglePost"
                  />
 -                <Sidebar />
 -                <ChipMenu />
@@ -129,12 +120,35 @@ index f8f8439..b28a55b 100644
 -                    />
 -                </Teleport>
 -            </div>
++            </Transition>
++            <Sidebar />
++            <ChipMenu />
++            <main
++                id="scroll-container"
++                ref="main"
++                tabindex="-1"
++                :class="{
++                    'prevent-pull-to-refresh':
++                        store.userIsSwipingToChangePage,
++                    'hide-overflow':
++                        store.fetchingPosts ||
++                        store.userIsSwipingToChangePage,
++                }"
++            >
++                <RouterView />
++            </main>
++
++            <Teleport to="body">
++                <FeedbackModal
++                    v-if="showFeedbackModal"
++                    @close="showFeedbackModal = false"
++                />
 +            </Teleport>
 +        </div>
      </div>
  </template>
  
-@@ -151,11 +148,6 @@ onUnmounted(() =>
+@@ -151,11 +164,6 @@ onUnmounted(() =>
      flex: 1;
      min-height: 0;
  
@@ -146,7 +160,7 @@ index f8f8439..b28a55b 100644
  }
  
  main {
-@@ -165,6 +157,13 @@ main {
+@@ -165,6 +173,13 @@ main {
      overscroll-behavior-x: contain;
      position: relative;
  

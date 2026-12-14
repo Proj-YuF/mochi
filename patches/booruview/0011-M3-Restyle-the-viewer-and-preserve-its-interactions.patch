@@ -1,4 +1,4 @@
-From 6578b292f64e6a0b7417cefddf65b7f1974b8369 Mon Sep 17 00:00:00 2001
+From 0f554063587076aeca777f5935873160f0fc5ce1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -8,30 +8,31 @@ media gestures, favorites and opening transitions.
 
 Assisted-By: OpenAI, Meta, DeepSeek
 ---
- client/src/components/PostContent.vue         | 117 ++++-
+ client/src/components/PostContent.vue         |  82 ++--
  client/src/components/ProgressiveImage.vue    |  38 +-
  client/src/components/ScreenCover.vue         |   2 +-
- .../components/fullscreen-view/ContentTab.vue | 482 +++++++++++++++---
- .../fullscreen-view/FullscreenView.vue        | 444 +++++++++++-----
+ .../components/fullscreen-view/ContentTab.vue | 330 +++++++++++----
+ .../fullscreen-view/FullscreenView.vue        | 398 +++++++++++++-----
  .../components/fullscreen-view/InfoTab.vue    |  40 +-
- .../fullscreen-view/ViewSourceButton.vue      |  75 ++-
+ .../fullscreen-view/ViewSourceButton.vue      |  75 ++--
+ .../fullscreen-view/shared-element.ts         | 321 ++++++++++++++
  client/src/composable.ts                      |   4 +
  client/src/opening-sample.ts                  |   3 +
- client/src/view-transition.ts                 |  48 ++
- 10 files changed, 973 insertions(+), 280 deletions(-)
+ client/src/view-transition.ts                 |  48 +++
+ 11 files changed, 1065 insertions(+), 276 deletions(-)
+ create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..1b9fafe 100644
+index 584571a..cd39bb2 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -1,11 +1,10 @@
+@@ -1,11 +1,9 @@
  <script setup lang="ts">
 -import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
 +import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
  import FallbackImage from "@/components/FallbackImage.vue";
-+import { runViewTransition } from "@/view-transition";
 +import { openingSample } from "@/opening-sample";
  import { useIsVideo } from "@/composable";
  import store from "@/store";
@@ -41,65 +42,31 @@ index 584571a..1b9fafe 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -43,6 +42,57 @@ const media = computed(() => [
+@@ -43,6 +41,23 @@ const media = computed(() => [
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
 +function openPost() {
++    // Hold the tile's already-displayed image as the viewer's initial
++    // sample until the shared-element enter travel finishes (the
++    // <Transition> hooks in shared-element.ts release it), so the
++    // morph never waits on a full-resolution load.
 +    const source = containerRef.value?.querySelector("img");
-+    openingSample.value = null;
-+    const scope = containerRef.value?.closest<HTMLElement>(".app");
-+    const open = () => {
-+        store.fullscreenPostIndex = index;
-+    };
-+    const sample = source?.naturalWidth && !isVideo.value
-+        ? { id: post.id, url: source.currentSrc || source.src, held: false }
-+        : null;
-+    openingSample.value = sample;
-+    if (
-+        !source?.naturalWidth ||
-+        isVideo.value ||
-+        !scope ||
-+        !("startViewTransition" in scope) ||
-+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-+    ) {
-+        open();
-+        return;
-+    }
-+
-+    const name = "opened-post";
-+    if (!sample) {
-+        open();
-+        return;
-+    }
-+    sample.held = true;
-+    openingSample.value = sample;
-+    source.style.viewTransitionName = name;
-+    const transition = runViewTransition(scope as HTMLElement & {
-+        startViewTransition: Document["startViewTransition"];
-+    }, async () => {
-+        source.style.viewTransitionName = "";
-+        open();
-+        scope.classList.add("opening-post");
-+        await nextTick();
-+    });
-+    const cleanup = () => {
-+        scope.classList.remove("opening-post");
-+        if (openingSample.value === sample) openingSample.value = { ...sample, held: false };
-+    };
-+    if (transition) {
-+        void transition.finished.finally(cleanup).catch(() => {});
-+    } else {
-+        // Transition skipped (busy scope or unsupported): the update
-+        // already ran without animation, so clean up right away.
-+        cleanup();
-+    }
++    openingSample.value =
++        source?.naturalWidth && !isVideo.value
++            ? {
++                  id: post.id,
++                  url: source.currentSrc || source.src,
++                  held: true,
++              }
++            : null;
++    store.fullscreenPostIndex = index;
 +}
 +
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -79,35 +129,55 @@ onUnmounted(() => {
+@@ -79,35 +94,55 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -167,7 +134,7 @@ index 584571a..1b9fafe 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -129,14 +199,13 @@ onUnmounted(() => {
+@@ -129,14 +164,13 @@ onUnmounted(() => {
      opacity: 0.5;
      border-radius: 9999px;
      padding: 0.5em 0.5em;
@@ -185,7 +152,7 @@ index 584571a..1b9fafe 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -148,21 +217,19 @@ onUnmounted(() => {
+@@ -148,21 +182,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
@@ -307,7 +274,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..600bb30 100644
+index abd188a..51495d1 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,33 @@
@@ -540,7 +507,7 @@ index abd188a..600bb30 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -90,65 +233,254 @@ onUnmounted(() => {
+@@ -90,65 +233,102 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -647,172 +614,20 @@ index abd188a..600bb30 100644
  </template>
  
  <style lang="scss">
-+.app:is(.opening-post, .closing-post) img.fullscreen-content {
-+    view-transition-name: opened-post;
-+}
-+
-+.app:is(.opening-post, .closing-post) .screen-cover {
-+    view-transition-name: opened-post-scrim;
-+}
-+
-+/* No scene crossfade: the root snapshots stay fully opaque and only
-+   the named layers animate (scrim fade, shared image travel,
-+   toolbar fade), so nothing muddies or double-fades behind the
-+   morph. Longhand animation properties only -- var() references in
-+   the animation shorthand are unreliable in some engines. */
-+.app:is(.opening-post, .closing-post)::view-transition-group(root),
-+.app:is(.opening-post, .closing-post)::view-transition-old(root),
-+.app:is(.opening-post, .closing-post)::view-transition-new(root) {
-+    animation: none;
-+}
-+
-+.app:is(.opening-post, .closing-post)::view-transition-group(opened-post-scrim) {
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    z-index: 0;
-+}
-+
-+.app.opening-post::view-transition-new(opened-post-scrim) {
-+    animation-name: scrim-fade-in;
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+.app.closing-post::view-transition-old(opened-post-scrim) {
-+    animation-name: scrim-fade-out;
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+/* The shared image travels below the toolbar's own named group, so
-+   it passes under the viewer toolbar instead of over it. The toolbar
-+   fades in late on open and out quickly on close. */
-+.app:is(.opening-post, .closing-post)::view-transition-group(opened-post) {
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-spatial-spring);
-+    z-index: 1;
-+}
-+
-+/* The tile snapshot is cover-cropped and the fullscreen snapshot is
-+   contained, so the group's default full-duration crossfade between
-+   them ghosts badly. Concentrate the swap into the middle of the
-+   travel, where the morphing box is already near its final aspect. */
-+.app:is(.opening-post, .closing-post)::view-transition-old(opened-post) {
-+    animation-name: image-snapshot-out;
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+.app:is(.opening-post, .closing-post)::view-transition-new(opened-post) {
-+    animation-name: image-snapshot-in;
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+.app:is(.opening-post, .closing-post)::view-transition-group(opened-post-toolbar) {
-+    z-index: 2;
-+}
-+
-+.app.opening-post::view-transition-old(opened-post-toolbar) {
-+    opacity: 0;
-+}
-+
-+.app.opening-post::view-transition-new(opened-post-toolbar) {
-+    animation-name: toolbar-fade-in;
-+    animation-duration: var(--md-sys-motion-duration-long2);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+.app.closing-post::view-transition-old(opened-post-toolbar) {
-+    animation-name: toolbar-fade-out;
-+    animation-duration: var(--md-sys-motion-duration-short4);
-+    animation-timing-function: var(--md-sys-motion-easing-standard);
-+    animation-fill-mode: both;
-+}
-+
-+.app.closing-post::view-transition-new(opened-post-toolbar) {
-+    opacity: 0;
-+}
-+
-+@keyframes image-snapshot-out {
-+    0%,
-+    35% {
-+        opacity: 1;
++/* Scrim fade via Vue's <Transition> classes on the viewer root
++   (see App.vue and shared-element.ts): the scrim fades in behind
++   the travelling image on enter and out with it on leave. */
++@media (prefers-reduced-motion: no-preference) {
++    .viewer-enter-active .screen-cover,
++    .viewer-leave-active .screen-cover {
++        transition: opacity var(--md-sys-motion-duration-long2)
++            var(--md-sys-motion-easing-standard);
 +    }
-+    65%,
-+    100% {
++
++    .viewer-enter-from .screen-cover,
++    .viewer-leave-to .screen-cover {
 +        opacity: 0;
 +    }
-+}
-+
-+@keyframes image-snapshot-in {
-+    0%,
-+    35% {
-+        opacity: 0;
-+    }
-+    65%,
-+    100% {
-+        opacity: 1;
-+    }
-+}
-+
-+@keyframes scrim-fade-in {
-+    from {
-+        opacity: 0;
-+    }
-+    to {
-+        opacity: 1;
-+    }
-+}
-+
-+@keyframes scrim-fade-out {
-+    from {
-+        opacity: 1;
-+    }
-+    to {
-+        opacity: 0;
-+    }
-+}
-+
-+@keyframes toolbar-fade-in {
-+    0%,
-+    50% {
-+        opacity: 0;
-+    }
-+    100% {
-+        opacity: 1;
-+    }
-+}
-+
-+@keyframes toolbar-fade-out {
-+    from {
-+        opacity: 1;
-+    }
-+    to {
-+        opacity: 0;
-+    }
-+}
-+
-+.app:is(.opening-post, .closing-post)::view-transition-old(opened-post),
-+.app:is(.opening-post, .closing-post)::view-transition-new(opened-post) {
-+    width: 100%;
-+    height: 100%;
-+}
-+
-+/* The tile is cover-cropped and the fullscreen image is contained at its
-+   natural aspect; sizing the views to the morphing group with per-view
-+   object-fit keeps either snapshot from overflowing the group. */
-+.app:is(.opening-post, .closing-post)::view-transition-old(opened-post) {
-+    object-fit: cover;
-+}
-+
-+.app:is(.opening-post, .closing-post)::view-transition-new(opened-post) {
-+    object-fit: contain;
 +}
 +
  /* unscoped so it applies to FallbackVideo */
@@ -825,10 +640,10 @@ index abd188a..600bb30 100644
 +    touch-action: none;
 +}
 +
-+/* Pin the fullscreen image box to its container: the shared-element
-+   snapshot, the live element after the transition, and the
-+   sample-to-full-resolution swap then all share one box, so panzoom
-+   never renders a frame against a stale natural-size layout. */
++/* Pin the fullscreen image box to its container: the FLIP travel,
++   the settled live element, and the sample-to-full-resolution swap
++   then all share one box, so panzoom never renders a frame against
++   a stale natural-size layout. */
 +.app .content-tab img.fullscreen-content {
 +    inline-size: 100%;
 +    block-size: 100%;
@@ -837,7 +652,7 @@ index abd188a..600bb30 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +488,12 @@ onUnmounted(() => {
+@@ -156,26 +336,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -869,16 +684,10 @@ index abd188a..600bb30 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..bb4ea64 100644
+index 3341518..cf57103 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -1,23 +1,16 @@
- <script setup lang="ts">
--import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
-+import { type CSSProperties, computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef, watch } from "vue";
- import { useRouter } from "vue-router";
- import {
-     useDownloadURL,
+@@ -6,18 +6,11 @@ import {
      useIsVideo,
      useMainContainer,
      usePostList,
@@ -886,7 +695,7 @@ index 3341518..bb4ea64 100644
  } from "@/composable";
  import { postAllowed } from "@/content-policy";
 +import { openingSample } from "@/opening-sample";
-+import { runViewTransition } from "@/view-transition";
++import { suppressNextLeaveAnimation } from "./shared-element";
  import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
 -import IconArrowLeft from "~icons/bi/arrow-left";
 -import IconArrowRight from "~icons/bi/arrow-right";
@@ -899,7 +708,7 @@ index 3341518..bb4ea64 100644
  import ScreenCover from "../ScreenCover.vue";
  import ContentTab from "./ContentTab.vue";
  import InfoTab from "./InfoTab.vue";
-@@ -39,70 +32,141 @@ const post = computed(() => viewPosts.value[postIndex]);
+@@ -39,70 +32,90 @@ const post = computed(() => viewPosts.value[postIndex]);
  
  const currentTab = ref<Tab>("content");
  const favAnimation = ref(false);
@@ -970,67 +779,15 @@ index 3341518..bb4ea64 100644
  };
  
 -function close() {
-+const viewerRoot = useTemplateRef("viewerRoot");
-+let closing = false;
-+
 +function close(animated = true) {
      store.chipMenu = null;
--    store.fullscreenPostIndex = null;
 +    openingSample.value = null;
-+    const finish = () => {
-+        store.fullscreenPostIndex = null;
-+    };
-+    // Content-policy exclusion closes immediately, without animation.
-+    const scope = viewerRoot.value?.closest<HTMLElement>(".app");
-+    const viewerImg = viewerRoot.value?.querySelector<HTMLImageElement>(
-+        "img.fullscreen-content",
-+    );
-+    const tile = scope?.querySelector<HTMLImageElement>(
-+        `button[aria-label="Open post ${post.value?.id}"] img`,
-+    );
-+    if (
-+        !animated ||
-+        closing ||
-+        !scope ||
-+        !viewerImg?.naturalWidth ||
-+        !tile?.naturalWidth ||
-+        isVideo.value ||
-+        currentTab.value !== "content" ||
-+        !("startViewTransition" in scope) ||
-+        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
-+    ) {
-+        finish();
-+        return;
++    // Content-policy exclusion closes immediately, without the
++    // leave travel; the <Transition> leave hook checks this flag.
++    if (!animated) {
++        suppressNextLeaveAnimation();
 +    }
-+    closing = true;
-+    viewerImg.style.viewTransitionName = "opened-post";
-+    const transition = runViewTransition(
-+        scope as HTMLElement & {
-+            startViewTransition: Document["startViewTransition"];
-+        },
-+        async () => {
-+            viewerImg.style.viewTransitionName = "";
-+            const freshTile = scope.querySelector<HTMLImageElement>(
-+                `button[aria-label="Open post ${post.value?.id}"] img`,
-+            );
-+            if (freshTile) {
-+                freshTile.style.viewTransitionName = "opened-post";
-+            }
-+            scope.classList.add("closing-post");
-+            finish();
-+            await nextTick();
-+        },
-+    );
-+    const cleanup = () => {
-+        scope.classList.remove("closing-post");
-+        tile.style.viewTransitionName = "";
-+        closing = false;
-+    };
-+    if (transition) {
-+        void transition.finished.finally(cleanup).catch(() => {});
-+    } else {
-+        cleanup();
-+    }
+     store.fullscreenPostIndex = null;
  }
  
 +// Close immediately if the viewed post becomes excluded (for example
@@ -1091,7 +848,7 @@ index 3341518..bb4ea64 100644
      let caught = false;
  
      if (e.key === "Escape") {
-@@ -136,7 +200,27 @@ const tabClasses = computed(() => {
+@@ -136,7 +149,27 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -1120,7 +877,7 @@ index 3341518..bb4ea64 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +234,14 @@ async function showNextPost() {
+@@ -150,7 +183,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1136,7 +893,7 @@ index 3341518..bb4ea64 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +260,12 @@ async function showPrevPost() {
+@@ -169,7 +209,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1150,7 +907,7 @@ index 3341518..bb4ea64 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +275,87 @@ async function showPrevPost() {
+@@ -179,21 +224,87 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1243,12 +1000,12 @@ index 3341518..bb4ea64 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -235,22 +397,24 @@ onUnmounted(() => {
+@@ -235,22 +346,24 @@ onUnmounted(() => {
  </script>
  
  <template>
 -    <div class="fullscreen-viewer">
-+    <div class="fullscreen-viewer" ref="viewerRoot">
++    <div class="fullscreen-viewer" :data-post-id="post.id">
          <ScreenCover />
          <div class="viewer-container">
              <div
@@ -1271,7 +1028,7 @@ index 3341518..bb4ea64 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +426,32 @@ onUnmounted(() => {
+@@ -262,22 +375,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1306,7 +1063,7 @@ index 3341518..bb4ea64 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +459,30 @@ onUnmounted(() => {
+@@ -285,14 +408,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1341,7 +1098,7 @@ index 3341518..bb4ea64 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +490,44 @@ onUnmounted(() => {
+@@ -300,29 +439,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1389,7 +1146,7 @@ index 3341518..bb4ea64 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +538,7 @@ onUnmounted(() => {
+@@ -333,6 +487,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1397,7 +1154,7 @@ index 3341518..bb4ea64 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +555,7 @@ onUnmounted(() => {
+@@ -349,6 +504,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1405,7 +1162,7 @@ index 3341518..bb4ea64 100644
  }
  
  .tab {
-@@ -363,52 +570,52 @@ onUnmounted(() => {
+@@ -363,54 +519,67 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1419,11 +1176,6 @@ index 3341518..bb4ea64 100644
 -    background-color: rgba(0, 0, 0, 0.5);
 -    box-shadow: 0 0 0.8rem #0009;
 -    padding: 0 0.2rem;
-+
-+    @media (prefers-reduced-motion: no-preference) {
-+        transition: opacity var(--md-sys-motion-duration-short4)
-+            var(--md-sys-motion-easing-standard);
-+    }
 +
 +    @supports (backdrop-filter: blur(16px)) {
 +        --container-color: color-mix(
@@ -1457,41 +1209,59 @@ index 3341518..bb4ea64 100644
 -            opacity: 1;
 -        }
 -    }
-+/* While the shared image travels, the toolbar is captured as its
-+   own view-transition group above the image (see ContentTab.vue)
-+   and removed from pointer reach; it remains keyboard-focusable. */
-+.app:is(.opening-post, .closing-post) .tab-menu {
-+    view-transition-name: opened-post-toolbar;
++/* Toolbar fade via Vue's <Transition> classes (see App.vue): late
++   fade-in on enter, quick fade-out on leave, and no pointer reach
++   while travelling. It remains keyboard-focusable throughout. */
++.viewer-enter-active .tab-menu,
++.viewer-leave-active .tab-menu {
 +    pointer-events: none;
 +}
  
 -    &:disabled {
 -        opacity: 0.2;
 -        cursor: default;
--    }
-+.menu-btn {
-+    @include md-toolbar-action;
- }
++@media (prefers-reduced-motion: no-preference) {
++    .viewer-enter-active .tab-menu {
++        transition: opacity var(--md-sys-motion-duration-short4)
++            var(--md-sys-motion-easing-standard);
++        transition-delay: calc(var(--md-sys-motion-duration-long2) / 2);
+     }
+-}
  
 -.fav-btn {
 -    .bi {
 -        position: relative;
 -        top: 2px;
--    }
++    .viewer-leave-active .tab-menu {
++        transition: opacity var(--md-sys-motion-duration-short4)
++            var(--md-sys-motion-easing-standard);
+     }
+ 
+-    &.favorited {
+-        color: pink;
++    .viewer-enter-from .tab-menu,
++    .viewer-leave-to .tab-menu {
++        opacity: 0;
+     }
+ }
+ 
++.menu-btn {
++    @include md-toolbar-action;
++}
++
 +.fav-btn[aria-pressed="true"] {
 +    --container-color: var(--md-sys-color-tertiary-container);
 +    --icon-color: var(--md-sys-color-on-tertiary-container);
 +}
- 
--    &.favorited {
--        color: pink;
--    }
++
 +.fav-btn:not([aria-pressed="true"]) {
 +    --icon-color: var(--md-sys-color-tertiary);
- }
- 
++}
++
  @keyframes fav-thump {
-@@ -424,20 +631,17 @@ onUnmounted(() => {
+     0% {
+         scale: 1.2;
+@@ -424,20 +593,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1716,6 +1486,333 @@ index 9f464b0..19937aa 100644
              </a>
          </template>
      </DropdownMenu>
+diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
+new file mode 100644
+index 0000000..77916b3
+--- /dev/null
++++ b/client/src/components/fullscreen-view/shared-element.ts
+@@ -0,0 +1,321 @@
++import { openingSample } from "@/opening-sample";
++
++// Shared-element open/close for the fullscreen viewer, driven by
++// Vue's built-in <Transition> JS hooks (see App.vue). The destination
++// image morphs from the grid tile's rect to its fullscreen rect
++// with WAAPI: it flies with object-fit: cover (like the tile) while
++// a contain clone crossfades in over the second half of the travel,
++// since the settled image is contained. One element animates -- no
++// view-transition snapshots, scene crossfades, or pseudo-element
++// customisation to fight. Scrim and toolbar fades are plain CSS
++// transitions keyed off the Transition classes (ContentTab.vue,
++// FullscreenView.vue).
++//
++// Enter/leave interruption is handled by Vue: a cancelled enter
++// cleans up via the cancelled hooks below, then leave runs from the
++// element's current visual rect.
++
++type FlipState = {
++    clone?: HTMLElement;
++    animations: Animation[];
++    destImg?: HTMLImageElement;
++};
++
++const states = new WeakMap<Element, FlipState>();
++let suppressNextLeave = false;
++
++// Content-policy exclusion must remove the viewer immediately,
++// without the leave travel. FullscreenView sets this before closing.
++export function suppressNextLeaveAnimation() {
++    suppressNextLeave = true;
++}
++
++function stateFor(el: Element): FlipState {
++    let state = states.get(el);
++    if (!state) {
++        state = { animations: [] };
++        states.set(el, state);
++    }
++    return state;
++}
++
++function cleanupFlip(el: Element) {
++    const state = states.get(el);
++    if (!state) {
++        return;
++    }
++    for (const animation of state.animations) {
++        animation.cancel();
++    }
++    state.clone?.remove();
++    const img = state.destImg;
++    if (img) {
++        img.style.position = "";
++        img.style.left = "";
++        img.style.top = "";
++        img.style.width = "";
++        img.style.height = "";
++        img.style.objectFit = "";
++        img.style.visibility = "";
++    }
++    states.delete(el);
++}
++
++function releaseSample() {
++    const sample = openingSample.value;
++    if (sample?.held) {
++        openingSample.value = { ...sample, held: false };
++    }
++}
++
++function motionTokens(el: Element) {
++    const styles = getComputedStyle(el);
++    const rawDuration = styles
++        .getPropertyValue("--md-sys-motion-duration-long2")
++        .trim();
++    const parsed = parseFloat(rawDuration);
++    return {
++        duration: Number.isFinite(parsed)
++            ? parsed * (rawDuration.endsWith("ms") ? 1 : 1000)
++            : 0,
++        easing:
++            styles
++                .getPropertyValue("--md-sys-motion-easing-spatial-spring")
++                .trim() || "ease-out",
++        standardEasing:
++            styles.getPropertyValue("--md-sys-motion-easing-standard").trim() ||
++            "ease-out",
++    };
++}
++
++function reducedMotion() {
++    return window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
++}
++
++function findTileRect(viewer: Element): DOMRect | null {
++    const postId = (viewer as HTMLElement).dataset.postId;
++    if (!postId) {
++        return null;
++    }
++    const scope = viewer.closest<HTMLElement>(".app") ?? document.body;
++    const tile = scope.querySelector<HTMLImageElement>(
++        `button[aria-label="Open post ${postId}"] img`,
++    );
++    if (!tile?.naturalWidth) {
++        return null;
++    }
++    const rect = tile.getBoundingClientRect();
++    return rect.width > 0 && rect.height > 0 ? rect : null;
++}
++
++function findDestImg(viewer: Element): HTMLImageElement | null {
++    const img = viewer.querySelector<HTMLImageElement>(
++        "img.fullscreen-content",
++    );
++    return img && img.clientWidth > 0 ? img : null;
++}
++
++// Position the destination image (and its contain clone) in
++// offsetParent coordinates for the flight.
++function pinImage(
++    img: HTMLImageElement,
++    rect: { left: number; top: number; width: number; height: number },
++) {
++    img.style.position = "absolute";
++    img.style.left = `${rect.left}px`;
++    img.style.top = `${rect.top}px`;
++    img.style.width = `${rect.width}px`;
++    img.style.height = `${rect.height}px`;
++}
++
++function relativeRect(
++    img: HTMLImageElement,
++    rect: DOMRect,
++): { left: number; top: number; width: number; height: number } {
++    const parentRect = (
++        img.offsetParent as HTMLElement | null
++    )?.getBoundingClientRect();
++    return {
++        left: rect.left - (parentRect?.left ?? 0),
++        top: rect.top - (parentRect?.top ?? 0),
++        width: rect.width,
++        height: rect.height,
++    };
++}
++
++function makeContainClone(img: HTMLImageElement): HTMLElement {
++    const clone = img.cloneNode(false) as HTMLElement;
++    clone.removeAttribute("id");
++    clone.setAttribute("aria-hidden", "true");
++    clone.style.position = "absolute";
++    clone.style.left = img.style.left;
++    clone.style.top = img.style.top;
++    clone.style.width = img.style.width;
++    clone.style.height = img.style.height;
++    clone.style.objectFit = "contain";
++    clone.style.pointerEvents = "none";
++    clone.style.opacity = "0";
++    img.parentElement?.append(clone);
++    return clone;
++}
++
++export function viewerBeforeEnter(el: Element) {
++    // Hide the destination image until the enter hook has measured
++    // both rects, so its settled layout never paints for a frame.
++    // The element is not in the document yet, so no layout check.
++    const img = el.querySelector<HTMLImageElement>(
++        "img.fullscreen-content",
++    );
++    if (img) {
++        img.style.visibility = "hidden";
++        stateFor(el).destImg = img;
++    }
++}
++
++export function viewerEnter(el: Element, done: () => void) {
++    const state = stateFor(el);
++    const img = state.destImg ?? findDestImg(el);
++    const finish = () => {
++        cleanupFlip(el);
++        releaseSample();
++        done();
++    };
++    if (!img || reducedMotion()) {
++        if (img) {
++            img.style.visibility = "";
++        }
++        finish();
++        return;
++    }
++    const tileRect = findTileRect(el);
++    if (!tileRect) {
++        img.style.visibility = "";
++        finish();
++        return;
++    }
++    const { duration, easing, standardEasing } = motionTokens(el);
++    if (duration <= 0) {
++        img.style.visibility = "";
++        finish();
++        return;
++    }
++    const finalRect = relativeRect(img, img.getBoundingClientRect());
++    const startRect = relativeRect(img, tileRect);
++    pinImage(img, finalRect);
++    img.style.objectFit = "cover";
++    img.style.visibility = "";
++    state.destImg = img;
++    const clone = makeContainClone(img);
++    state.clone = clone;
++
++    const flight = img.animate(
++        [
++            {
++                left: `${startRect.left}px`,
++                top: `${startRect.top}px`,
++                width: `${startRect.width}px`,
++                height: `${startRect.height}px`,
++            },
++            {
++                left: `${finalRect.left}px`,
++                top: `${finalRect.top}px`,
++                width: `${finalRect.width}px`,
++                height: `${finalRect.height}px`,
++            },
++        ],
++        { duration, easing },
++    );
++    const crossfade = clone.animate(
++        [
++            { opacity: 0, offset: 0 },
++            { opacity: 0, offset: 0.35 },
++            { opacity: 1, offset: 0.65 },
++            { opacity: 1, offset: 1 },
++        ],
++        { duration, easing: standardEasing },
++    );
++    state.animations.push(flight, crossfade);
++    void flight.finished.then(finish, finish);
++}
++
++export function viewerLeave(el: Element, done: () => void) {
++    if (suppressNextLeave) {
++        suppressNextLeave = false;
++        cleanupFlip(el);
++        done();
++        return;
++    }
++    cleanupFlip(el);
++    const state = stateFor(el);
++    const img = findDestImg(el);
++    const tileRect = img ? findTileRect(el) : null;
++    const { duration, easing, standardEasing } = motionTokens(el);
++    if (!img || !tileRect || reducedMotion() || duration <= 0) {
++        // No shared-element target: fade the whole viewer out. The
++        // scrim/toolbar CSS leave transitions run alongside.
++        const fade = (el as HTMLElement).animate(
++            [{ opacity: 1 }, { opacity: 0 }],
++            { duration: duration || 0, easing: standardEasing },
++        );
++        state.animations.push(fade);
++        void fade.finished.then(done, done);
++        return;
++    }
++    // Morph from the image's current visual rect (zoom included)
++    // back into the tile; panzoom's transform is dropped, as the
++    // viewer is going away.
++    const currentRect = relativeRect(img, img.getBoundingClientRect());
++    const startRect = relativeRect(img, img.getBoundingClientRect());
++    img.style.transform = "";
++    pinImage(img, currentRect);
++    img.style.objectFit = "cover";
++    state.destImg = img;
++    const clone = makeContainClone(img);
++    clone.style.opacity = "1";
++    state.clone = clone;
++    const targetRect = relativeRect(img, tileRect);
++
++    const flight = img.animate(
++        [
++            {
++                left: `${startRect.left}px`,
++                top: `${startRect.top}px`,
++                width: `${startRect.width}px`,
++                height: `${startRect.height}px`,
++            },
++            {
++                left: `${targetRect.left}px`,
++                top: `${targetRect.top}px`,
++                width: `${targetRect.width}px`,
++                height: `${targetRect.height}px`,
++            },
++        ],
++        { duration, easing },
++    );
++    const crossfade = clone.animate(
++        [
++            { opacity: 1, offset: 0 },
++            { opacity: 1, offset: 0.35 },
++            { opacity: 0, offset: 0.65 },
++            { opacity: 0, offset: 1 },
++        ],
++        { duration, easing: standardEasing },
++    );
++    state.animations.push(flight, crossfade);
++    void flight.finished.then(() => {
++        cleanupFlip(el);
++        done();
++    }, () => {
++        cleanupFlip(el);
++        done();
++    });
++}
++
++export function viewerEnterCancelled(el: Element) {
++    cleanupFlip(el);
++    releaseSample();
++}
++
++export function viewerLeaveCancelled(el: Element) {
++    cleanupFlip(el);
++}
 diff --git a/client/src/composable.ts b/client/src/composable.ts
 index 8060174..2506ea1 100644
 --- a/client/src/composable.ts
