@@ -1,4 +1,4 @@
-From 99cd77e937a309efdd4b564d11c9b8901e1abac3 Mon Sep 17 00:00:00 2001
+From 807b5d9647680d39434facac002c012d3a118273 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -20,12 +20,12 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  client/src/assets/_md-list.scss          |  85 ++++++
  client/src/assets/_md-menu.scss          | 132 +++++++++
  client/src/assets/_md-snackbar.scss      |  58 ++++
- client/src/assets/_md-sys-tokens.scss    | 260 +++++++++++++++++
+ client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
  client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2087 insertions(+), 37 deletions(-)
+ 18 files changed, 2091 insertions(+), 37 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -1521,10 +1521,10 @@ index 0000000..3c3f1a3
 +}
 diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
 new file mode 100644
-index 0000000..dfe23fa
+index 0000000..5195468
 --- /dev/null
 +++ b/client/src/assets/_md-sys-tokens.scss
-@@ -0,0 +1,260 @@
+@@ -0,0 +1,264 @@
 +// Material 3 system tokens (shape, space, motion, elevation,
 +// typescale, typeface, icon), from labs/gb/styles at the pinned
 +// material-web revision; colour tokens are generated per scheme.
@@ -1614,6 +1614,10 @@ index 0000000..dfe23fa
 +    --md-sys-motion-spring-default-spatial-duration: 500ms;
 +    --md-sys-motion-spring-slow-spatial: cubic-bezier(0.39, 1.29, 0.35, 0.98);
 +    --md-sys-motion-spring-slow-spatial-duration: 650ms;
++    // Cubic-bezier approximation of the spatial spring with damping
++    // ratio 0.9 and stiffness 700, for shared-element and drawer
++    // spatial motion. Pair with --md-sys-motion-duration-long2 (500ms).
++    --md-sys-motion-easing-spatial-spring: cubic-bezier(0.27, 1.06, 0.18, 1);
 +
 +    // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
 +    --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
