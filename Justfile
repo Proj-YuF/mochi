@@ -3,8 +3,8 @@
 # are cloned at pinned revisions and composed at build time.
 #
 # Pins (full commit SHAs):
-#   booruview    a7c0163c2a3d736d854ba23dab41ec402544fc48
-#   material-web 46a045119726ee955824676abef18d1d7f355c4a
+#   booruview    dabf6606b50488476fbedce6a86dce4c49ec6ace
+#   material-web 86a9ab8b346eb38c333f1fa81d870ef52587fc12
 # The pins also live in scripts/compose.sh, which is the single place
 # that performs the cloning; keep the two in sync when a pin moves.
 
@@ -30,6 +30,8 @@ build:
       && rm -rf "{{justfile_directory()}}/dist" \
       && cp -r "$dest/booruview/client/dist" "{{justfile_directory()}}/dist" \
       && printf '{"version":"%s"}\n' "$build_id" > "{{justfile_directory()}}/dist/mochi-version.json" \
+      && grep -Fxq "{\"version\":\"$build_id\"}" "{{justfile_directory()}}/dist/mochi-version.json" \
+      && grep -R --include='*.js' -F -q -- "$build_id" "{{justfile_directory()}}/dist/assets" \
       && echo "build: client dist copied to {{justfile_directory()}}/dist"
 
 # Regenerate a component's patch series from a working tree: a

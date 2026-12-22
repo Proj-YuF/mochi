@@ -1,0 +1,2637 @@
+From 6a58429c03d9d7817bd991d280e1881c905eeaba Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:38:20 -0500
+Subject: [PATCH] [Mochi] Add viewer touch and media physics
+
+---
+ .../fullscreen-view/ContentTab.test.ts        | 626 ++++++++++++-
+ .../components/fullscreen-view/ContentTab.vue | 815 ++++++++++++++---
+ client/src/viewer-physics.test.ts             | 217 +++++
+ client/src/viewer-physics.ts                  | 842 ++++++++++++++++++
+ 4 files changed, 2372 insertions(+), 128 deletions(-)
+ create mode 100644 client/src/viewer-physics.test.ts
+ create mode 100644 client/src/viewer-physics.ts
+
+diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
+index d98a10a..e15ecf4 100644
+--- a/client/src/components/fullscreen-view/ContentTab.test.ts
++++ b/client/src/components/fullscreen-view/ContentTab.test.ts
+@@ -46,14 +46,99 @@ const makePost = (
+ 
+ let wrapper: ReturnType<typeof mount> | null = null;
+ 
+-function mountContentTab(post: Post) {
++function mountContentTab(post: Post, active = true) {
+     const w = mount(ContentTab, {
+-        props: { post },
++        props: { post, active },
+     });
+     wrapper = w;
+     return w;
+ }
+ 
++type TouchPoint = { clientX: number; clientY: number };
++
++function dispatchTouch(
++    wrapper: ReturnType<typeof mount>,
++    type: "touchstart" | "touchmove" | "touchend",
++    touches: TouchPoint[],
++    changedTouches = touches,
++    target = wrapper.find(".viewer-gesture-surface").element,
++) {
++    const event = new Event(type, { bubbles: true, cancelable: true });
++    Object.defineProperties(event, {
++        touches: { value: touches },
++        changedTouches: { value: changedTouches },
++    });
++    target.dispatchEvent(event);
++}
++
++function swipe(
++    wrapper: ReturnType<typeof mount>,
++    from: TouchPoint,
++    to: TouchPoint,
++) {
++    dispatchTouch(wrapper, "touchstart", [from]);
++    dispatchTouch(wrapper, "touchmove", [to]);
++    dispatchTouch(wrapper, "touchend", [], [to]);
++}
++
++function setRect(
++    element: Element,
++    rect: { left: number; top: number; width: number; height: number },
++) {
++    Object.defineProperty(element, "getBoundingClientRect", {
++        configurable: true,
++        value: () =>
++            ({
++                x: rect.left,
++                y: rect.top,
++                left: rect.left,
++                top: rect.top,
++                right: rect.left + rect.width,
++                bottom: rect.top + rect.height,
++                width: rect.width,
++                height: rect.height,
++                toJSON: () => ({}),
++            }) as DOMRect,
++    });
++}
++
++function mockAndFinishAnimationFrames() {
++    const callbacks: FrameRequestCallback[] = [];
++    vi.spyOn(window, "requestAnimationFrame").mockImplementation((callback) => {
++        callbacks.push(callback);
++        return callbacks.length;
++    });
++    return () => {
++        let timestamp = performance.now();
++        let count = 0;
++        while (callbacks.length && count < 100) {
++            timestamp += 16;
++            callbacks.shift()?.(timestamp);
++            count++;
++        }
++    };
++}
++
++function pinchToZoom(wrapper: ReturnType<typeof mount>) {
++    dispatchTouch(wrapper, "touchstart", [
++        { clientX: 25, clientY: 50 },
++        { clientX: 75, clientY: 50 },
++    ]);
++    dispatchTouch(wrapper, "touchmove", [
++        { clientX: 10, clientY: 50 },
++        { clientX: 90, clientY: 50 },
++    ]);
++    dispatchTouch(
++        wrapper,
++        "touchend",
++        [],
++        [
++            { clientX: 10, clientY: 50 },
++            { clientX: 90, clientY: 50 },
++        ],
++    );
++}
++
+ describe("ContentTab", () => {
+     beforeEach(() => {
+         store.account = null;
+@@ -76,34 +161,537 @@ describe("ContentTab", () => {
+         vi.restoreAllMocks();
+     });
+ 
+-    it("clicking the left nav button emits prev and the right emits next by default", async () => {
++    it("reports left and right horizontal swipes to the gallery track", () => {
+         const w = mountContentTab(makePost(1));
+-        await w.find(".hidden-nav-left-btn").trigger("click");
+-        expect(w.emitted("prev")).toHaveLength(1);
+-        expect(w.emitted("next")).toBeUndefined();
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
+-        expect(w.emitted("next")).toHaveLength(1);
+-        expect(w.emitted("prev")).toHaveLength(1);
++        swipe(
++            w,
++            { clientX: 200, clientY: 200 },
++            { clientX: 100, clientY: 200 },
++        );
++        swipe(
++            w,
++            { clientX: 100, clientY: 200 },
++            { clientX: 200, clientY: 200 },
++        );
++
++        expect(w.emitted("gallery-release")).toEqual([
++            [{ deltaX: -100, velocityX: expect.any(Number), cancelled: false }],
++            [{ deltaX: 100, velocityX: expect.any(Number), cancelled: false }],
++        ]);
++    });
++
++    it("keeps the image touch stream away from Panzoom's touch listener", () => {
++        store.settings.enablePanZoom = true;
++        const w = mountContentTab(makePost(1));
++        const image = w.find("img.progressive-image").element;
++        const panzoomTouch = vi.fn();
++        image.addEventListener("touchstart", panzoomTouch);
++
++        dispatchTouch(
++            w,
++            "touchstart",
++            [{ clientX: 100, clientY: 100 }],
++            undefined,
++            image,
++        );
++
++        expect(panzoomTouch).not.toHaveBeenCalled();
+     });
+ 
+-    it("swaps prev/next when swapLeftRightPostNavButtons is enabled", async () => {
+-        store.settings.swapLeftRightPostNavButtons = true;
++    it("does not page from an image tap", async () => {
+         const w = mountContentTab(makePost(1));
++        await w.find("img.progressive-image").trigger("click");
+ 
+-        await w.find(".hidden-nav-left-btn").trigger("click");
+-        expect(w.emitted("next")).toHaveLength(1);
+         expect(w.emitted("prev")).toBeUndefined();
++        expect(w.emitted("next")).toBeUndefined();
++        expect(w.find(".hidden-nav-btn").exists()).toBe(false);
++    });
++
++    it("closes when a tap lands outside the media", () => {
++        const w = mountContentTab(makePost(1));
++        const surface = w.find(".viewer-gesture-surface").element;
++
++        dispatchTouch(w, "touchstart", [{ clientX: 300, clientY: 200 }]);
++        dispatchTouch(
++            w,
++            "touchend",
++            [],
++            [{ clientX: 300, clientY: 200 }],
++            surface,
++        );
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("closes on a mouse click outside media before any touch", async () => {
++        vi.spyOn(performance, "now").mockReturnValue(0);
++        const w = mountContentTab(makePost(1));
++
++        await w.find(".viewer-gesture-surface").trigger("click");
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("uses the lift point when a touch crosses the media edge", () => {
++        const w = mountContentTab(makePost(1));
++        const surface = w.find(".viewer-gesture-surface").element;
++        const image = w.find("img.progressive-image").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++        setRect(image, { left: 100, top: 100, width: 100, height: 100 });
++
++        dispatchTouch(
++            w,
++            "touchstart",
++            [{ clientX: 199, clientY: 150 }],
++            undefined,
++            image,
++        );
++        dispatchTouch(
++            w,
++            "touchend",
++            [],
++            [{ clientX: 205, clientY: 150 }],
++            image,
++        );
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("uses quadratic shrink and fade while a downward drag is in progress", async () => {
++        store.settings.highResImages = true;
++        const w = mountContentTab(makePost(1));
++        const surface = w.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++
++        dispatchTouch(w, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(w, "touchmove", [{ clientX: 200, clientY: 200 }]);
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "translate3d(0px, 100px, 0px) scale(0.9509)",
++        );
++        expect(w.emitted("dismiss-progress")).toEqual([[100]]);
++    });
++
++    it("springs a short, slow downward drag back instead of snapping", async () => {
++        store.settings.highResImages = true;
++        const w = mountContentTab(makePost(1));
++        const surface = w.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++        const callbacks: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                callbacks.push(callback);
++                return callbacks.length;
++            },
++        );
++        const times = [0, 10_000, 10_000, 10_000];
++        vi.spyOn(performance, "now").mockImplementation(
++            () => times.shift() ?? 10_000,
++        );
++
++        dispatchTouch(w, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(w, "touchmove", [{ clientX: 200, clientY: 108 }]);
++        await w.vm.$nextTick();
++        const releasedStyle = w
++            .find(".viewer-gesture-media")
++            .attributes("style");
++        dispatchTouch(w, "touchend", [], [{ clientX: 200, clientY: 108 }]);
++        await w.vm.$nextTick();
++
++        expect(w.emitted("close")).toBeUndefined();
++        expect(w.find(".viewer-gesture-media").attributes("style")).toBe(
++            releasedStyle,
++        );
++        let timestamp = 10_000;
++        timestamp += 16;
++        callbacks.shift()?.(timestamp);
++        await w.vm.$nextTick();
++        expect(w.find(".viewer-gesture-media").attributes("style")).not.toBe(
++            releasedStyle,
++        );
++        let frames = 0;
++        while (callbacks.length && frames < 100) {
++            timestamp += 16;
++            callbacks.shift()?.(timestamp);
++            frames++;
++        }
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "translate3d(0px, 0px, 0px) scale(1)",
++        );
++    });
++
++    it("closes on a short downward flick using projected release travel", async () => {
++        const w = mountContentTab(makePost(1));
++        const callbacks: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                callbacks.push(callback);
++                return callbacks.length;
++            },
++        );
++        const times = [0, 13, 13, 13];
++        vi.spyOn(performance, "now").mockImplementation(
++            () => times.shift() ?? 13,
++        );
++
++        dispatchTouch(w, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(w, "touchmove", [{ clientX: 200, clientY: 108 }]);
++        dispatchTouch(w, "touchend", [], [{ clientX: 200, clientY: 108 }]);
++        let timestamp = 13;
++        let frames = 0;
++        while (callbacks.length && frames < 100) {
++            timestamp += 16;
++            callbacks.shift()?.(timestamp);
++            frames++;
++        }
++        await w.vm.$nextTick();
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("lets high-resolution pinches exceed the fixed four-times zoom cap", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
++        const w = mountContentTab(
++            makePost(1, "https://example.com/img.jpg", {
++                width: 4000,
++                height: 2000,
++            }),
++        );
++        const surface = w.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++
++        dispatchTouch(w, "touchstart", [
++            { clientX: 175, clientY: 100 },
++            { clientX: 225, clientY: 100 },
++        ]);
++        dispatchTouch(w, "touchmove", [
++            { clientX: 0, clientY: 100 },
++            { clientX: 400, clientY: 100 },
++        ]);
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(8)",
++        );
++    });
++
++    it("springs a pinch past its resolution limit back to the maximum", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
++        const w = mountContentTab(
++            makePost(1, "https://example.com/img.jpg", {
++                width: 4000,
++                height: 2000,
++            }),
++        );
++        const surface = w.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++        const finishFrames = mockAndFinishAnimationFrames();
++
++        dispatchTouch(w, "touchstart", [
++            { clientX: 199.5, clientY: 100 },
++            { clientX: 200.5, clientY: 100 },
++        ]);
++        dispatchTouch(w, "touchmove", [
++            { clientX: 150, clientY: 100 },
++            { clientX: 250, clientY: 100 },
++        ]);
++        await w.vm.$nextTick();
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(84)",
++        );
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
+-        expect(w.emitted("prev")).toHaveLength(1);
++        dispatchTouch(
++            w,
++            "touchend",
++            [],
++            [
++                { clientX: 150, clientY: 100 },
++                { clientX: 250, clientY: 100 },
++            ],
++        );
++        finishFrames();
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(60)",
++        );
+     });
+ 
+-    it("does not render the nav buttons when enableClickImageToChange is false", () => {
+-        store.settings.enableClickImageToChange = false;
++    it("springs a double tap to aspect fill and back to the fitted size", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
+         const w = mountContentTab(makePost(1));
+-        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
+-        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
++        const surface = w.find(".viewer-gesture-surface").element;
++        const image = w.find("img.progressive-image").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++        const finishFrames = mockAndFinishAnimationFrames();
++        const tap = () => {
++            const touch = [{ clientX: 200, clientY: 300 }];
++            dispatchTouch(w, "touchstart", touch, touch, image);
++            dispatchTouch(w, "touchend", [], touch, image);
++        };
++
++        tap();
++        tap();
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(1)",
++        );
++        finishFrames();
++        await w.vm.$nextTick();
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(6)",
++        );
++
++        tap();
++        tap();
++        finishFrames();
++        await w.vm.$nextTick();
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "scale(1)",
++        );
++    });
++
++    it("hands a zoomed image to the gallery on the next outward drag after reaching its edge", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
++        const w = mountContentTab(
++            makePost(1, "https://example.com/img.jpg", {
++                width: 100,
++                height: 100,
++            }),
++        );
++        const surface = w.find(".viewer-gesture-surface").element;
++        vi.spyOn(surface, "getBoundingClientRect").mockReturnValue({
++            x: 0,
++            y: 0,
++            left: 0,
++            top: 0,
++            right: 100,
++            bottom: 100,
++            width: 100,
++            height: 100,
++            toJSON: () => {},
++        });
++
++        pinchToZoom(w);
++        await w.vm.$nextTick();
++
++        swipe(w, { clientX: 80, clientY: 50 }, { clientX: -80, clientY: 50 });
++        expect(w.emitted("next")).toBeUndefined();
++
++        swipe(w, { clientX: 80, clientY: 50 }, { clientX: -80, clientY: 50 });
++        expect(w.emitted("gallery-release")).toHaveLength(1);
++    });
++
++    it("lets a zoomed image pan upward", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
++        const w = mountContentTab(
++            makePost(1, "https://example.com/img.jpg", {
++                width: 100,
++                height: 100,
++            }),
++        );
++        vi.spyOn(
++            w.find(".viewer-gesture-surface").element,
++            "getBoundingClientRect",
++        ).mockReturnValue({
++            x: 0,
++            y: 0,
++            left: 0,
++            top: 0,
++            right: 100,
++            bottom: 100,
++            width: 100,
++            height: 100,
++            toJSON: () => {},
++        });
++        pinchToZoom(w);
++        await w.vm.$nextTick();
++
++        swipe(w, { clientX: 50, clientY: 80 }, { clientX: 50, clientY: -80 });
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).toContain(
++            "translate3d(0px, -160px, 0px)",
++        );
++    });
++
++    it("catches a pan coast at its current position instead of its last frame", async () => {
++        store.settings.enablePanZoom = true;
++        store.settings.highResImages = true;
++        const w = mountContentTab(
++            makePost(1, "https://example.com/img.jpg", {
++                width: 100,
++                height: 100,
++            }),
++        );
++        const surface = w.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 100, height: 100 });
++
++        const callbacks: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                callbacks.push(callback);
++                return callbacks.length;
++            },
++        );
++        let now = 0;
++        vi.spyOn(performance, "now").mockImplementation(() => now);
++        const runNextFrame = (timestamp: number) =>
++            callbacks.shift()?.(timestamp);
++
++        pinchToZoom(w);
++        while (callbacks.length) runNextFrame(1000);
++
++        now = 100;
++        dispatchTouch(w, "touchstart", [{ clientX: 50, clientY: 50 }]);
++        now = 110;
++        dispatchTouch(w, "touchmove", [{ clientX: 60, clientY: 50 }]);
++        dispatchTouch(w, "touchend", [], [{ clientX: 60, clientY: 50 }]);
++
++        now = 120;
++        runNextFrame(now);
++        await w.vm.$nextTick();
++        const lastFrame = w.find(".viewer-gesture-media").attributes("style");
++
++        now = 130;
++        dispatchTouch(w, "touchstart", [{ clientX: 60, clientY: 50 }]);
++        await w.vm.$nextTick();
++
++        expect(w.find(".viewer-gesture-media").attributes("style")).not.toBe(
++            lastFrame,
++        );
++    });
++
++    it("allows a downward video swipe to close while keeping video preferences", async () => {
++        store.settings.autoplayVideo = false;
++        store.settings.muteVideo = false;
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++
++        expect(w.find("video").attributes()).toHaveProperty("controls", "");
++        expect(w.find("video").attributes()).toHaveProperty("loop", "");
++        expect((w.find("video").element as HTMLVideoElement).autoplay).toBe(
++            false,
++        );
++        expect((w.find("video").element as HTMLVideoElement).muted).toBe(false);
++        const finishFrames = mockAndFinishAnimationFrames();
++        swipe(w, { clientX: 100, clientY: 40 }, { clientX: 100, clientY: 180 });
++        finishFrames();
++        await w.vm.$nextTick();
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("keeps horizontal gallery swipes available over a video", () => {
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++
++        swipe(
++            w,
++            { clientX: 200, clientY: 120 },
++            { clientX: 100, clientY: 120 },
++        );
++
++        expect(w.emitted("gallery-release")).toHaveLength(1);
++    });
++
++    it("leaves downward drags on native video controls with the video", () => {
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++        vi.spyOn(
++            w.find("video").element,
++            "getBoundingClientRect",
++        ).mockReturnValue({
++            x: 0,
++            y: 0,
++            left: 0,
++            top: 0,
++            right: 400,
++            bottom: 300,
++            width: 400,
++            height: 300,
++            toJSON: () => {},
++        });
++
++        swipe(
++            w,
++            { clientX: 100, clientY: 280 },
++            { clientX: 100, clientY: 400 },
++        );
++
++        expect(w.emitted("close")).toBeUndefined();
++        expect(w.emitted("next")).toBeUndefined();
++    });
++
++    it("does not treat a point outside the video as a native-control hit", async () => {
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++        vi.spyOn(
++            w.find("video").element,
++            "getBoundingClientRect",
++        ).mockReturnValue({
++            x: 0,
++            y: 0,
++            left: 0,
++            top: 0,
++            right: 400,
++            bottom: 300,
++            width: 400,
++            height: 300,
++            toJSON: () => {},
++        });
++
++        const finishFrames = mockAndFinishAnimationFrames();
++        swipe(
++            w,
++            { clientX: 500, clientY: 280 },
++            { clientX: 500, clientY: 400 },
++        );
++        finishFrames();
++        await w.vm.$nextTick();
++
++        expect(w.emitted("close")).toHaveLength(1);
++    });
++
++    it("keeps enabled autoplay and mute preferences on video", () => {
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++
++        expect((w.find("video").element as HTMLVideoElement).autoplay).toBe(
++            true,
++        );
++        expect((w.find("video").element as HTMLVideoElement).muted).toBe(true);
++        expect(w.find("video").attributes("preload")).toBe("auto");
++    });
++
++    it("pauses a video when its gallery page becomes inactive", async () => {
++        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++        const video = w.find("video").element as HTMLVideoElement;
++        const pause = vi.spyOn(video, "pause").mockImplementation(() => {});
++        Object.defineProperty(video, "paused", {
++            configurable: true,
++            value: false,
++        });
++
++        await w.setProps({ active: false });
++
++        expect(pause).toHaveBeenCalledOnce();
++    });
++
++    it("does not autoplay a video rendered on an inactive gallery page", () => {
++        const w = mountContentTab(
++            makePost(1, "https://example.com/movie.mp4"),
++            false,
++        );
++
++        expect((w.find("video").element as HTMLVideoElement).autoplay).toBe(
++            false,
++        );
++        expect(w.find("video").attributes("controls")).toBeUndefined();
++        expect(w.find("video").attributes("preload")).toBe("metadata");
+     });
+ 
+     it("renders a video element for a video post", () => {
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index abd188a..8979505 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -1,27 +1,93 @@
+ <script setup lang="ts">
+-import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
++import {
++    computed,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import FallbackVideo from "@/components/FallbackVideo.vue";
+ import ProgressiveImage from "@/components/ProgressiveImage.vue";
+-import {
+-    useFullscreenMediaURLs,
+-    useIsVideo,
+-    usePanZoom,
+-    useStationaryClick,
+-} from "@/composable";
++import { useFullscreenMediaURLs, useIsVideo, usePanZoom } from "@/composable";
+ import store from "@/store";
++import {
++    applyTouchPanDelta,
++    carryTouchPanVelocity,
++    createTouchPanSimulation,
++    createViewerSpringSimulation,
++    createZoomGeometry,
++    dismissCommits,
++    dismissExitY,
++    dismissTransform,
++    overshootZoomScale,
++    pinchScaleFor,
++    type ViewerSpringParameters,
++    type ZoomGeometry,
++    zoomBounds,
++    zoomDoubleTapTarget,
++    zoomReleaseTarget,
++    zoomTransformKeepingPoint,
++} from "@/viewer-physics";
+ import PreloaderWrapper from "./PreloaderWrapper.vue";
+ 
++type Point = { x: number; y: number };
++type PanBounds = {
++    x: { min: number; max: number };
++    y: { min: number; max: number };
++};
++type GestureMode = "pending" | "gallery" | "pan" | "dismiss" | "pinch";
++type TouchSession = {
++    mode: GestureMode;
++    start: Point;
++    last: Point;
++    lastTime: number;
++    velocity: Point;
++    carriedPanVelocity: Point;
++    startTransform: Point & { scale: number };
++    startDistance?: number;
++    startCenter?: Point;
++    startPinchScale?: number;
++    nativeVideoControls?: boolean;
++    geometry: ZoomGeometry;
++};
++type TransformSettleOptions = {
++    positionSpring?: ViewerSpringParameters;
++    scaleSpring?: ViewerSpringParameters;
++    onFrame?: (transform: Point & { scale: number }) => void;
++    onDone?: () => void;
++};
++
++const SETTLE_SPRING: ViewerSpringParameters = {
++    mass: 1,
++    stiffness: ((2 * Math.PI) / 0.5) ** 2,
++    damping: (4 * Math.PI) / 0.5,
++};
++const DISMISS_POSITION_SPRING: ViewerSpringParameters = {
++    mass: 1,
++    stiffness: 918.09,
++    damping: 60.6,
++};
++const DISMISS_SIZE_SPRING: ViewerSpringParameters = {
++    mass: 1,
++    stiffness: 947.14,
++    damping: 61.55,
++};
++
+ const imgRef = useTemplateRef("imgRef");
+-const leftNavBtn = useTemplateRef("leftNavBtn");
+-const rightNavBtn = useTemplateRef("rightNavBtn");
+-const { post } = defineProps<{ post: Post }>();
+-const htmlRoot = document.body.parentElement as HTMLElement;
+-const overscrollCssClass = "mobile-noscroll";
++const gestureSurface = useTemplateRef("gestureSurface");
++const { post, active = true } = defineProps<{ post: Post; active?: boolean }>();
+ const isVideo = useIsVideo(() => post);
+-const emit = defineEmits(["prev", "next"]);
++const emit = defineEmits<{
++    close: [];
++    "gallery-drag": [detail: { deltaX: number; velocityX: number }];
++    "gallery-release": [
++        detail: { deltaX: number; velocityX: number; cancelled: boolean },
++    ];
++    "dismiss-progress": [travel: number];
++}>();
+ 
+ const content = useFullscreenMediaURLs(() => post);
+-
+ const media = computed(() => [
+     {
+         url: content.value.url,
+@@ -29,118 +95,645 @@ const media = computed(() => [
+         height: content.value.height,
+     },
+ ]);
++const previewUrls = computed(() =>
++    post.lowres_url_optimized.length ? [post.lowres_url_optimized] : [],
++);
+ 
+-const previewUrls = computed(() => {
+-    if (!post.lowres_url_optimized.length) {
+-        return [];
+-    }
+-    return [post.lowres_url_optimized];
+-});
+-
++// Panzoom remains the desktop mouse/trackpad implementation. Its touch path is
++// stopped in the surface's capture handler so it cannot race these gestures.
+ usePanZoom({
+-    enable: () => store.settings.enablePanZoom && !isVideo.value,
++    enable: () => active && store.settings.enablePanZoom && !isVideo.value,
+     el: () => imgRef.value?.img ?? null,
+     key: () => post.id,
+ });
+ 
+-function onNavLeftClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("next");
+-    } else {
+-        emit("prev");
++const touchTransform = ref({ x: 0, y: 0, scale: 1 });
++const mediaStyle = computed(() => ({
++    transform: `translate3d(${touchTransform.value.x}px, ${touchTransform.value.y}px, 0) scale(${touchTransform.value.scale})`,
++}));
++const gestureMedia = useTemplateRef<HTMLDivElement>("gestureMedia");
++let touchSession: TouchSession | null = null;
++let coastFrame: number | null = null;
++let springFrame: number | null = null;
++let panCoast: {
++    simulation: ReturnType<typeof createTouchPanSimulation>;
++    startTime: number;
++} | null = null;
++let lastTapAt = 0;
++let lastTapPoint: Point | null = null;
++let lastTouchAt: number | null = null;
++
++function pauseInactiveVideo() {
++    const video = gestureSurface.value?.querySelector("video");
++    if (!active && video && !video.paused) video.pause();
++}
++
++watch(() => active, pauseInactiveVideo, { flush: "post" });
++onMounted(pauseInactiveVideo);
++
++function point(touch: Pick<Touch, "clientX" | "clientY">): Point {
++    return { x: touch.clientX, y: touch.clientY };
++}
++
++function stagePoint(touch: Pick<Touch, "clientX" | "clientY">): Point {
++    const rect = gestureSurface.value?.getBoundingClientRect();
++    return {
++        x: touch.clientX - (rect?.left ?? 0),
++        y: touch.clientY - (rect?.top ?? 0),
++    };
++}
++
++function distance(a: Point, b: Point) {
++    return Math.hypot(b.x - a.x, b.y - a.y);
++}
++
++function isMediaTarget(target: EventTarget | null) {
++    const mediaElement = gestureSurface.value?.querySelector(
++        ".fullscreen-content",
++    );
++    return (
++        target instanceof Node &&
++        mediaElement != null &&
++        mediaElement.contains(target)
++    );
++}
++
++function isPointOnMedia(point: Point, target: EventTarget | null) {
++    const mediaElement = gestureSurface.value?.querySelector<HTMLElement>(
++        ".fullscreen-content",
++    );
++    const rect = mediaElement?.getBoundingClientRect();
++    if (rect && rect.width > 0 && rect.height > 0) {
++        return (
++            point.x >= rect.left &&
++            point.x <= rect.right &&
++            point.y >= rect.top &&
++            point.y <= rect.bottom
++        );
+     }
++    return isMediaTarget(target);
+ }
+ 
+-function onNavRightClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("prev");
+-    } else {
+-        emit("next");
++function onSurfaceClick(event: MouseEvent) {
++    if (!active) return;
++    if (
++        (lastTouchAt !== null && performance.now() - lastTouchAt < 500) ||
++        isMediaTarget(event.target)
++    ) {
++        return;
+     }
++    emit("close");
++}
++
++function center(a: Point, b: Point): Point {
++    return { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
++}
++
++function stageSize() {
++    const rect = gestureSurface.value?.getBoundingClientRect();
++    return {
++        width: rect?.width || window.innerWidth,
++        height: rect?.height || window.innerHeight,
++    };
+ }
+ 
+-// Allows stationary clicks to "pass-through" the image and hit the nav buttons
+-const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
+-    if (e.button !== 0) {
++function zoomGeometry() {
++    const stage = stageSize();
++    return createZoomGeometry(
++        stage.width,
++        stage.height,
++        content.value.width,
++        content.value.height,
++        window.devicePixelRatio || 1,
++    );
++}
++
++function panBounds(scale = touchTransform.value.scale): PanBounds {
++    return zoomBounds(zoomGeometry(), scale);
++}
++
++function stopCoast() {
++    if (coastFrame !== null) {
++        cancelAnimationFrame(coastFrame);
++        coastFrame = null;
++    }
++    if (springFrame !== null) {
++        cancelAnimationFrame(springFrame);
++        springFrame = null;
++    }
++    panCoast = null;
++}
++
++function samplePanCoast(now: number): Point {
++    const coast = panCoast;
++    if (!coast) return { x: 0, y: 0 };
++    const sample = coast.simulation.sample(
++        Math.max(0, (now - coast.startTime) / 1000),
++    );
++    touchTransform.value = {
++        ...sample.position,
++        scale: touchTransform.value.scale,
++    };
++    if (sample.done) panCoast = null;
++    return sample.velocity;
++}
++
++function settleTransform(
++    target: Point & { scale: number },
++    velocity: Point,
++    options: TransformSettleOptions = {},
++) {
++    stopCoast();
++    const start = { ...touchTransform.value };
++    const position = createViewerSpringSimulation(
++        start,
++        target,
++        velocity,
++        options.positionSpring ?? SETTLE_SPRING,
++        { velocityTolerance: 1, distanceTolerance: 0.1 },
++    );
++    const scale = createViewerSpringSimulation(
++        { x: start.scale, y: 0 },
++        { x: target.scale, y: 0 },
++        { x: 0, y: 0 },
++        options.scaleSpring ?? options.positionSpring ?? SETTLE_SPRING,
++        { velocityTolerance: 0.01, distanceTolerance: 0.001 },
++    );
++    const reduceMotion = window.matchMedia?.(
++        "(prefers-reduced-motion: reduce)",
++    ).matches;
++    if (reduceMotion || typeof requestAnimationFrame !== "function") {
++        touchTransform.value = { ...target };
++        options.onFrame?.(touchTransform.value);
++        options.onDone?.();
+         return;
+     }
+-    const x = e.clientX;
+-    const y = e.clientY;
+-    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
+-        if (!el) {
+-            continue;
++
++    const startTime = performance.now();
++    const tick = (now: number) => {
++        const elapsed = (now - startTime) / 1000;
++        const positionSample = position.sample(elapsed);
++        const scaleSample = scale.sample(elapsed);
++        touchTransform.value = {
++            ...positionSample.position,
++            scale: scaleSample.position.x,
++        };
++        options.onFrame?.(touchTransform.value);
++        if (positionSample.done && scaleSample.done) {
++            touchTransform.value = { ...target };
++            springFrame = null;
++            options.onFrame?.(touchTransform.value);
++            options.onDone?.();
++        } else {
++            springFrame = requestAnimationFrame(tick);
+         }
+-        const r = el.getBoundingClientRect();
+-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+-            el.click();
++    };
++    springFrame = requestAnimationFrame(tick);
++}
++
++function dismissTravelFromTransform(
++    transform: Point & { scale: number },
++    session: TouchSession,
++) {
++    return Math.max(0, transform.y - session.startTransform.y);
++}
++
++function settlePan(velocity: Point) {
++    const start = { ...touchTransform.value };
++    const simulation = createTouchPanSimulation(
++        start,
++        velocity,
++        panBounds(start.scale),
++    );
++    if (typeof requestAnimationFrame !== "function") {
++        const settled = simulation.sample(1.5);
++        touchTransform.value = { ...settled.position, scale: start.scale };
++        return;
++    }
++
++    const startTime = performance.now();
++    const coast = { simulation, startTime };
++    panCoast = coast;
++    const tick = (now: number) => {
++        if (panCoast !== coast) return;
++        const sample = simulation.sample((now - startTime) / 1000);
++        touchTransform.value = { ...sample.position, scale: start.scale };
++        if (sample.done) {
++            coastFrame = null;
++            panCoast = null;
++        } else {
++            coastFrame = requestAnimationFrame(tick);
++        }
++    };
++    coastFrame = requestAnimationFrame(tick);
++}
++
++function beginSession(
++    mode: GestureMode,
++    start: Point,
++    now: number,
++): TouchSession {
++    const transform = { ...touchTransform.value };
++    return {
++        mode,
++        start,
++        last: start,
++        lastTime: now,
++        velocity: { x: 0, y: 0 },
++        carriedPanVelocity: { x: 0, y: 0 },
++        startTransform: transform,
++        geometry: zoomGeometry(),
++    };
++}
++
++function onTouchStart(event: TouchEvent) {
++    if (!active) return;
++    if (!event.touches.length) return;
++    if (!isVideo.value) event.stopPropagation();
++    const carriedPanVelocity = panCoast
++        ? samplePanCoast(performance.now())
++        : { x: 0, y: 0 };
++    stopCoast();
++
++    const screenPoint = point(event.touches[0]);
++    const startPoint = stagePoint(event.touches[0]);
++    const video = isVideo.value
++        ? (gestureSurface.value?.querySelector("video") ?? null)
++        : null;
++    const videoRect = video?.getBoundingClientRect();
++    const nativeVideoControls =
++        videoRect != null &&
++        videoRect.width > 0 &&
++        videoRect.height > 0 &&
++        screenPoint.x >= videoRect.left &&
++        screenPoint.x <= videoRect.right &&
++        screenPoint.y >= videoRect.top &&
++        screenPoint.y <= videoRect.bottom &&
++        screenPoint.y >=
++            videoRect.bottom - Math.min(48, videoRect.height * 0.18);
++
++    if (
++        event.touches.length === 2 &&
++        store.settings.enablePanZoom &&
++        !isVideo.value
++    ) {
++        const a = stagePoint(event.touches[0]);
++        const b = stagePoint(event.touches[1]);
++        const geometry = zoomGeometry();
++        const midpoint = center(a, b);
++        touchSession = {
++            ...beginSession("pinch", midpoint, performance.now()),
++            startDistance: distance(a, b),
++            startCenter: midpoint,
++            startPinchScale: pinchScaleFor(
++                geometry,
++                touchTransform.value.scale,
++            ),
++        };
++        return;
++    }
++
++    if (event.touches.length !== 1) {
++        touchSession = null;
++        return;
++    }
++
++    touchSession = beginSession("pending", startPoint, performance.now());
++    touchSession.carriedPanVelocity = carriedPanVelocity;
++    touchSession.nativeVideoControls = nativeVideoControls;
++}
++
++function startsAtOutwardEdge(deltaX: number, bounds: PanBounds) {
++    const axis = bounds.x;
++    if (axis.min === axis.max) return false;
++    return deltaX < 0
++        ? touchTransform.value.x <= axis.min + 1
++        : touchTransform.value.x >= axis.max - 1;
++}
++
++function onTouchMove(event: TouchEvent) {
++    const session = touchSession;
++    if (!session || !event.touches.length) return;
++    if (session.nativeVideoControls) return;
++
++    if (session.mode === "pinch" && event.touches.length >= 2) {
++        event.preventDefault();
++        event.stopPropagation();
++        const a = stagePoint(event.touches[0]);
++        const b = stagePoint(event.touches[1]);
++        const midpoint = center(a, b);
++        const startDistance = session.startDistance ?? distance(a, b);
++        const startCenter = session.startCenter ?? midpoint;
++        const nextScale = overshootZoomScale(
++            session.geometry,
++            (session.startPinchScale ?? session.startTransform.scale) *
++                (distance(a, b) / Math.max(1, startDistance)),
++        );
++        touchTransform.value = zoomTransformKeepingPoint(
++            session.geometry,
++            session.startTransform,
++            startCenter,
++            midpoint,
++            nextScale,
++        );
++        session.last = midpoint;
++        return;
++    }
++
++    if (event.touches.length !== 1) return;
++    const current = stagePoint(event.touches[0]);
++    const dx = current.x - session.start.x;
++    const dy = current.y - session.start.y;
++    const stepX = current.x - session.last.x;
++    const stepY = current.y - session.last.y;
++    const now = performance.now();
++    const elapsed = Math.max(1, now - session.lastTime);
++    session.velocity = {
++        x: (stepX / elapsed) * 1000,
++        y: (stepY / elapsed) * 1000,
++    };
++    session.last = current;
++    session.lastTime = now;
++
++    if (session.mode === "pending") {
++        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
++        if (Math.abs(dx) > Math.abs(dy) * 1.15) {
++            const zoomed =
++                !isVideo.value &&
++                store.settings.enablePanZoom &&
++                touchTransform.value.scale > 1.001;
++            const bounds = panBounds();
++            session.mode =
++                zoomed && !startsAtOutwardEdge(dx, bounds) ? "pan" : "gallery";
++        } else if (Math.abs(dy) > Math.abs(dx) * 1.15) {
++            const zoomedImage =
++                !isVideo.value &&
++                store.settings.enablePanZoom &&
++                touchTransform.value.scale > 1.001;
++            if (zoomedImage) {
++                session.mode = "pan";
++            } else if (dy > 0) {
++                session.mode = "dismiss";
++            } else {
++                return;
++            }
++        } else {
+             return;
+         }
+     }
+-});
+ 
+-onMounted(() => {
+-    // Since the touch event isn't being blocked we need to prevent the user from
+-    // overscrolling the page (refresh by pulling down)
+-    htmlRoot.classList.add(overscrollCssClass);
+-});
++    if (!isVideo.value) {
++        event.preventDefault();
++        event.stopPropagation();
++    }
++
++    if (session.mode === "pan") {
++        const stage = stageSize();
++        touchTransform.value = {
++            ...applyTouchPanDelta(
++                touchTransform.value,
++                { x: stepX, y: stepY },
++                panBounds(),
++                stage,
++            ),
++            scale: touchTransform.value.scale,
++        };
++    } else if (session.mode === "dismiss") {
++        const travel = Math.max(0, dy);
++        const dismissal = dismissTransform(session.geometry, dx, dy);
++        // The physics transform is top-left based; this wrapper scales around
++        // the stage centre, so its translation follows the finger directly.
++        touchTransform.value = {
++            x: session.startTransform.x + dx,
++            y: session.startTransform.y + dy,
++            scale: session.startTransform.scale * dismissal.scale,
++        };
++        emit("dismiss-progress", travel);
++    } else if (session.mode === "gallery") {
++        emit("gallery-drag", { deltaX: stepX, velocityX: session.velocity.x });
++    }
++}
++
++function zoomAt(pointOnScreen: Point) {
++    const geometry = zoomGeometry();
++    const target = zoomDoubleTapTarget(
++        geometry,
++        touchTransform.value,
++        pointOnScreen,
++    );
++    settleTransform(target, { x: 0, y: 0 });
++}
++
++function onTouchEnd(event: TouchEvent) {
++    const session = touchSession;
++    if (!session) return;
++    if (session.nativeVideoControls) {
++        if (!event.touches.length) touchSession = null;
++        return;
++    }
++    if (event.type === "touchcancel") {
++        touchSession = null;
++        if (session.mode === "pan") settlePan({ x: 0, y: 0 });
++        else if (session.mode === "dismiss") {
++            settleTransform(
++                session.startTransform,
++                { x: 0, y: 0 },
++                {
++                    onFrame: (transform) =>
++                        emit(
++                            "dismiss-progress",
++                            dismissTravelFromTransform(transform, session),
++                        ),
++                },
++            );
++        } else if (session.mode === "pinch") {
++            settleTransform(
++                zoomReleaseTarget(
++                    session.geometry,
++                    touchTransform.value,
++                    session.last,
++                ),
++                { x: 0, y: 0 },
++            );
++        } else if (session.mode === "gallery") {
++            emit("gallery-release", {
++                deltaX: session.last.x - session.start.x,
++                velocityX: 0,
++                cancelled: true,
++            });
++        }
++        return;
++    }
++    if (session.mode === "pinch" && event.touches.length === 1) {
++        touchSession = beginSession(
++            "pending",
++            stagePoint(event.touches[0]),
++            performance.now(),
++        );
++        return;
++    }
++    if (event.touches.length) return;
++
++    const surfaceRect = gestureSurface.value?.getBoundingClientRect();
++    const screenEnding = event.changedTouches.length
++        ? point(event.changedTouches[0])
++        : {
++              x: session.last.x + (surfaceRect?.left ?? 0),
++              y: session.last.y + (surfaceRect?.top ?? 0),
++          };
++    const ending = {
++        x: screenEnding.x - (surfaceRect?.left ?? 0),
++        y: screenEnding.y - (surfaceRect?.top ?? 0),
++    };
++    const dx = ending.x - session.start.x;
++    const dy = ending.y - session.start.y;
++    touchSession = null;
++    lastTouchAt = performance.now();
++
++    if (session.mode === "gallery") {
++        emit("gallery-release", {
++            deltaX: dx,
++            velocityX: session.velocity.x,
++            cancelled: false,
++        });
++    } else if (session.mode === "dismiss") {
++        if (dismissCommits(dy, session.velocity.y)) {
++            const sourceShown = {
++                ...touchTransform.value,
++                y:
++                    touchTransform.value.y +
++                    ((1 - touchTransform.value.scale) *
++                        session.geometry.fit.height) /
++                        2,
++            };
++            const exitY =
++                dismissExitY(session.geometry, sourceShown) -
++                session.geometry.fit.height / 2;
++            settleTransform(
++                { ...touchTransform.value, y: exitY, scale: 0 },
++                session.velocity,
++                {
++                    positionSpring: DISMISS_POSITION_SPRING,
++                    scaleSpring: DISMISS_SIZE_SPRING,
++                    onFrame: (transform) =>
++                        emit(
++                            "dismiss-progress",
++                            dismissTravelFromTransform(transform, session),
++                        ),
++                    onDone: () => emit("close"),
++                },
++            );
++        } else {
++            settleTransform(session.startTransform, session.velocity, {
++                onFrame: (transform) =>
++                    emit(
++                        "dismiss-progress",
++                        dismissTravelFromTransform(transform, session),
++                    ),
++            });
++        }
++    } else if (session.mode === "pinch") {
++        settleTransform(
++            zoomReleaseTarget(
++                session.geometry,
++                touchTransform.value,
++                session.last,
++            ),
++            { x: 0, y: 0 },
++        );
++    } else if (session.mode === "pan") {
++        settlePan(
++            carryTouchPanVelocity(session.carriedPanVelocity, session.velocity),
++        );
++    } else if (
++        session.mode === "pending" &&
++        !isPointOnMedia(screenEnding, event.target)
++    ) {
++        emit("close");
++    } else if (
++        session.mode === "pending" &&
++        store.settings.enablePanZoom &&
++        !isVideo.value
++    ) {
++        const now = performance.now();
++        if (
++            lastTapPoint &&
++            now - lastTapAt < 320 &&
++            distance(lastTapPoint, ending) < 28
++        ) {
++            zoomAt(ending);
++            lastTapAt = 0;
++            lastTapPoint = null;
++        } else {
++            lastTapAt = now;
++            lastTapPoint = ending;
++        }
++    }
++}
++
++watch(
++    () => post.id,
++    () => {
++        stopCoast();
++        touchSession = null;
++        touchTransform.value = { x: 0, y: 0, scale: 1 };
++        lastTapAt = 0;
++        lastTapPoint = null;
++    },
++);
+ 
+ onUnmounted(() => {
+-    htmlRoot.classList.remove(overscrollCssClass);
++    stopCoast();
+ });
+ </script>
+ 
+ <template>
+-    <PreloaderWrapper />
++    <PreloaderWrapper v-if="active" />
+ 
+-    <template v-if="store.settings.enableClickImageToChange">
++    <div
++        ref="gestureSurface"
++        class="viewer-gesture-surface"
++        :class="{ 'video-gesture-surface': isVideo }"
++        @click="onSurfaceClick"
++        @touchstart.capture="onTouchStart"
++        @touchmove.capture="onTouchMove"
++        @touchend.capture="onTouchEnd"
++        @touchcancel.capture="onTouchEnd"
++    >
+         <div
+-            ref="leftNavBtn"
+-            class="hidden-nav-btn hidden-nav-left-btn"
+-            @click="onNavLeftClick"
+-        ></div>
+-        <div
+-            ref="rightNavBtn"
+-            class="hidden-nav-btn hidden-nav-right-btn"
+-            @click="onNavRightClick"
+-        ></div>
+-    </template>
+-
+-    <FallbackVideo
+-        v-if="isVideo"
+-        class="fullscreen-content"
+-        :media="media"
+-        :posterUrls="[post.lowres_url_optimized]"
+-        :autoplay="store.settings.autoplayVideo"
+-        :muted="store.settings.muteVideo"
+-        :key="`video-${post.id}`"
+-        controls
+-        loop
+-    />
+-
+-    <template v-else>
+-        <ProgressiveImage
+-            v-if="store.settings.enablePanZoom"
+-            ref="imgRef"
+-            class="fullscreen-content"
+-            :media="media"
+-            :previewUrls="previewUrls"
+-            :width="content.width"
+-            :height="content.height"
+-            :key="post.id"
+-            @mousedown="onImageStationaryClick.mouseDown"
+-            @mouseup="onImageStationaryClick.mouseUp"
+-        />
+-        <div class="fill-container" v-else>
++            ref="gestureMedia"
++            class="viewer-gesture-media"
++            :style="mediaStyle"
++        >
++            <FallbackVideo
++                v-if="isVideo"
++                class="fullscreen-content"
++                :media="media"
++                :posterUrls="[post.lowres_url_optimized]"
++                :autoplay="active && store.settings.autoplayVideo"
++                :muted="store.settings.muteVideo"
++                :preload="active ? 'auto' : 'metadata'"
++                :key="`video-${post.id}`"
++                :controls="active"
++                loop
++            />
++
+             <ProgressiveImage
++                v-else
+                 ref="imgRef"
+                 class="fullscreen-content"
+                 :media="media"
+                 :previewUrls="previewUrls"
+-                @mousedown="onImageStationaryClick.mouseDown"
+-                @mouseup="onImageStationaryClick.mouseUp"
++                :width="
++                    store.settings.enablePanZoom ? content.width : undefined
++                "
++                :height="
++                    store.settings.enablePanZoom ? content.height : undefined
++                "
++                :key="post.id"
+             />
+         </div>
+-    </template>
++    </div>
+ </template>
+ 
+ <style lang="scss">
+@@ -152,30 +745,34 @@ onUnmounted(() => {
+ </style>
+ 
+ <style lang="scss" scoped>
+-.fill-container {
++.viewer-gesture-surface {
++    align-items: center;
+     display: flex;
+-    justify-content: center;
+     height: 100%;
++    justify-content: center;
++    overflow: hidden;
++    position: relative;
++    touch-action: none;
++    width: 100%;
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
+-    position: absolute;
+-    top: 0;
+-    bottom: 0;
++.video-gesture-surface {
++    touch-action: none;
+ }
+ 
+-.hidden-nav-left-btn {
+-    /* left button takes up 33% of the screen */
+-    left: 0;
+-    right: 67%;
++.viewer-gesture-media {
++    align-items: center;
++    display: flex;
++    height: 100%;
++    justify-content: center;
++    transform-origin: center;
++    will-change: transform;
++    width: 100%;
+ }
+ 
+-.hidden-nav-right-btn {
+-    /* right button takes up 67% of the screen. this allows users to click either
+-       the right side of the viewport or the center
+-    */
+-    left: 33%;
+-    right: 0;
++.fullscreen-content {
++    max-height: 100%;
++    max-width: 100%;
++    object-fit: contain;
+ }
+ </style>
+diff --git a/client/src/viewer-physics.test.ts b/client/src/viewer-physics.test.ts
+new file mode 100644
+index 0000000..1c4afb5
+--- /dev/null
++++ b/client/src/viewer-physics.test.ts
+@@ -0,0 +1,217 @@
++import { describe, expect, it } from "vitest";
++import {
++    applyTouchPanDelta,
++    carriedTouchMomentum,
++    carryTouchPanVelocity,
++    createTouchPanSimulation,
++    createViewerSpringSimulation,
++    createZoomGeometry,
++    dismissBackdropAlpha,
++    dismissChromeAlpha,
++    dismissCommits,
++    dismissExitY,
++    dismissTransform,
++    zoomDoubleTapTarget,
++} from "./viewer-physics";
++
++const bounds = {
++    x: { min: -50, max: 50 },
++    y: { min: -50, max: 50 },
++};
++const viewport = { width: 100, height: 100 };
++
++describe("viewer touch-pan physics", () => {
++    it("keeps an in-range pan 1:1, including the first move beyond an edge", () => {
++        expect(
++            applyTouchPanDelta(
++                { x: 45, y: -45 },
++                { x: 12, y: -12 },
++                bounds,
++                viewport,
++            ),
++        ).toEqual({ x: 57, y: -57 });
++    });
++
++    it("resists increasingly as a touch pan moves farther past an edge", () => {
++        const nearer = applyTouchPanDelta(
++            { x: 70, y: 0 },
++            { x: 10, y: 0 },
++            bounds,
++            viewport,
++        );
++        const farther = applyTouchPanDelta(
++            { x: 90, y: 0 },
++            { x: 10, y: 0 },
++            bounds,
++            viewport,
++        );
++
++        expect(nearer.x).toBeCloseTo(73.328, 3);
++        expect(farther.x).toBeCloseTo(91.872, 3);
++        expect(farther.x - 90).toBeLessThan(nearer.x - 70);
++    });
++
++    it("reduces resistance while a touch pan eases back toward an edge", () => {
++        const result = applyTouchPanDelta(
++            { x: 70, y: 0 },
++            { x: -10, y: 0 },
++            bounds,
++            viewport,
++        );
++
++        expect(result.x).toBeCloseTo(65.788, 3);
++    });
++
++    it("keeps the friction result finite at one viewport of overscroll", () => {
++        const result = applyTouchPanDelta(
++            { x: 150, y: 0 },
++            { x: 10, y: 0 },
++            bounds,
++            viewport,
++        );
++
++        expect(result.x).toBe(150);
++        expect(Number.isFinite(result.x)).toBe(true);
++    });
++
++    it("carries Flutter-style momentum into a repeated touch fling", () => {
++        expect(carriedTouchMomentum(1000)).toBeCloseTo(649.666, 3);
++        expect(carriedTouchMomentum(-1000)).toBeCloseTo(-649.666, 3);
++        expect(carriedTouchMomentum(100_000)).toBe(40_000);
++    });
++
++    it("adds carried momentum only when a caught coast and the new fling share direction", () => {
++        expect(
++            carryTouchPanVelocity({ x: 1000, y: -1000 }, { x: 200, y: -200 }),
++        ).toEqual({
++            x: expect.closeTo(849.666, 3),
++            y: expect.closeTo(-849.666, 3),
++        });
++        expect(
++            carryTouchPanVelocity({ x: 1000, y: -1000 }, { x: -200, y: 200 }),
++        ).toEqual({ x: -200, y: 200 });
++    });
++
++    it("coasts with Flutter's normal exponential friction", () => {
++        const simulation = createTouchPanSimulation(
++            { x: 0, y: 0 },
++            { x: 1000, y: 0 },
++            { x: { min: -1000, max: 1000 }, y: { min: -100, max: 100 } },
++        );
++
++        const sample = simulation.sample(0.5);
++        expect(sample.position.x).toBeCloseTo(315.896, 3);
++        expect(sample.velocity.x).toBeCloseTo(367.423, 3);
++        expect(sample.done).toBe(false);
++    });
++
++    it("does not start an in-range coast below Flutter's velocity tolerance", () => {
++        const simulation = createTouchPanSimulation(
++            { x: 12, y: 0 },
++            { x: 10, y: 0 },
++            bounds,
++        );
++
++        expect(simulation.sample(10)).toEqual({
++            position: { x: 12, y: 0 },
++            velocity: { x: 0, y: 0 },
++            done: true,
++        });
++    });
++
++    it("transfers a coast that reaches an edge into a returning spring", () => {
++        const simulation = createTouchPanSimulation(
++            { x: 90, y: 0 },
++            { x: 1000, y: 0 },
++            bounds,
++        );
++
++        expect(simulation.sample(0.1).position.x).toBeGreaterThan(50);
++        expect(simulation.sample(1).position.x).toBeCloseTo(50, 0);
++        expect(simulation.sample(1).done).toBe(true);
++    });
++
++    it("returns a stationary overscroll with Flutter's 70 ms half-life", () => {
++        const simulation = createTouchPanSimulation(
++            { x: 70, y: 0 },
++            { x: 0, y: 0 },
++            bounds,
++        );
++
++        expect(simulation.sample(0.07).position.x).toBeCloseTo(60, 3);
++        expect(simulation.sample(0.35)).toMatchObject({
++            position: { x: 50 },
++            velocity: { x: 0 },
++            done: true,
++        });
++    });
++});
++
++describe("viewer dismissal physics", () => {
++    it("shrinks the media quadratically and fades the backdrop quadratically", () => {
++        const geometry = createZoomGeometry(400, 600, 100, 100, 1);
++
++        const transform = dismissTransform(geometry, 0, 100);
++        expect(transform.x).toBeCloseTo(2.455, 3);
++        expect(transform.y).toBeCloseTo(102.455, 3);
++        expect(transform.scale).toBeCloseTo(0.9509, 4);
++        expect(dismissBackdropAlpha(100)).toBeCloseTo(0.865, 3);
++        expect(dismissBackdropAlpha(-20)).toBe(1);
++        expect(dismissChromeAlpha(100)).toBeCloseTo(0.561854, 4);
++        expect(dismissExitY(geometry, { x: 0, y: 100, scale: 0.95 })).toBe(351);
++    });
++
++    it("decides dismissal from projected release travel", () => {
++        expect(dismissCommits(5, 20)).toBe(true);
++        expect(dismissCommits(12, -10)).toBe(false);
++        expect(dismissCommits(150, -50)).toBe(false);
++        expect(dismissCommits(12, 0)).toBe(true);
++    });
++});
++
++describe("viewer settle spring", () => {
++    it("moves from the released value to its target with the settle spring", () => {
++        const simulation = createViewerSpringSimulation(
++            { x: 100, y: -40 },
++            { x: 0, y: 0 },
++            { x: 0, y: 0 },
++        );
++
++        expect(simulation.sample(0).position).toEqual({ x: 100, y: -40 });
++        const inFlight = simulation.sample(0.08);
++        expect(inFlight.position.x).toBeGreaterThan(0);
++        expect(inFlight.position.x).toBeLessThan(100);
++        expect(inFlight.position.y).toBeLessThan(0);
++        expect(simulation.sample(0.8)).toMatchObject({
++            position: { x: 0, y: 0 },
++            velocity: { x: 0, y: 0 },
++            done: true,
++        });
++    });
++});
++
++describe("viewer zoom geometry", () => {
++    it("uses the image resolution and aspect-fill scale for zoom limits", () => {
++        const geometry = createZoomGeometry(400, 600, 1600, 1200, 2);
++
++        expect(geometry.fit).toEqual({ x: 0, y: 150, width: 400, height: 300 });
++        expect(geometry.doubleTapScale).toBe(2);
++        expect(geometry.maxScale).toBe(12);
++    });
++
++    it("keeps the tapped point in place for an aspect-fill double tap", () => {
++        const geometry = createZoomGeometry(400, 600, 1600, 1200, 2);
++
++        expect(
++            zoomDoubleTapTarget(
++                geometry,
++                { x: 0, y: 0, scale: 1 },
++                { x: 300, y: 300 },
++            ),
++        ).toEqual({
++            x: -100,
++            y: 0,
++            scale: 2,
++        });
++    });
++});
+diff --git a/client/src/viewer-physics.ts b/client/src/viewer-physics.ts
+new file mode 100644
+index 0000000..ed8a987
+--- /dev/null
++++ b/client/src/viewer-physics.ts
+@@ -0,0 +1,842 @@
++/** A position or delta in CSS pixels, or velocity in CSS pixels per second. */
++export interface PanPoint {
++    readonly x: number;
++    readonly y: number;
++}
++
++export interface PanAxisBounds {
++    readonly min: number;
++    readonly max: number;
++}
++
++export interface PanBounds {
++    readonly x: PanAxisBounds;
++    readonly y: PanAxisBounds;
++}
++
++export interface PanViewport {
++    readonly width: number;
++    readonly height: number;
++}
++
++export interface ZoomGeometry {
++    readonly width: number;
++    readonly height: number;
++    readonly fit: {
++        readonly x: number;
++        readonly y: number;
++        readonly width: number;
++        readonly height: number;
++    };
++    readonly minScale: number;
++    readonly maxScale: number;
++    readonly doubleTapScale: number;
++}
++
++export interface ZoomTransform extends PanPoint {
++    readonly scale: number;
++}
++
++export interface PanSample {
++    readonly position: PanPoint;
++    readonly velocity: PanPoint;
++    readonly done: boolean;
++}
++
++export interface TouchPanSimulation {
++    /** Samples the release animation at an elapsed time in seconds. */
++    sample(elapsedSeconds: number): PanSample;
++}
++
++export interface TouchPanSimulationOptions {
++    /** Matches Flutter's logical-pixel tolerance at devicePixelRatio 1. */
++    readonly velocityTolerance?: number;
++    readonly distanceTolerance?: number;
++}
++
++export interface ViewerSpringParameters {
++    readonly mass: number;
++    readonly stiffness: number;
++    readonly damping: number;
++}
++
++const NORMAL_FRICTION = 0.52;
++const FLUTTER_DRAG = 0.135;
++const FLUTTER_MAX_SPRING_TRANSFER_VELOCITY = 5000;
++const FLUTTER_SPRING_MASS = 0.5;
++const FLUTTER_SPRING_STIFFNESS = 100;
++const FLUTTER_SPRING_DAMPING_RATIO = 1.1;
++const RUBBER_BAND_HALF_LIFE_SECONDS = 0.07;
++const DEFAULT_VELOCITY_TOLERANCE = 20;
++const DEFAULT_DISTANCE_TOLERANCE = 1;
++const VIEWER_SETTLE_SPRING: ViewerSpringParameters = {
++    mass: 1,
++    stiffness: ((2 * Math.PI) / 0.5) ** 2,
++    damping: (4 * Math.PI) / 0.5,
++};
++const ZOOM_MAX_PIXEL_MULTIPLE = 6;
++const DISMISS_SCALE_PER_TRAVEL_SQUARED = 4.91e-6;
++const DISMISS_BACKDROP_ALPHA_PER_TRAVEL_SQUARED = 1.35e-5;
++const DISMISS_CHROME_ALPHA_PER_POINT = 0.00533;
++const DISMISS_CHROME_FADE_START = 17.8;
++const DISMISS_CANCEL_TRAVEL = 10;
++const DISMISS_PROJECTION_RATE = 0.998;
++
++/** Geometry and limits for an image fitted inside a viewer stage. */
++export function createZoomGeometry(
++    width: number,
++    height: number,
++    sourceWidth: number,
++    sourceHeight: number,
++    devicePixelRatio = 1,
++): ZoomGeometry {
++    const stageWidth = Math.max(1, width);
++    const stageHeight = Math.max(1, height);
++    const imageWidth = sourceWidth > 0 ? sourceWidth : stageWidth;
++    const imageHeight = sourceHeight > 0 ? sourceHeight : stageHeight;
++    const fitScale = Math.min(
++        1,
++        stageWidth / imageWidth,
++        stageHeight / imageHeight,
++    );
++    const fitWidth = imageWidth * fitScale;
++    const fitHeight = imageHeight * fitScale;
++    const doubleTapScale = Math.max(
++        stageWidth / fitWidth,
++        stageHeight / fitHeight,
++    );
++    const pixelScale = imageWidth / (fitWidth * Math.max(1, devicePixelRatio));
++
++    return {
++        width: stageWidth,
++        height: stageHeight,
++        fit: {
++            x: (stageWidth - fitWidth) / 2,
++            y: (stageHeight - fitHeight) / 2,
++            width: fitWidth,
++            height: fitHeight,
++        },
++        minScale: 1,
++        maxScale: Math.max(
++            doubleTapScale,
++            ZOOM_MAX_PIXEL_MULTIPLE * pixelScale,
++        ),
++        doubleTapScale,
++    };
++}
++
++/** The resting translation bounds at a shown scale. */
++export function zoomBounds(geometry: ZoomGeometry, scale: number): PanBounds {
++    const overX = Math.max(
++        0,
++        (geometry.fit.width * scale - geometry.width) / 2,
++    );
++    const overY = Math.max(
++        0,
++        (geometry.fit.height * scale - geometry.height) / 2,
++    );
++    return {
++        x: { min: -overX, max: overX },
++        y: { min: -overY, max: overY },
++    };
++}
++
++/** The transform that keeps a point beneath the given stage point. */
++export function zoomTransformKeepingPoint(
++    geometry: ZoomGeometry,
++    from: ZoomTransform,
++    anchor: PanPoint,
++    point: PanPoint,
++    scale: number,
++): ZoomTransform {
++    const anchorX = (anchor.x - geometry.width / 2 - from.x) / from.scale;
++    const anchorY = (anchor.y - geometry.height / 2 - from.y) / from.scale;
++    return {
++        x: point.x - geometry.width / 2 - anchorX * scale,
++        y: point.y - geometry.height / 2 - anchorY * scale,
++        scale,
++    };
++}
++
++/** Astryx's bounded, aspect-fill double-tap target. */
++export function zoomDoubleTapTarget(
++    geometry: ZoomGeometry,
++    from: ZoomTransform,
++    point: PanPoint,
++): ZoomTransform {
++    if (from.scale > geometry.minScale + 0.001) {
++        return { x: 0, y: 0, scale: geometry.minScale };
++    }
++    const scale = Math.min(
++        geometry.maxScale,
++        Math.max(geometry.minScale, geometry.doubleTapScale),
++    );
++    return clampZoomTransform(
++        geometry,
++        zoomTransformKeepingPoint(geometry, from, point, point, scale),
++    );
++}
++
++/** UIScrollView-style give past the minimum and maximum pinch scale. */
++export function overshootZoomScale(
++    geometry: ZoomGeometry,
++    scale: number,
++): number {
++    const factor = 2;
++    const { minScale, maxScale } = geometry;
++    if (scale > maxScale) {
++        return maxScale * (factor - ((factor - 1) * maxScale) / scale);
++    }
++    if (scale < minScale) {
++        return minScale / (factor - ((factor - 1) * scale) / minScale);
++    }
++    return scale;
++}
++
++/** The raw pinch scale needed to continue from a scale already past a limit. */
++export function pinchScaleFor(geometry: ZoomGeometry, shown: number): number {
++    const factor = 2;
++    const { minScale, maxScale } = geometry;
++    if (shown > maxScale) {
++        const gap = factor * maxScale - shown;
++        return gap > 0
++            ? ((factor - 1) * maxScale * maxScale) / gap
++            : Number.POSITIVE_INFINITY;
++    }
++    if (shown < minScale) {
++        return Math.max(
++            0,
++            ((factor - minScale / shown) * minScale) / (factor - 1),
++        );
++    }
++    return shown;
++}
++
++/** The bounded target after a pinch ends, keeping its last centroid in place. */
++export function zoomReleaseTarget(
++    geometry: ZoomGeometry,
++    shown: ZoomTransform,
++    centroid: PanPoint,
++): ZoomTransform {
++    const scale = Math.min(
++        geometry.maxScale,
++        Math.max(geometry.minScale, shown.scale),
++    );
++    if (scale === shown.scale) return clampZoomTransform(geometry, shown);
++    return clampZoomTransform(
++        geometry,
++        zoomTransformKeepingPoint(geometry, shown, centroid, centroid, scale),
++    );
++}
++
++function clampZoomTransform(
++    geometry: ZoomGeometry,
++    transform: ZoomTransform,
++): ZoomTransform {
++    const bounds = zoomBounds(geometry, transform.scale);
++    return {
++        x: clampValue(transform.x, bounds.x.min, bounds.x.max),
++        y: clampValue(transform.y, bounds.y.min, bounds.y.max),
++        scale: transform.scale,
++    };
++}
++
++function clampValue(value: number, min: number, max: number) {
++    return Math.min(max, Math.max(min, value));
++}
++
++/** The photo's quadratic shrink and centre-following transform during dismissal. */
++export function dismissTransform(
++    geometry: ZoomGeometry,
++    dx: number,
++    dy: number,
++): ZoomTransform {
++    const travel = Math.max(0, dy);
++    const scale = Math.max(
++        0,
++        1 - DISMISS_SCALE_PER_TRAVEL_SQUARED * travel * travel,
++    );
++    return {
++        x: dx + ((1 - scale) * geometry.fit.width) / 2,
++        y: dy + ((1 - scale) * geometry.fit.height) / 2,
++        scale,
++    };
++}
++
++/** Backdrop opacity while the photo is dragged down. */
++export function dismissBackdropAlpha(travel: number): number {
++    const distance = Math.max(0, travel);
++    return Math.max(
++        0,
++        Math.min(
++            1,
++            1 - DISMISS_BACKDROP_ALPHA_PER_TRAVEL_SQUARED * distance * distance,
++        ),
++    );
++}
++
++/** Opacity of gallery chrome and neighbouring pages during dismissal. */
++export function dismissChromeAlpha(travel: number): number {
++    return Math.max(
++        0,
++        Math.min(
++            1,
++            1 -
++                DISMISS_CHROME_ALPHA_PER_POINT *
++                    (travel - DISMISS_CHROME_FADE_START),
++        ),
++    );
++}
++
++/** Decides a drag dismissal from travel plus its projected release coast. */
++export function dismissCommits(travel: number, velocityY: number): boolean {
++    if (velocityY < 0) return false;
++    const projectionSeconds =
++        DISMISS_PROJECTION_RATE / (1 - DISMISS_PROJECTION_RATE) / 1000;
++    return travel + velocityY * projectionSeconds > DISMISS_CANCEL_TRAVEL;
++}
++
++/** The exit translation that takes the fitted media below the viewer. */
++export function dismissExitY(
++    geometry: ZoomGeometry,
++    shown: ZoomTransform,
++    bottom = geometry.height,
++): number {
++    return (
++        Math.max(shown.y, Math.max(bottom, geometry.height) - geometry.fit.y) +
++        1
++    );
++}
++
++interface AxisSample {
++    readonly position: number;
++    readonly velocity: number;
++    readonly done: boolean;
++}
++
++interface AxisSimulation {
++    sample(elapsedSeconds: number): AxisSample;
++}
++
++/**
++ * Additional velocity Flutter applies when another fling follows an existing
++ * fling in the same pan direction. The release velocity itself is supplied by
++ * the gesture adapter and should be added to this result by its caller.
++ */
++export function carriedTouchMomentum(existingVelocity: number): number {
++    return (
++        Math.sign(existingVelocity) *
++        Math.min(0.000816 * Math.abs(existingVelocity) ** 1.967, 40_000)
++    );
++}
++
++/** Adds Flutter's carried coast momentum to a new fling on the same axis. */
++export function carryTouchPanVelocity(
++    carriedVelocity: PanPoint,
++    releaseVelocity: PanPoint,
++): PanPoint {
++    const carry = (existing: number, released: number) =>
++        existing !== 0 && Math.sign(existing) === Math.sign(released)
++            ? carriedTouchMomentum(existing)
++            : 0;
++    return {
++        x: releaseVelocity.x + carry(carriedVelocity.x, releaseVelocity.x),
++        y: releaseVelocity.y + carry(carriedVelocity.y, releaseVelocity.y),
++    };
++}
++
++/**
++ * Creates an independent, time-sampled touch coast for both pan axes. The
++ * caller supplies release velocity in CSS pixels per second, samples it from
++ * requestAnimationFrame, and stops when `done` is true. A new touch can catch
++ * a running coast by sampling its current position and starting a new drag
++ * from that value, as Astryx's Lightbox does.
++ */
++export function createTouchPanSimulation(
++    position: PanPoint,
++    velocity: PanPoint,
++    bounds: PanBounds,
++    options: TouchPanSimulationOptions = {},
++): TouchPanSimulation {
++    const velocityTolerance =
++        options.velocityTolerance ?? DEFAULT_VELOCITY_TOLERANCE;
++    const distanceTolerance =
++        options.distanceTolerance ?? DEFAULT_DISTANCE_TOLERANCE;
++    if (!(velocityTolerance > 0) || !(distanceTolerance > 0)) {
++        throw new RangeError("Pan simulation tolerances must be positive");
++    }
++
++    const x = createAxisSimulation(
++        position.x,
++        velocity.x,
++        bounds.x,
++        velocityTolerance,
++        distanceTolerance,
++    );
++    const y = createAxisSimulation(
++        position.y,
++        velocity.y,
++        bounds.y,
++        velocityTolerance,
++        distanceTolerance,
++    );
++    return {
++        sample(elapsedSeconds) {
++            if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) {
++                throw new RangeError(
++                    "Pan simulation time must be finite and non-negative",
++                );
++            }
++            const horizontal = x.sample(elapsedSeconds);
++            const vertical = y.sample(elapsedSeconds);
++            return {
++                position: { x: horizontal.position, y: vertical.position },
++                velocity: { x: horizontal.velocity, y: vertical.velocity },
++                done: horizontal.done && vertical.done,
++            };
++        },
++    };
++}
++
++/**
++ * Creates Flutter's spring settle from a released touch position to an exact
++ * target. Gallery paging supplies the selected page as the target and the
++ * track's release velocity, so the destination remains discrete while the
++ * finger's momentum carries into the settle.
++ */
++export function createTouchSpringSimulation(
++    position: PanPoint,
++    target: PanPoint,
++    velocity: PanPoint,
++    options: TouchPanSimulationOptions = {},
++): TouchPanSimulation {
++    const velocityTolerance =
++        options.velocityTolerance ?? DEFAULT_VELOCITY_TOLERANCE;
++    const distanceTolerance =
++        options.distanceTolerance ?? DEFAULT_DISTANCE_TOLERANCE;
++    if (!(velocityTolerance > 0) || !(distanceTolerance > 0)) {
++        throw new RangeError("Pan simulation tolerances must be positive");
++    }
++
++    const x = createSpringReturn(
++        position.x,
++        target.x,
++        clampSpringTransferVelocity(velocity.x),
++        velocityTolerance,
++        distanceTolerance,
++    );
++    const y = createSpringReturn(
++        position.y,
++        target.y,
++        clampSpringTransferVelocity(velocity.y),
++        velocityTolerance,
++        distanceTolerance,
++    );
++    return {
++        sample(elapsedSeconds) {
++            if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) {
++                throw new RangeError(
++                    "Pan simulation time must be finite and non-negative",
++                );
++            }
++            const horizontal = x.sample(elapsedSeconds);
++            const vertical = y.sample(elapsedSeconds);
++            return {
++                position: { x: horizontal.position, y: vertical.position },
++                velocity: { x: horizontal.velocity, y: vertical.velocity },
++                done: horizontal.done && vertical.done,
++            };
++        },
++    };
++}
++
++/** Samples Astryx's critically damped settle spring for a viewer transform. */
++export function createViewerSpringSimulation(
++    position: PanPoint,
++    target: PanPoint,
++    velocity: PanPoint,
++    spring: ViewerSpringParameters = VIEWER_SETTLE_SPRING,
++    options: TouchPanSimulationOptions = {},
++): TouchPanSimulation {
++    if (
++        !(spring.mass > 0) ||
++        !(spring.stiffness > 0) ||
++        !(spring.damping > 0) ||
++        !Number.isFinite(spring.mass) ||
++        !Number.isFinite(spring.stiffness) ||
++        !Number.isFinite(spring.damping)
++    ) {
++        throw new RangeError(
++            "Viewer spring parameters must be positive and finite",
++        );
++    }
++    const naturalFrequency = Math.sqrt(spring.stiffness / spring.mass);
++    const criticalDamping = 2 * Math.sqrt(spring.mass * spring.stiffness);
++    if (Math.abs(spring.damping - criticalDamping) > criticalDamping * 0.01) {
++        throw new RangeError("Viewer settle springs must be critically damped");
++    }
++    const velocityTolerance =
++        options.velocityTolerance ?? DEFAULT_VELOCITY_TOLERANCE;
++    const distanceTolerance =
++        options.distanceTolerance ?? DEFAULT_DISTANCE_TOLERANCE;
++    if (!(velocityTolerance > 0) || !(distanceTolerance > 0)) {
++        throw new RangeError("Spring simulation tolerances must be positive");
++    }
++
++    const x = createCriticalSpringAxis(
++        position.x,
++        target.x,
++        velocity.x,
++        naturalFrequency,
++        velocityTolerance,
++        distanceTolerance,
++    );
++    const y = createCriticalSpringAxis(
++        position.y,
++        target.y,
++        velocity.y,
++        naturalFrequency,
++        velocityTolerance,
++        distanceTolerance,
++    );
++    return {
++        sample(elapsedSeconds) {
++            if (!Number.isFinite(elapsedSeconds) || elapsedSeconds < 0) {
++                throw new RangeError(
++                    "Spring simulation time must be finite and non-negative",
++                );
++            }
++            const horizontal = x.sample(elapsedSeconds);
++            const vertical = y.sample(elapsedSeconds);
++            return {
++                position: { x: horizontal.position, y: vertical.position },
++                velocity: { x: horizontal.velocity, y: vertical.velocity },
++                done: horizontal.done && vertical.done,
++            };
++        },
++    };
++}
++
++function createCriticalSpringAxis(
++    start: number,
++    target: number,
++    initialVelocity: number,
++    naturalFrequency: number,
++    velocityTolerance: number,
++    distanceTolerance: number,
++): AxisSimulation {
++    const offset = start - target;
++    const ramp = initialVelocity + naturalFrequency * offset;
++    return {
++        sample(elapsedSeconds) {
++            const decay = Math.exp(-naturalFrequency * elapsedSeconds);
++            const remainingOffset = (offset + ramp * elapsedSeconds) * decay;
++            const velocity =
++                (ramp - naturalFrequency * (offset + ramp * elapsedSeconds)) *
++                decay;
++            const done =
++                Math.abs(remainingOffset) < distanceTolerance &&
++                Math.abs(velocity) < velocityTolerance;
++            return done
++                ? { position: target, velocity: 0, done: true }
++                : { position: target + remainingOffset, velocity, done: false };
++        },
++    };
++}
++
++function clampSpringTransferVelocity(velocity: number): number {
++    return (
++        Math.sign(velocity) *
++        Math.min(Math.abs(velocity), FLUTTER_MAX_SPRING_TRANSFER_VELOCITY)
++    );
++}
++
++function createAxisSimulation(
++    start: number,
++    velocity: number,
++    bounds: PanAxisBounds,
++    velocityTolerance: number,
++    distanceTolerance: number,
++): AxisSimulation {
++    if (bounds.min > bounds.max) {
++        throw new RangeError("Pan minimum bound must not exceed maximum bound");
++    }
++    if (bounds.min === bounds.max) {
++        return {
++            sample: () => ({ position: bounds.min, velocity: 0, done: true }),
++        };
++    }
++
++    const outside = start < bounds.min || start > bounds.max;
++    const target = Math.min(bounds.max, Math.max(bounds.min, start));
++    if (outside) {
++        return Math.abs(velocity) < velocityTolerance
++            ? createRubberBandReturn(
++                  start,
++                  target,
++                  velocity,
++                  velocityTolerance,
++                  distanceTolerance,
++              )
++            : createSpringReturn(
++                  start,
++                  target,
++                  velocity,
++                  velocityTolerance,
++                  distanceTolerance,
++              );
++    }
++    if (Math.abs(velocity) < velocityTolerance) {
++        return { sample: () => ({ position: start, velocity: 0, done: true }) };
++    }
++
++    const decay = -Math.log(FLUTTER_DRAG);
++    const finalPosition = start + velocity / decay;
++    const edge =
++        velocity > 0 && finalPosition > bounds.max
++            ? bounds.max
++            : velocity < 0 && finalPosition < bounds.min
++              ? bounds.min
++              : null;
++    if (edge === null) {
++        return createFrictionCoast(start, velocity, decay, velocityTolerance);
++    }
++
++    const distanceToEdge = Math.abs(edge - start);
++    const remainingVelocityFraction =
++        1 - (decay * distanceToEdge) / Math.abs(velocity);
++    const timeToEdge = -Math.log(remainingVelocityFraction) / decay;
++    const edgeVelocity =
++        Math.sign(velocity) *
++        Math.min(
++            Math.abs(velocity) * Math.exp(-decay * timeToEdge),
++            FLUTTER_MAX_SPRING_TRANSFER_VELOCITY,
++        );
++    const spring = createSpringReturn(
++        edge,
++        edge,
++        edgeVelocity,
++        velocityTolerance,
++        distanceTolerance,
++    );
++    const friction = createFrictionCoast(
++        start,
++        velocity,
++        decay,
++        velocityTolerance,
++    );
++    return {
++        sample(elapsedSeconds) {
++            return elapsedSeconds <= timeToEdge
++                ? friction.sample(elapsedSeconds)
++                : spring.sample(elapsedSeconds - timeToEdge);
++        },
++    };
++}
++
++function createFrictionCoast(
++    start: number,
++    initialVelocity: number,
++    decay: number,
++    velocityTolerance: number,
++): AxisSimulation {
++    return {
++        sample(elapsedSeconds) {
++            const decayFraction = Math.exp(-decay * elapsedSeconds);
++            const remainingVelocity = initialVelocity * decayFraction;
++            return {
++                position:
++                    start + (initialVelocity * (1 - decayFraction)) / decay,
++                velocity: remainingVelocity,
++                done: Math.abs(remainingVelocity) < velocityTolerance,
++            };
++        },
++    };
++}
++
++function createSpringReturn(
++    start: number,
++    target: number,
++    initialVelocity: number,
++    velocityTolerance: number,
++    distanceTolerance: number,
++): AxisSimulation {
++    const mass = FLUTTER_SPRING_MASS;
++    const stiffness = FLUTTER_SPRING_STIFFNESS;
++    const damping =
++        FLUTTER_SPRING_DAMPING_RATIO * 2 * Math.sqrt(mass * stiffness);
++    const rootDifference = Math.sqrt(damping * damping - 4 * mass * stiffness);
++    const fastRoot = (-damping - rootDifference) / (2 * mass);
++    const slowRoot = (-damping + rootDifference) / (2 * mass);
++    const initialOffset = start - target;
++    const slowCoefficient =
++        (initialVelocity - fastRoot * initialOffset) / (slowRoot - fastRoot);
++    const fastCoefficient = initialOffset - slowCoefficient;
++
++    return {
++        sample(elapsedSeconds) {
++            const fast = Math.exp(fastRoot * elapsedSeconds);
++            const slow = Math.exp(slowRoot * elapsedSeconds);
++            const offset = fastCoefficient * fast + slowCoefficient * slow;
++            const velocity =
++                fastCoefficient * fastRoot * fast +
++                slowCoefficient * slowRoot * slow;
++            const done =
++                Math.abs(offset) < distanceTolerance &&
++                Math.abs(velocity) < velocityTolerance;
++            return done
++                ? { position: target, velocity: 0, done: true }
++                : { position: target + offset, velocity, done: false };
++        },
++    };
++}
++
++function createRubberBandReturn(
++    start: number,
++    target: number,
++    initialVelocity: number,
++    velocityTolerance: number,
++    distanceTolerance: number,
++): AxisSimulation {
++    const halfLife = RUBBER_BAND_HALF_LIFE_SECONDS;
++    const decay = Math.LN2 / halfLife;
++    // Flutter's rubber-band spring has roots -decay and -100000 * decay.
++    // Keeping the fast root preserves the supplied release velocity at t = 0.
++    const slowRoot = -decay;
++    const fastRoot = -100_000 * decay;
++    const initialOffset = start - target;
++    const slowCoefficient =
++        (initialVelocity - fastRoot * initialOffset) / (slowRoot - fastRoot);
++    const fastCoefficient = initialOffset - slowCoefficient;
++    return {
++        sample(elapsedSeconds) {
++            const fast = Math.exp(fastRoot * elapsedSeconds);
++            const slow = Math.exp(slowRoot * elapsedSeconds);
++            const offset = fastCoefficient * fast + slowCoefficient * slow;
++            const velocity =
++                fastCoefficient * fastRoot * fast +
++                slowCoefficient * slowRoot * slow;
++            const done =
++                Math.abs(offset) < distanceTolerance &&
++                Math.abs(velocity) < velocityTolerance;
++            return done
++                ? { position: target, velocity: 0, done: true }
++                : { position: target + offset, velocity, done: false };
++        },
++    };
++}
++
++/**
++ * Applies one touch-pan delta using Flutter's normal BouncingScrollPhysics
++ * edge friction. Delta signs follow position signs: a positive x delta moves
++ * the image right. Deltas wholly inside the bounds remain 1:1. As in Flutter,
++ * the first input event that crosses a bound is not shortened; later deltas
++ * beyond that bound are resisted progressively.
++ */
++export function applyTouchPanDelta(
++    position: PanPoint,
++    delta: PanPoint,
++    bounds: PanBounds,
++    viewport: PanViewport,
++): PanPoint {
++    if (!(viewport.width > 0) || !(viewport.height > 0)) {
++        throw new RangeError("Pan viewport dimensions must be positive");
++    }
++    return {
++        x: applyAxisDelta(position.x, delta.x, bounds.x, viewport.width),
++        y: applyAxisDelta(position.y, delta.y, bounds.y, viewport.height),
++    };
++}
++
++function applyAxisDelta(
++    position: number,
++    delta: number,
++    bounds: PanAxisBounds,
++    viewportSize: number,
++): number {
++    if (bounds.min > bounds.max) {
++        throw new RangeError("Pan minimum bound must not exceed maximum bound");
++    }
++    if (bounds.min === bounds.max) return bounds.min;
++    if (delta === 0 || (position >= bounds.min && position <= bounds.max)) {
++        return position + delta;
++    }
++
++    const pastStart = Math.max(bounds.min - position, 0);
++    const pastEnd = Math.max(position - bounds.max, 0);
++    const pastEdge = Math.max(pastStart, pastEnd);
++    const easing = (pastStart > 0 && delta > 0) || (pastEnd > 0 && delta < 0);
++    const fraction = (pastEdge - (easing ? Math.abs(delta) : 0)) / viewportSize;
++    const friction = NORMAL_FRICTION * (1 - fraction) ** 2;
++    const magnitude = applyFriction(pastEdge, Math.abs(delta), friction);
++    return position + Math.sign(delta) * magnitude;
++}
++
++/** Flutter's BouncingScrollPhysics._applyFriction, adapted to an axis. */
++function applyFriction(extentOutside: number, absDelta: number, gamma: number) {
++    if (extentOutside > 0) {
++        const deltaToLimit = extentOutside / gamma;
++        if (absDelta < deltaToLimit) return absDelta * gamma;
++        return extentOutside + (absDelta - deltaToLimit);
++    }
++    return absDelta;
++}
++
++/*
++ * Adapted physics references:
++ * - Flutter BouncingScrollPhysics and BouncingScrollSimulation:
++ *   https://github.com/flutter/flutter/blob/6a19cca564/packages/flutter/lib/src/widgets/scroll_physics.dart
++ *   https://github.com/flutter/flutter/blob/6a19cca564/packages/flutter/lib/src/widgets/scroll_simulation.dart
++ * - Flutter friction and spring simulations:
++ *   https://github.com/flutter/flutter/blob/6a19cca564/packages/flutter/lib/src/physics/friction_simulation.dart
++ *   https://github.com/flutter/flutter/blob/6a19cca564/packages/flutter/lib/src/physics/spring_simulation.dart
++ *   Copyright 2014 The Flutter Authors. BSD 3-Clause:
++ *
++ * Copyright 2014 The Flutter Authors. All rights reserved.
++ * Redistribution and use in source and binary forms, with or without
++ * modification, are permitted provided that the following conditions are met:
++ *   * Redistributions of source code must retain the above copyright notice,
++ *     this list of conditions and the following disclaimer.
++ *   * Redistributions in binary form must reproduce the above copyright
++ *     notice, this list of conditions and the following disclaimer in the
++ *     documentation and/or other materials provided with the distribution.
++ *   * Neither the name of Google Inc. nor the names of its contributors may be
++ *     used to endorse or promote products derived from this software without
++ *     specific prior written permission.
++ * THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
++ * AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
++ * IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
++ * ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
++ * LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
++ * CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
++ * SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
++ * INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
++ * CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
++ * ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE
++ * POSSIBILITY OF SUCH DAMAGE.
++ *
++ * The touch-pan interaction model is informed by Astryx Lightbox's
++ * useZoomStage.ts:
++ * https://github.com/facebook/astryx/blob/main/packages/core/src/Lightbox/useZoomStage.ts
++ * Copyright (c) Meta Platforms, Inc. and affiliates. MIT License:
++ *
++ * Permission is hereby granted, free of charge, to any person obtaining a copy
++ * of this software and associated documentation files (the "Software"), to deal
++ * in the Software without restriction, including without limitation the rights
++ * to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
++ * copies of the Software, and to permit persons to whom the Software is
++ * furnished to do so, subject to the following conditions:
++ *
++ * The above copyright notice and this permission notice shall be included in all
++ * copies or substantial portions of the Software.
++ *
++ * THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
++ * IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
++ * FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
++ * AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
++ * LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
++ * OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
++ * SOFTWARE.
++ *
++ * No Astryx source code is copied here.
++ */
+-- 
+2.47.3
+

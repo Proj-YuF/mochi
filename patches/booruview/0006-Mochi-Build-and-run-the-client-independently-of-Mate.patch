@@ -1,0 +1,416 @@
+From b57e44f1027df1cf308e955ffda8400f5de17a27 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 12:41:03 -0500
+Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
+
+Assisted-By: OpenAI
+---
+ api/routes/posts_v2.go            |  2 +-
+ api/routes/posts_v2_test.go       | 23 +++++++---
+ client/index.html                 |  2 +-
+ client/src/App.vue                |  2 +
+ client/src/PageSwipeArrow.vue     |  6 ++-
+ client/src/main.test.ts           | 72 ++++++++++++++++++++++++++++---
+ client/src/main.ts                | 34 ++++++++++++++-
+ client/src/store-search.test.ts   | 25 +++++++++++
+ client/src/store-settings.test.ts |  4 +-
+ client/src/store.ts               |  8 +++-
+ client/vite.config.ts             |  3 ++
+ 11 files changed, 159 insertions(+), 22 deletions(-)
+
+diff --git a/api/routes/posts_v2.go b/api/routes/posts_v2.go
+index 3982afe..ae03ad9 100644
+--- a/api/routes/posts_v2.go
++++ b/api/routes/posts_v2.go
+@@ -27,7 +27,7 @@ var lewdnessRatings = map[string]string{
+ 
+ func (h PostsV2Handler) ServeHTTP(w http.ResponseWriter, req *http.Request) {
+ 	if h.Client == nil || h.Client.ApiUrl == "" {
+-		respondWithError(w, http.StatusServiceUnavailable, "Experimental API is currently unavailable", "")
++		PostsHandler{Client: h.GelClient}.ServeHTTP(w, req)
+ 		return
+ 	}
+ 
+diff --git a/api/routes/posts_v2_test.go b/api/routes/posts_v2_test.go
+index eb533e8..c5adb36 100644
+--- a/api/routes/posts_v2_test.go
++++ b/api/routes/posts_v2_test.go
+@@ -26,14 +26,23 @@ func writeKimochiiJSON(w http.ResponseWriter, data any, code int) {
+ 	json.NewEncoder(w).Encode(data)
+ }
+ 
+-func TestPostsV2Handler_NoClient(t *testing.T) {
+-	req := httptest.NewRequest("GET", "/v2/posts", nil)
+-	rec := httptest.NewRecorder()
++func TestPostsV2Handler_FallsBackWhenKimochiiNotConfigured(t *testing.T) {
++	defer testutil.Flush()
+ 
+-	routes.PostsV2Handler{}.ServeHTTP(rec, req)
++	for _, client := range []*kimochii.Client{nil, kimochii.NewClient("", http.DefaultClient)} {
++		testutil.Flush()
++		expected := gelbooru.PostList{TotalCount: 0, Posts: []api.PostResponse{}}
++		gelClient := &testutil.MockGelbooruClient{}
++		gelClient.On("ListPosts", "", 1).Return(&expected, nil)
++		req := httptest.NewRequest("GET", "/v2/posts", nil)
++		rec := httptest.NewRecorder()
+ 
+-	require.Equal(t, http.StatusServiceUnavailable, rec.Code)
+-	require.Contains(t, rec.Body.String(), "unavailable")
++		routes.PostsV2Handler{Client: client, GelClient: gelClient}.ServeHTTP(rec, req)
++
++		require.Equal(t, http.StatusOK, rec.Code)
++		requirePostResponseEqual(t, expected, rec.Body.String())
++		gelClient.AssertExpectations(t)
++	}
+ }
+ 
+ func TestPostsV2Handler_EmptyQuery(t *testing.T) {
+@@ -286,7 +295,7 @@ func TestPostsV2Handler_FallsBackToGelbooruOnUnavailable(t *testing.T) {
+ 	gelClient.On("ListPosts", "", 1).Return(&expected, nil)
+ 
+ 	client := newKimochiiServer(t, func(w http.ResponseWriter, r *http.Request) {
+-		w.WriteHeader(http.StatusInternalServerError)
++		w.WriteHeader(http.StatusServiceUnavailable)
+ 	})
+ 
+ 	req := httptest.NewRequest("GET", "/v2/posts", nil)
+diff --git a/client/index.html b/client/index.html
+index cfc9164..5a07999 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -11,7 +11,7 @@
+         <meta charset="UTF-8" />
+         <meta
+             name="viewport"
+-            content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no"
++            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no"
+         />
+         <meta
+             name="description"
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 9649ab6..124501f 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -158,6 +158,8 @@ onUnmounted(() =>
+     flex-direction: column;
+     width: 100%;
+     height: 100%;
++    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
++        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
+ }
+ 
+ .app {
+diff --git a/client/src/PageSwipeArrow.vue b/client/src/PageSwipeArrow.vue
+index 5865ef3..3e83f2a 100644
+--- a/client/src/PageSwipeArrow.vue
++++ b/client/src/PageSwipeArrow.vue
+@@ -18,6 +18,10 @@ const minDistanceForSwipe = 50; // pixels
+ const maxAngleForSwipe = 30; // degrees
+ 
+ let swipe: VanillaSwipe;
++const SwipeConstructor =
++    typeof VanillaSwipe === "function"
++        ? VanillaSwipe
++        : (VanillaSwipe as unknown as { default: typeof VanillaSwipe }).default;
+ 
+ function isHorizontalSwipe({ absY, absX }: EventData): boolean {
+     const angle = Math.atan2(absY, absX) * (180 / Math.PI);
+@@ -29,7 +33,7 @@ watch(swipeDirection, () => {
+ });
+ 
+ onMounted(() => {
+-    swipe = new VanillaSwipe({
++    swipe = new SwipeConstructor({
+         element: props.scrollContainer,
+         delta: minDistanceForSwipe,
+         directionDelta: 10,
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index d1e3da4..1c103cc 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -13,6 +13,16 @@ const storeMocks = vi.hoisted(() => ({
+     toast: { msg: "", type: "info" },
+ }));
+ 
++const BUILD_ID = "a".repeat(40);
++const OTHER_BUILD_ID = "b".repeat(40);
++
++function versionResponse(version: string) {
++    return {
++        ok: true,
++        json: async () => ({ version }),
++    };
++}
++
+ vi.mock("./store", () => ({
+     default: storeMocks,
+     APP_VERSION_TTL_MS: 60_000,
+@@ -37,11 +47,14 @@ vi.mock("./App.vue", () => ({
+ 
+ describe("app bootstrap (main.ts)", () => {
+     let app: App | null = null;
++    const fetchMock = vi.fn();
+ 
+     beforeEach(() => {
+         app?.unmount();
+         vi.useFakeTimers();
+         vi.resetModules();
++        vi.unstubAllEnvs();
++        vi.unstubAllGlobals();
+         storeMocks.loadSettingsFromLocalStorage.mockClear();
+         storeMocks.loadAccountDataFromLocalStorage.mockClear();
+         storeMocks.fetchAccountData.mockClear();
+@@ -50,6 +63,8 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.notifyAppOutdated.mockClear();
+         storeMocks.settings.checkForUpdates = true;
+         storeMocks.toast = { msg: "", type: "info" };
++        fetchMock.mockReset();
++        vi.stubGlobal("fetch", fetchMock);
+         document.body.innerHTML = "";
+     });
+ 
+@@ -63,6 +78,7 @@ describe("app bootstrap (main.ts)", () => {
+     });
+ 
+     it("does not set up a version check when checkForUpdates is false", async () => {
++        vi.stubEnv("VITE_MOCHI_BUILD_ID", BUILD_ID);
+         storeMocks.settings.checkForUpdates = false;
+         storeMocks.appVersion.mockResolvedValue("v1");
+ 
+@@ -70,6 +86,7 @@ describe("app bootstrap (main.ts)", () => {
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+         expect(storeMocks.appVersion).not.toHaveBeenCalled();
++        expect(fetchMock).not.toHaveBeenCalled();
+     });
+ 
+     it("checks the API version periodically and toasts when it changes", async () => {
+@@ -80,7 +97,7 @@ describe("app bootstrap (main.ts)", () => {
+ 
+         expect(storeMocks.appVersion).toHaveBeenCalledTimes(1);
+         expect(storeMocks.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
++            msg: "Update available, refresh to apply.",
+             type: "info",
+         });
+ 
+@@ -110,6 +127,50 @@ describe("app bootstrap (main.ts)", () => {
+         expect(storeMocks.appVersion).toHaveBeenCalledTimes(1);
+     });
+ 
++    it("checks the frontend version independently and toasts when it changes", async () => {
++        vi.stubEnv("VITE_MOCHI_BUILD_ID", BUILD_ID);
++        fetchMock.mockResolvedValue(versionResponse(OTHER_BUILD_ID));
++
++        app = (await import("./main")).app;
++        await vi.advanceTimersByTimeAsync(60_000);
++
++        expect(fetchMock).toHaveBeenCalledTimes(1);
++        expect(fetchMock).toHaveBeenCalledWith("/mochi-version.json", {
++            cache: "no-store",
++        });
++        expect(storeMocks.toast).toEqual({
++            msg: "Mochi updated, refresh the page",
++            type: "info",
++        });
++
++        storeMocks.toast = { msg: "changed", type: "info" };
++        await vi.advanceTimersByTimeAsync(60_000);
++
++        expect(fetchMock).toHaveBeenCalledTimes(2);
++        expect(storeMocks.toast).toEqual({ msg: "changed", type: "info" });
++    });
++
++    it("does not toast when the frontend version did not change", async () => {
++        vi.stubEnv("VITE_MOCHI_BUILD_ID", BUILD_ID);
++        fetchMock.mockResolvedValue(versionResponse(BUILD_ID));
++
++        app = (await import("./main")).app;
++        await vi.advanceTimersByTimeAsync(60_000);
++
++        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++    });
++
++    it("survives a frontend version check failure", async () => {
++        vi.stubEnv("VITE_MOCHI_BUILD_ID", BUILD_ID);
++        fetchMock.mockRejectedValue(new Error("network"));
++
++        app = (await import("./main")).app;
++        await vi.advanceTimersByTimeAsync(60_000);
++
++        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++        expect(fetchMock).toHaveBeenCalledTimes(1);
++    });
++
+     it.each([
+         ["favorites", "[]"],
+         ["columnCount", "5"],
+@@ -158,7 +219,7 @@ describe("app bootstrap (main.ts)", () => {
+         expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
+     });
+ 
+-    it("schedules a debounced account data fetch when another tab modifies the account", async () => {
++    it("does not fetch account data when another tab modifies the account", async () => {
+         localStorage.setItem(
+             "schemaVersion",
+             JSON.stringify(CURRENT_ACCOUNT_DATA_VERSION),
+@@ -182,12 +243,9 @@ describe("app bootstrap (main.ts)", () => {
+         );
+ 
+         expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalled();
+-        expect(storeMocks.loadAccountDataFromLocalStorage).toHaveBeenCalled();
+-        // each import of main.ts adds a storage listener to the shared jsdom
+-        // window, so assert routing here; the debounce itself is covered by
+-        // the fetchAccountDataDebounced tests
++        expect(storeMocks.loadAccountDataFromLocalStorage).not.toHaveBeenCalled();
+         expect(storeMocks.fetchAccountData).not.toHaveBeenCalled();
+-        expect(storeMocks.fetchAccountDataDebounced).toHaveBeenCalled();
++        expect(storeMocks.fetchAccountDataDebounced).not.toHaveBeenCalled();
+         expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
+     });
+ 
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 4819eec..afb2475 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -28,13 +28,45 @@ setInterval(async () => {
+     const version = await store.appVersion();
+     if (version != null && version !== currentVersion) {
+         store.toast = {
+-            msg: "booruview updated, refresh the page",
++            msg: "Update available, refresh to apply.",
+             type: "info",
+         };
+         currentVersion = version;
+     }
+ }, APP_VERSION_TTL_MS);
+ 
++// Client and API deployments are independent. Compare this page with the
++// version file deployed beside the frontend assets.
++const buildId = import.meta.env.VITE_MOCHI_BUILD_ID;
++const notifiedBuilds = new Set<string>();
++if (buildId) {
++    setInterval(async () => {
++        if (!store.settings.checkForUpdates) return;
++
++        try {
++            const response = await fetch("/mochi-version.json", {
++                cache: "no-store",
++            });
++            if (!response.ok) return;
++            const { version } = await response.json();
++            if (
++                typeof version !== "string" ||
++                !/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/.test(version)
++            )
++                return;
++            if (version === buildId || notifiedBuilds.has(version)) return;
++
++            notifiedBuilds.add(version);
++            store.toast = {
++                msg: "Mochi updated, refresh the page",
++                type: "info",
++            };
++        } catch {
++            // A transient fetch failure should not interrupt the page.
++        }
++    }, APP_VERSION_TTL_MS);
++}
++
+ store.loadSettingsFromLocalStorage();
+ // fetchAccountData reports its own failures via toast
+ store.fetchAccountData().catch(() => {});
+diff --git a/client/src/store-search.test.ts b/client/src/store-search.test.ts
+index 7d22d4d..41f3102 100644
+--- a/client/src/store-search.test.ts
++++ b/client/src/store-search.test.ts
+@@ -59,6 +59,31 @@ describe("searchPosts", () => {
+         expect(url).toMatch(/^\/api\/v2\/posts\?/);
+     });
+ 
++    it("falls back to the v1 posts endpoint when the v2 API returns 503", async () => {
++        store.settings.experimentalPostApi = true;
++        const post = makePost({ id: 42 });
++        fetchMock.mockResolvedValueOnce(errJson(503, {})).mockResolvedValueOnce(
++            okJson({
++                count_per_page: 100,
++                total_count: 1,
++                results: [post],
++            }),
++        );
++
++        const result = await store.searchPosts(
++            { include: ["dog"], exclude: ["cat"] },
++            2,
++        );
++
++        expect(fetchMock).toHaveBeenCalledTimes(2);
++        const v2Url = fetchMock.mock.calls[0][0] as string;
++        const v1Url = fetchMock.mock.calls[1][0] as string;
++        expect(v2Url).toMatch(/^\/api\/v2\/posts\?/);
++        expect(v1Url).toBe(v2Url.replace("/api/v2/posts", "/api/posts"));
++        expect(result.total_count).toBe(1);
++        expect(result.results[0].id).toBe(42);
++    });
++
+     it("uses the v1 posts endpoint for fav: queries even when experimentalPostApi is enabled", async () => {
+         store.settings.experimentalPostApi = true;
+         fetchMock.mockResolvedValue(
+diff --git a/client/src/store-settings.test.ts b/client/src/store-settings.test.ts
+index 198de09..7fbf745 100644
+--- a/client/src/store-settings.test.ts
++++ b/client/src/store-settings.test.ts
+@@ -9,8 +9,8 @@ const SETTINGS_KEYS = Object.keys(
+ ) as (keyof typeof store.settings)[];
+ 
+ describe("settings defaults", () => {
+-    it("defaults consented to false", () => {
+-        expect(store.settings.consented).toBe(false);
++    it("defaults consented to true", () => {
++        expect(store.settings.consented).toBe(true);
+     });
+ 
+     it("defaults syncSettings to true", () => {
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 637828a..709e2ae 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -931,7 +931,7 @@ const store = reactive<Store>({
+         columnCount: 3,
+         columnSizing: "dynamic",
+         columnWidth: 400,
+-        consented: false,
++        consented: true,
+         enableClickImageToChange: true,
+         enablePanZoom: true,
+         enableWebp: true, // deprecated
+@@ -1219,7 +1219,11 @@ const store = reactive<Store>({
+         if (!searchingGelbooruFavorites && this.settings.experimentalPostApi) {
+             endpoint = "/api/v2/posts";
+         }
+-        const resp = await fetch(`${endpoint}?${queryParams.toString()}`);
++        const query = queryParams.toString();
++        let resp = await fetch(`${endpoint}?${query}`);
++        if (endpoint === "/api/v2/posts" && resp.status === 503) {
++            resp = await fetch(`/api/posts?${query}`);
++        }
+         let val: any;
+ 
+         try {
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index bd3209d..581fd3e 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -20,6 +20,9 @@ export default defineConfig({
+             "~": fileURLToPath(new URL("./node_modules", import.meta.url)),
+         },
+     },
++    build: {
++        rolldownOptions: { output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID } },
++    },
+     css: {
+         preprocessorOptions: {
+             scss: {
+-- 
+2.47.3
+

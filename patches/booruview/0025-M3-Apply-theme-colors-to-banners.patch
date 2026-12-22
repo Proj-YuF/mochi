@@ -1,0 +1,80 @@
+From f9ccbcd1e9e7def7c7a45292afa59c85dbbcb8f0 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:05:21 -0500
+Subject: [PATCH] [M3] Apply theme colors to banners
+
+---
+ client/src/components/Banner.vue       | 13 +++++++++----
+ client/src/components/StaticBanner.vue | 12 +++++-------
+ 2 files changed, 14 insertions(+), 11 deletions(-)
+
+diff --git a/client/src/components/Banner.vue b/client/src/components/Banner.vue
+index 0fe5785..1f652ce 100644
+--- a/client/src/components/Banner.vue
++++ b/client/src/components/Banner.vue
+@@ -1,6 +1,6 @@
+ <script setup lang="ts">
+ import type { Ref } from "vue";
+-import IconXLg from "~icons/bi/x-lg";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import StaticBanner from "./StaticBanner.vue";
+ 
+ const props = defineProps<{
+@@ -12,9 +12,14 @@ const props = defineProps<{
+ <template>
+     <StaticBanner v-if="indicator.show.value" :type="props.type">
+         <div class="banner-content"><slot></slot></div>
+-        <a href="#" class="banner-close" @click.prevent="indicator.onHide()"
+-            ><IconXLg class="bi"
+-        /></a>
++        <a
++            href="#"
++            class="banner-close"
++            aria-label="Close"
++            @click.prevent="indicator.onHide()"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++        </a>
+     </StaticBanner>
+ </template>
+ 
+diff --git a/client/src/components/StaticBanner.vue b/client/src/components/StaticBanner.vue
+index eab7423..6f163e2 100644
+--- a/client/src/components/StaticBanner.vue
++++ b/client/src/components/StaticBanner.vue
+@@ -9,8 +9,6 @@ const props = defineProps<{ type: "info" | "warning" }>();
+ </template>
+ 
+ <style scoped lang="scss">
+-@import "@/assets/colors";
+-
+ .banner {
+     line-height: 1.5em;
+     display: flex;
+@@ -22,18 +20,18 @@ const props = defineProps<{ type: "info" | "warning" }>();
+ }
+ 
+ .banner-warning {
+-    background-color: #ebca66;
+-    color: #111;
++    background-color: var(--md-sys-color-tertiary-container, #ebca66);
++    color: var(--md-sys-color-on-tertiary-container, #111);
+ 
+     a {
+-        color: #111;
++        color: inherit;
+         font-weight: bold;
+     }
+ }
+ 
+ .banner-info {
+-    background-color: darken($color-primary-light, 5%);
+-    color: $color-primary-darker;
++    background-color: var(--md-sys-color-primary-container);
++    color: var(--md-sys-color-on-primary-container);
+ }
+ 
+ :slotted(.banner-content) {
+-- 
+2.47.3
+

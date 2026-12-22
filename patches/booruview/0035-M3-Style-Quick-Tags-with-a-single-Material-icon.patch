@@ -1,0 +1,192 @@
+From 55bba771fb2b8af312d1b4673b02429ed77cab5b Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:11:24 -0500
+Subject: [PATCH] [M3] Style Quick Tags with a single Material icon
+
+---
+ .../components/search/QuickTagsButton.test.ts | 40 +++++++++++
+ .../src/components/search/QuickTagsButton.vue | 70 +++++++++++--------
+ 2 files changed, 82 insertions(+), 28 deletions(-)
+ create mode 100644 client/src/components/search/QuickTagsButton.test.ts
+
+diff --git a/client/src/components/search/QuickTagsButton.test.ts b/client/src/components/search/QuickTagsButton.test.ts
+new file mode 100644
+index 0000000..e33d2dc
+--- /dev/null
++++ b/client/src/components/search/QuickTagsButton.test.ts
+@@ -0,0 +1,40 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import QuickTagsButton from "@/components/search/QuickTagsButton.vue";
++import { resetStore } from "@/test-helpers";
++
++vi.mock(
++    "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js",
++    () => ({}),
++);
++vi.mock("@material/web/labs/gb/styles/icon/md-gb-icon.js", () => ({}));
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++describe("QuickTagsButton", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it("uses one Material tag icon and keeps the existing menu tabs", async () => {
++        wrapper = mount(QuickTagsButton, {
++            global: { stubs: { Chip: true } },
++            attachTo: document.body,
++        });
++
++        const button = wrapper.find("md-gb-icon-button");
++        expect(button.attributes("aria-label")).toBe("Quick tags");
++        expect(wrapper.findAll("md-gb-icon")).toHaveLength(1);
++        expect(wrapper.find("md-gb-icon").text()).toBe("sell");
++
++        await button.trigger("click");
++
++        expect(document.body.textContent).toContain("favs");
++        expect(document.body.textContent).toContain("sort / filter");
++    });
++});
+diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
+index 1fc94c7..969e37e 100644
+--- a/client/src/components/search/QuickTagsButton.vue
++++ b/client/src/components/search/QuickTagsButton.vue
+@@ -2,12 +2,16 @@
+ import { computed, ref, useTemplateRef } from "vue";
+ import store from "@/store";
+ import { sortTags } from "@/tag";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
+-import IconTagsFill from "~icons/bi/tags-fill";
++import type { RefOrGetter } from "@/types";
++import "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import Chip from "../tag-chip/Chip.vue";
+ 
++const props = defineProps<{
++    menuTeleportTarget?: RefOrGetter<HTMLElement | null>;
++}>();
++
+ const blacklist = store.blacklist();
+ const styledTag = (tag: Tag) =>
+     computed<TagChip>(() => {
+@@ -58,7 +62,9 @@ type Tab = "favs" | "sortfilter";
+ const currentTab = ref<Tab>("favs");
+ 
+ const open = ref(false);
+-const btnRef = useTemplateRef("button");
++const btnRef =
++    useTemplateRef<HTMLElementTagNameMap["md-gb-icon-button"]>("button");
++const getButton = () => btnRef.value;
+ 
+ const favTags = store.favoriteTags();
+ 
+@@ -87,17 +93,24 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ </script>
+ 
+ <template>
+-    <button
++    <md-gb-icon-button
+         ref="button"
+-        class="btn-quick-tags btn-primary"
++        class="btn-quick-tags"
++        color="tonal"
++        size="sm"
++        type="button"
+         aria-label="Quick tags"
++        title="Quick tags"
++        :aria-expanded="open"
+         @click="open = !open"
+     >
+-        <IconCaretUpFill v-if="open" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />{{ " "
+-        }}<IconTagsFill class="bi" />
+-    </button>
+-    <DropdownMenu :el="() => btnRef" v-model:show="open">
++        <md-gb-icon class="icon-filled" aria-hidden="true">sell</md-gb-icon>
++    </md-gb-icon-button>
++    <DropdownMenu
++        :el="getButton"
++        :teleport-target="props.menuTeleportTarget"
++        v-model:show="open"
++    >
+         <div class="tabs">
+             <button
+                 class="tab-btn"
+@@ -164,46 +177,47 @@ const sortedFavTags = computed<TagChip[]>(() => {
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
++:deep(.dropdown) {
++    border-radius: var(--md-sys-shape-corner-lg);
++    background-color: var(--md-sys-color-surface-container-low);
++    overflow: hidden;
++}
+ 
+ .tabs {
+     display: flex;
+     gap: 0.4rem;
+     padding: 0.8rem;
+     padding-bottom: 0;
+-    background-color: #151515;
+-    border-bottom: 1px solid #555;
++    background-color: var(--md-sys-color-surface-container-low);
++    border-bottom: 1px solid var(--md-sys-color-outline-variant);
+ }
+ 
+ .tab-btn {
+-    border: 1px solid #555;
++    border: 1px solid var(--md-sys-color-outline-variant);
+     border-bottom: none;
+-    border-radius: 4px 4px 0 0;
+-    background-color: #1e1e1e;
+-    color: #999;
++    border-radius: var(--md-sys-shape-corner-sm) var(--md-sys-shape-corner-sm) 0
++        0;
++    background-color: var(--md-sys-color-surface-container);
++    color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+     width: min-content;
+     text-wrap: nowrap;
+ 
+     &.active {
+-        border-color: #695675;
+-        color: #bb9fce;
+-        background-color: #342b3a;
++        border-color: var(--md-sys-color-primary);
++        color: var(--md-sys-color-on-primary-container);
++        background-color: var(--md-sys-color-primary-container);
+     }
+ }
+ 
+ .btn-quick-tags {
+-    border-top-right-radius: 4px;
+-    border-bottom-right-radius: 4px;
+-
+-    .bi + .bi {
+-        margin-left: 0.4em;
+-    }
++    flex: 0 0 auto;
+ }
+ 
+ .content-container {
+     padding: 0.8rem;
+-    background-color: #1c1c1c;
++    background-color: var(--md-sys-color-surface-container-low);
++    color: var(--md-sys-color-on-surface);
+     overflow-y: auto;
+     max-width: 300px;
+     max-height: 350px;
+-- 
+2.47.3
+

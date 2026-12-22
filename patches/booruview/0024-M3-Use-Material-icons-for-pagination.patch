@@ -1,0 +1,81 @@
+From 2d7ba15d92cf3234a13249fed045a7a6ce305cb0 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:04:57 -0500
+Subject: [PATCH] [M3] Use Material icons for pagination
+
+---
+ client/src/PageSwipeArrow.vue    | 11 +++++++----
+ client/src/components/Footer.vue | 13 +++++++++----
+ 2 files changed, 16 insertions(+), 8 deletions(-)
+
+diff --git a/client/src/PageSwipeArrow.vue b/client/src/PageSwipeArrow.vue
+index 3e83f2a..62bcafb 100644
+--- a/client/src/PageSwipeArrow.vue
++++ b/client/src/PageSwipeArrow.vue
+@@ -1,8 +1,7 @@
+ <script setup lang="ts">
+ import VanillaSwipe, { type EventData } from "vanilla-swipe";
+ import { onMounted, onUnmounted, ref, watch } from "vue";
+-import IconArrowLeft from "~icons/bi/arrow-left";
+-import IconArrowRight from "~icons/bi/arrow-right";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store from "./store";
+ 
+ const props = defineProps<{
+@@ -103,10 +102,14 @@ onUnmounted(() => swipe.destroy());
+ <template>
+     <div class="page-swipe-container">
+         <div class="swipe swipe-left" v-if="swipeDirection === 'LEFT'">
+-            <IconArrowLeft class="bi" />
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >arrow_back</md-gb-icon
++            >
+         </div>
+         <div class="swipe swipe-right" v-if="swipeDirection === 'RIGHT'">
+-            <IconArrowRight class="bi" />
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >arrow_forward</md-gb-icon
++            >
+         </div>
+     </div>
+ </template>
+diff --git a/client/src/components/Footer.vue b/client/src/components/Footer.vue
+index bef2b56..4253dec 100644
+--- a/client/src/components/Footer.vue
++++ b/client/src/components/Footer.vue
+@@ -1,7 +1,6 @@
+ <script setup lang="ts">
+ import { type RouteLocationRaw, RouterLink } from "vue-router";
+-import IconArrowLeft from "~icons/bi/arrow-left";
+-import IconArrowRight from "~icons/bi/arrow-right";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ const {
+     currentPage,
+@@ -32,7 +31,10 @@ const fmt = new Intl.NumberFormat();
+                     class="btn-primary btn-rounded"
+                     :disabled="prevDisabled"
+                 >
+-                    <IconArrowLeft class="bi" /> prev
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_back</md-gb-icon
++                    >
++                    prev
+                 </button>
+             </RouterLink>
+             <RouterLink v-if="currentPage < maxPage" :to="nextTo">
+@@ -40,7 +42,10 @@ const fmt = new Intl.NumberFormat();
+                     class="btn-primary btn-rounded"
+                     :disabled="nextDisabled"
+                 >
+-                    next <IconArrowRight class="bi" />
++                    next
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_forward</md-gb-icon
++                    >
+                 </button>
+             </RouterLink>
+         </div>
+-- 
+2.47.3
+

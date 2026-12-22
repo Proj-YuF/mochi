@@ -1,0 +1,689 @@
+From 98a430e931c271b9b431614357ac0662ef55a80f Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:32:54 -0500
+Subject: [PATCH] [Mochi] Format API failures safely
+
+---
+ client/src/searchable-route.test.ts |  14 ++
+ client/src/store-account.test.ts    |  49 +++--
+ client/src/store-search.test.ts     |  16 +-
+ client/src/store-settings.test.ts   |  16 +-
+ client/src/store.ts                 | 266 ++++++++++++++++++++--------
+ 5 files changed, 265 insertions(+), 96 deletions(-)
+
+diff --git a/client/src/searchable-route.test.ts b/client/src/searchable-route.test.ts
+index b8b8ded..2a10a68 100644
+--- a/client/src/searchable-route.test.ts
++++ b/client/src/searchable-route.test.ts
+@@ -385,6 +385,20 @@ describe("createSearchRoute", () => {
+ 
+         expect(route.lastQuery.isIncluded("dog")).toBe(true);
+         expect(route.lastQuery.isIncluded("cat")).toBe(false);
++    it("does not expose browser exception text for unexpected search failures", async () => {
++        const { route, toasts } = makeRoute({
++            searchPosts: async () => {
++                throw new TypeError("Failed to fetch");
++            },
++        });
++
++        await route.search({ query: new SearchQuery(), page: 1, force: true });
++
++        expect(toasts).toEqual([
++            { msg: "Something went wrong", type: "error" },
++        ]);
++    });
++
+     });
+ 
+     it("does not go before the first page", async () => {
+diff --git a/client/src/store-account.test.ts b/client/src/store-account.test.ts
+index 3856cd1..e5a1c90 100644
+--- a/client/src/store-account.test.ts
++++ b/client/src/store-account.test.ts
+@@ -191,7 +191,7 @@ describe("addToAccountData", () => {
+         });
+     });
+ 
+-    it("does not toast on other PATCH failures", async () => {
++    it("shows the status and readable API message on account PATCH failures", async () => {
+         store.account = { username: "alice", data: accountData() };
+         fetchMock.mockResolvedValue(
+             errJson(400, { error: "form is not valid" }),
+@@ -201,7 +201,10 @@ describe("addToAccountData", () => {
+             store.addToAccountData({ favorite_tags: [makeTag("dog")] }),
+         ).rejects.toThrow();
+ 
+-        expect(store.toast).toEqual({ msg: "", type: "info" });
++        expect(store.toast).toEqual({
++            msg: "Failed to update account data (code 400): form is not valid",
++            type: "error",
++        });
+     });
+ 
+     it("retains the optimistic mutation when the PATCH fails", async () => {
+@@ -219,6 +222,10 @@ describe("addToAccountData", () => {
+             2, 1,
+         ]);
+     });
++        expect(store.toast).toEqual({
++            msg: "Couldn’t connect. Try again.",
++            type: "error",
++        });
+ });
+ 
+ describe("addToAccountDataBulk", () => {
+@@ -630,21 +637,23 @@ describe("fetchAccountData", () => {
+         expect(store.account!.data).toBeUndefined();
+         expect(store.fetchingAccountData).toBe(false);
+         expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: (code 500) {}",
++            msg: "Failed to fetch account data (code 500)",
+             type: "error",
+         });
+     });
+ 
+-    it("shows an error toast and re-throws on network error", async () => {
++    it("uses the approved connection message without exposing the network error", async () => {
+         store.account = { username: "alice" };
+         store.fetchingAccountData = true;
+         fetchMock.mockRejectedValue(new Error("mock error"));
+ 
+-        await expect(store.fetchAccountData()).rejects.toThrow("mock error");
++        await expect(store.fetchAccountData()).rejects.toThrow(
++            "Couldn’t connect. Try again.",
++        );
+ 
+         expect(store.fetchingAccountData).toBe(false);
+         expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: Error: mock error",
++            msg: "Couldn’t connect. Try again.",
+             type: "error",
+         });
+     });
+@@ -659,12 +668,14 @@ describe("fetchAccountData", () => {
+             },
+         });
+ 
+-        await expect(store.fetchAccountData()).rejects.toThrow("bad json");
++        await expect(store.fetchAccountData()).rejects.toThrow(
++            "invalid account data response",
++        );
+ 
+         expect(store.account!.data).toBeUndefined();
+         expect(store.fetchingAccountData).toBe(false);
+         expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: Error: bad json",
++            msg: "Failed to fetch account data (code 200)",
+             type: "error",
+         });
+     });
+@@ -790,7 +801,10 @@ describe("login", () => {
+             "bad credentials",
+         );
+ 
+-        expect(store.toast).toEqual({ msg: "bad credentials", type: "error" });
++        expect(store.toast).toEqual({
++            msg: "Failed to login (code 200): bad credentials",
++            type: "error",
++        });
+         expect(store.account).toBeNull();
+     });
+ 
+@@ -828,15 +842,15 @@ describe("login", () => {
+         fetchSpy.mockRestore();
+     });
+ 
+-    it("shows a connection error toast and re-throws on network error", async () => {
++    it("uses the approved connection message without exposing the network error", async () => {
+         fetchMock.mockRejectedValue(new Error("mock error"));
+ 
+         await expect(store.login("alice", "hunter2")).rejects.toThrow(
+-            "mock error",
++            "Couldn’t connect. Try again.",
+         );
+ 
+         expect(store.toast).toEqual({
+-            msg: "Failed to login: Error: mock error",
++            msg: "Couldn’t connect. Try again.",
+             type: "error",
+         });
+     });
+@@ -850,7 +864,7 @@ describe("login", () => {
+ 
+         expect(store.account!.username).toBe("alice");
+         expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: (code 500) {}",
++            msg: "Failed to fetch account data (code 500)",
+             type: "error",
+         });
+     });
+@@ -915,7 +929,14 @@ describe("logout", () => {
+         store.account = { username: "alice", data: accountData() };
+         fetchMock.mockRejectedValue(new Error("mock error"));
+ 
+-        await expect(store.logout()).rejects.toThrow("mock error");
++        await expect(store.logout()).rejects.toThrow(
++            "Couldn’t connect. Try again.",
++        );
++
++        expect(store.toast).toEqual({
++            msg: "Couldn’t connect. Try again.",
++            type: "error",
++        });
+ 
+         expect(store.account).toBeNull();
+         expect(JSON.parse(localStorage.getItem("account")!)).toEqual({
+diff --git a/client/src/store-search.test.ts b/client/src/store-search.test.ts
+index 41f3102..3955ce2 100644
+--- a/client/src/store-search.test.ts
++++ b/client/src/store-search.test.ts
+@@ -111,12 +111,12 @@ describe("searchPosts", () => {
+         expect(result.results[0].id).toBe(7);
+     });
+ 
+-    it("throws the error field on a 400+ response with error", async () => {
++    it("includes status and a readable error field on a 400+ response", async () => {
+         fetchMock.mockResolvedValue(errJson(400, { error: "bad tags" }));
+ 
+         await expect(
+             store.searchPosts({ include: ["dog"], exclude: [] }, 1),
+-        ).rejects.toBe("bad tags");
++        ).rejects.toBe("Something went wrong (code 400): bad tags");
+     });
+ 
+     it("throws a generic message on a 400+ response without error field", async () => {
+@@ -127,7 +127,7 @@ describe("searchPosts", () => {
+         ).rejects.toBe("Something went wrong (code 500)");
+     });
+ 
+-    it("rethrows when JSON parsing fails", async () => {
++    it("omits browser exception text when JSON parsing fails", async () => {
+         fetchMock.mockResolvedValue({
+             status: 200,
+             ok: true,
+@@ -138,7 +138,15 @@ describe("searchPosts", () => {
+ 
+         await expect(
+             store.searchPosts({ include: ["dog"], exclude: [] }, 1),
+-        ).rejects.toThrow(SyntaxError);
++        ).rejects.toBe("Something went wrong (code 200)");
++    });
++
++    it("uses the approved message when the request has no HTTP response", async () => {
++        fetchMock.mockRejectedValue(new TypeError("Failed to fetch"));
++
++        await expect(
++            store.searchPosts({ include: ["dog"], exclude: [] }, 1),
++        ).rejects.toBe("Couldn’t connect. Try again.");
+     });
+ });
+ 
+diff --git a/client/src/store-settings.test.ts b/client/src/store-settings.test.ts
+index 7fbf745..b87bbca 100644
+--- a/client/src/store-settings.test.ts
++++ b/client/src/store-settings.test.ts
+@@ -553,17 +553,19 @@ describe("settings account sync", () => {
+ 
+     it("rejects on a failed PATCH response", async () => {
+         store.account = loggedInAccount();
+-        fetchMock.mockResolvedValue(errJson(500, {}));
++        fetchMock.mockResolvedValue(
++            errJson(503, { error: "settings service unavailable" }),
++        );
+ 
+         await expect(store.pushSettingsToAccount()).rejects.toThrow();
+     });
+ 
+-    it("rejects on a network error", async () => {
++    it("uses the approved connection message on a network error", async () => {
+         store.account = loggedInAccount();
+         fetchMock.mockRejectedValue(new Error("mock error"));
+ 
+         await expect(store.pushSettingsToAccount()).rejects.toThrow(
+-            "mock error",
++            "Couldn’t connect. Try again.",
+         );
+     });
+ 
+@@ -653,3 +655,11 @@ describe("appVersion", () => {
+         expect(localStorage.getItem("appversion")).toBeNull();
+     });
+ });
++        expect(store.toast).toEqual({
++            msg: "Failed to sync settings (code 503): settings service unavailable",
++            type: "error",
++        });
++        expect(store.toast).toEqual({
++            msg: "Couldn’t connect. Try again.",
++            type: "error",
++        });
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 709e2ae..dcc5043 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -33,6 +33,12 @@ export type AccountData = {
+     favorite_tags: Tag[];
+     blacklist: Tag[];
+     search_history: SearchHistory[];
++import {
++    apiErrorMessage,
++    CONNECTION_ERROR_MESSAGE,
++    formatHttpError,
++    responseErrorMessage,
++} from "./api-errors";
+     saved_searches: SavedSearch[];
+ };
+ 
+@@ -99,7 +105,7 @@ function accountDataVersionMatches(resp: AccountDataResponse): boolean {
+     return resp.version === CURRENT_ACCOUNT_DATA_VERSION;
+ }
+ 
+-async function warnOnDataVersionMismatch(resp: Response): Promise<void> {
++async function warnOnDataVersionMismatch(resp: Response): Promise<boolean> {
+     try {
+         const body = await resp.json();
+         if (body?.error === "data version mismatch") {
+@@ -117,8 +123,10 @@ export const searchCache = shallowReactive({
+ });
+ 
+ export type FullscreenViewMenuAnchorPoint =
++            return true;
+     | "topleft"
+     | "topcenter"
++    return false;
+     | "topright"
+     | "right"
+     | "bottomright"
+@@ -360,30 +368,54 @@ const store = reactive<Store>({
+     missingUrls: new Set(),
+ 
+     async login(username: string, password: string): Promise<void> {
+-        let data: { error: string } | { username: string };
++        let resp: Response;
+         try {
+-            const resp = await fetch("/api/login", {
++            resp = await fetch("/api/login", {
+                 method: "POST",
+                 body: JSON.stringify({ username, password }),
+                 headers: { "Content-Type": "application/json" },
+             });
+-            data = await resp.json();
+-        } catch (err) {
++        } catch {
+             this.account = null;
+             this.toast = {
+-                msg: `Failed to login: ${err}`,
++                msg: CONNECTION_ERROR_MESSAGE,
+                 type: "error",
+             };
+-            console.error(err);
+             throw err;
+         }
+ 
+-        if ("error" in data) {
++        let data: unknown;
++        try {
++            data = await resp.json();
++        } catch {
++            const msg = formatHttpError("Failed to login", resp.status);
+             this.toast = {
+-                msg: data.error,
++                msg,
+                 type: "error",
+             };
+-            throw new Error(data.error);
++            throw new Error(msg);
++        }
++
++        const serverMessage = apiErrorMessage(data);
++        if (!resp.ok || serverMessage) {
++            const msg = formatHttpError(
++                "Failed to login",
++                resp.status,
++                serverMessage,
++            );
++            this.toast = { msg, type: "error" };
++            throw new Error(serverMessage ?? msg);
++        }
++
++        if (
++            typeof data !== "object" ||
++            data === null ||
++            !("username" in data) ||
++            typeof data.username !== "string"
++        ) {
++            const msg = formatHttpError("Failed to login", resp.status);
++            this.toast = { msg, type: "error" };
++            throw new Error(msg);
+         }
+ 
+         this.account = {
+@@ -408,13 +440,23 @@ const store = reactive<Store>({
+             this.settingsSyncTimer = null;
+         }
+         try {
+-            const resp = await fetch("/api/logout", { method: "POST" });
++            let resp: Response;
++            try {
++                resp = await fetch("/api/logout", { method: "POST" });
++            } catch {
++                this.toast = { msg: CONNECTION_ERROR_MESSAGE, type: "error" };
++                throw new Error(CONNECTION_ERROR_MESSAGE);
++            }
+             if (!resp.ok) {
+-                throw new Error("error logging out");
++                const msg = await responseErrorMessage(
++                    resp,
++                    "Failed to log out",
++                );
++                this.toast = { msg, type: "error" };
++                throw new Error(msg);
+             }
+         } catch (err) {
+-            console.error(err);
+-            throw err;
++            throw new Error(CONNECTION_ERROR_MESSAGE);
+         } finally {
+             this.account = null;
+             this.saveAccountStateToLocalStorage();
+@@ -459,24 +501,38 @@ const store = reactive<Store>({
+             add: data,
+         };
+ 
+-        const resp = await fetch("/api/account/data", {
+-            body: JSON.stringify(payload),
+-            method: "PATCH",
+-            headers: {
+-                "Content-Type": "application/json",
+-            },
+-        });
++        let resp: Response;
++        try {
++            resp = await fetch("/api/account/data", {
++                body: JSON.stringify(payload),
++                method: "PATCH",
++                headers: {
++                    "Content-Type": "application/json",
++                },
++            });
++        } catch {
++            this.toast = { msg: CONNECTION_ERROR_MESSAGE, type: "error" };
++            throw new Error(CONNECTION_ERROR_MESSAGE);
++        }
+         if (!resp.ok) {
+-            console.error("error adding data", resp);
+-            await warnOnDataVersionMismatch(resp);
++            const versionMismatch = await warnOnDataVersionMismatch(
++                resp.clone(),
++            );
++            if (!versionMismatch) {
++                this.toast = {
++                    msg: await responseErrorMessage(
++                        resp,
++                        "Failed to update account data",
++                    ),
++                    type: "error",
++                };
++            }
+             throw new Error("error adding data");
+         }
+ 
+         this.account.data = {
+             ...this.account.data,
+-            ...this.parseAccountDataFromAPI(
+-                (await resp.json()) as Partial<AccountDataResponse>,
+-            ),
++            ...this.parseAccountDataFromAPI(responseData),
+         };
+         this.saveAccountStateToLocalStorage();
+     },
+@@ -494,6 +550,19 @@ const store = reactive<Store>({
+         const posts = favorite_posts ?? [];
+         const chunks: Post[][] = [];
+ 
++        let responseData: Partial<AccountDataResponse>;
++        try {
++            responseData = (await resp.json()) as Partial<AccountDataResponse>;
++        } catch {
++            this.toast = {
++                msg: formatHttpError(
++                    "Failed to update account data",
++                    resp.status,
++                ),
++                type: "error",
++            };
++            throw new Error("invalid account data response");
++        }
+         if (posts.length > ACCOUNT_DATA_UPLOAD_CHUNK_SIZE) {
+             for (
+                 let i = 0;
+@@ -541,24 +610,38 @@ const store = reactive<Store>({
+             remove: data,
+         };
+ 
+-        const resp = await fetch("/api/account/data", {
+-            body: JSON.stringify(payload),
+-            method: "PATCH",
+-            headers: {
+-                "Content-Type": "application/json",
+-            },
+-        });
++        let resp: Response;
++        try {
++            resp = await fetch("/api/account/data", {
++                body: JSON.stringify(payload),
++                method: "PATCH",
++                headers: {
++                    "Content-Type": "application/json",
++                },
++            });
++        } catch {
++            this.toast = { msg: CONNECTION_ERROR_MESSAGE, type: "error" };
++            throw new Error(CONNECTION_ERROR_MESSAGE);
++        }
+         if (!resp.ok) {
+-            console.error("error removing data", resp);
+-            await warnOnDataVersionMismatch(resp);
++            const versionMismatch = await warnOnDataVersionMismatch(
++                resp.clone(),
++            );
++            if (!versionMismatch) {
++                this.toast = {
++                    msg: await responseErrorMessage(
++                        resp,
++                        "Failed to update account data",
++                    ),
++                    type: "error",
++                };
++            }
+             throw new Error("error removing data");
+         }
+ 
+         this.account.data = {
+             ...this.account.data,
+-            ...this.parseAccountDataFromAPI(
+-                (await resp.json()) as Partial<AccountDataResponse>,
+-            ),
++            ...this.parseAccountDataFromAPI(responseData),
+         };
+         this.saveAccountStateToLocalStorage();
+     },
+@@ -576,6 +659,19 @@ const store = reactive<Store>({
+         if (preloadedData) {
+             // Consume so logging into another account without a page reload
+             // cannot reuse this account's preloaded data
++        let responseData: Partial<AccountDataResponse>;
++        try {
++            responseData = (await resp.json()) as Partial<AccountDataResponse>;
++        } catch {
++            this.toast = {
++                msg: formatHttpError(
++                    "Failed to update account data",
++                    resp.status,
++                ),
++                type: "error",
++            };
++            throw new Error("invalid account data response");
++        }
+             document.getElementById("account-data")!.textContent = "null";
+ 
+             if (!accountDataVersionMatches(preloadedData)) {
+@@ -602,13 +698,12 @@ const store = reactive<Store>({
+                 resp = await fetch("/api/account/data", {
+                     method: "GET",
+                 });
+-            } catch (e) {
+-                console.error(e);
++            } catch {
+                 this.toast = {
+-                    msg: `Failed to fetch account data: ${e}`,
++                    msg: CONNECTION_ERROR_MESSAGE,
+                     type: "error",
+                 };
+-                throw e;
++                throw new Error(CONNECTION_ERROR_MESSAGE);
+             }
+ 
+             // Session may have expired or account was deleted.
+@@ -623,27 +718,30 @@ const store = reactive<Store>({
+             }
+ 
+             if (!resp.ok) {
+-                console.error("error fetching account data", resp);
+-                // Clone so the version check can consume the body without
+-                // breaking the resp.text() below
+-                await warnOnDataVersionMismatch(resp.clone());
+-                this.toast = {
+-                    msg: `Failed to fetch account data: (code ${resp.status}) ${await resp.text()}`,
+-                    type: "error",
+-                };
++                const versionMismatch = await warnOnDataVersionMismatch(
++                    resp.clone(),
++                );
++                if (!versionMismatch) {
++                    this.toast = {
++                        msg: await responseErrorMessage(
++                            resp,
++                            "Failed to fetch account data",
++                        ),
++                        type: "error",
++                    };
++                }
+                 throw new Error("error fetching account data");
+             }
+ 
+             let data: AccountDataResponse;
+             try {
+                 data = (await resp.json()) as AccountDataResponse;
+-            } catch (err) {
+-                console.error(err);
++            } catch {
+                 this.toast = {
+-                    msg: `Failed to fetch account data: ${err}`,
++                    msg: "Failed to fetch account data",
+                     type: "error",
+                 };
+-                throw err;
++                throw new Error("Failed to fetch account data");
+             }
+ 
+             if (!accountDataVersionMatches(data)) {
+@@ -661,13 +759,15 @@ const store = reactive<Store>({
+                     ...this.parseAccountDataFromAPI(data),
+                 };
+                 await this.applySettingsFromAccount(data.settings ?? null);
+-            } catch (err) {
+-                console.error(err);
++            } catch {
+                 this.toast = {
+-                    msg: `Failed to fetch account data: ${err}`,
++                    msg: formatHttpError(
++                        "Failed to fetch account data",
++                        resp.status,
++                    ),
+                     type: "error",
+                 };
+-                throw err;
++                throw new Error("invalid account data response");
+             }
+         } finally {
+             this.fetchingAccountData = false;
+@@ -837,14 +937,24 @@ const store = reactive<Store>({
+                     "Content-Type": "application/json",
+                 },
+             });
+-        } catch (err) {
+-            console.error("error syncing settings", err);
+-            throw err;
++        } catch {
++            this.toast = { msg: CONNECTION_ERROR_MESSAGE, type: "error" };
++            throw new Error(CONNECTION_ERROR_MESSAGE);
+         }
+ 
+         if (!resp.ok) {
+-            console.error("error syncing settings", resp);
+-            await warnOnDataVersionMismatch(resp);
++            const versionMismatch = await warnOnDataVersionMismatch(
++                resp.clone(),
++            );
++            if (!versionMismatch) {
++                this.toast = {
++                    msg: await responseErrorMessage(
++                        resp,
++                        "Failed to sync settings",
++                    ),
++                    type: "error",
++                };
++            }
+             throw new Error("error syncing settings");
+         }
+     },
+@@ -1220,27 +1330,33 @@ const store = reactive<Store>({
+             endpoint = "/api/v2/posts";
+         }
+         const query = queryParams.toString();
+-        let resp = await fetch(`${endpoint}?${query}`);
+-        if (endpoint === "/api/v2/posts" && resp.status === 503) {
+-            resp = await fetch(`/api/posts?${query}`);
++        let resp: Response;
++        try {
++            resp = await fetch(`${endpoint}?${query}`);
++            if (endpoint === "/api/v2/posts" && resp.status === 503) {
++                resp = await fetch(`/api/posts?${query}`);
++            }
++        } catch {
++            throw CONNECTION_ERROR_MESSAGE;
+         }
+-        let val: any;
++
++        let val: unknown;
+ 
+         try {
+             val = await resp.json();
+-        } catch (e) {
+-            console.error("Failed to parse API response", e);
+-            throw e;
++        } catch {
++            throw formatHttpError("Something went wrong", resp.status);
+         }
+ 
+         if (resp.status >= 400) {
+-            if ("error" in val) {
+-                throw val.error;
+-            }
+-            throw `Something went wrong (code ${resp.status})`;
++            throw formatHttpError(
++                "Something went wrong",
++                resp.status,
++                apiErrorMessage(val),
++            );
+         }
+ 
+-        return val;
++        return val as PostListResponse;
+     },
+ 
+     searchAndUpdateResults(opts: {
+-- 
+2.47.3
+

@@ -1,0 +1,607 @@
+From 7539fe5c5337971f2078df5103fe5be6308c5264 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:03:53 -0500
+Subject: [PATCH] [Mochi] Keep feedback drafts and restore dialog focus
+
+---
+ client/src/components/FeedbackModal.test.ts | 134 +++++++
+ client/src/components/FeedbackModal.vue     | 365 +++++++++++---------
+ 2 files changed, 328 insertions(+), 171 deletions(-)
+ create mode 100644 client/src/components/FeedbackModal.test.ts
+
+diff --git a/client/src/components/FeedbackModal.test.ts b/client/src/components/FeedbackModal.test.ts
+new file mode 100644
+index 0000000..27387cd
+--- /dev/null
++++ b/client/src/components/FeedbackModal.test.ts
+@@ -0,0 +1,134 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import store from "@/store";
++import FeedbackModal from "@/components/FeedbackModal.vue";
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function mountFeedback() {
++    return mount(FeedbackModal, { attachTo: document.body });
++}
++
++describe("FeedbackModal", () => {
++    beforeEach(() => {
++        store.feedbackFormHappiness = null;
++        store.feedbackFormText = "";
++        store.toast = { msg: "", type: "info" };
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++        vi.unstubAllGlobals();
++    });
++
++    it("keeps the draft when closing with the close button", async () => {
++        store.feedbackFormHappiness = 2;
++        store.feedbackFormText = "keep this draft";
++        wrapper = mountFeedback();
++
++        await wrapper.get(".btn-close").trigger("click");
++
++        expect(wrapper.emitted("close")).toHaveLength(1);
++        expect(store.feedbackFormHappiness).toBe(2);
++        expect(store.feedbackFormText).toBe("keep this draft");
++    });
++
++    it("ignores backdrop dismissal when a draft exists", async () => {
++        store.feedbackFormText = "keep this draft";
++        wrapper = mountFeedback();
++
++        await wrapper.get("dialog").trigger("click");
++
++        expect(wrapper.emitted("close")).toBeUndefined();
++        expect((wrapper.get("dialog").element as HTMLDialogElement).open).toBe(
++            true,
++        );
++    });
++
++    it("treats a rating selection as a nonempty draft", async () => {
++        store.feedbackFormHappiness = 1;
++        wrapper = mountFeedback();
++
++        await wrapper.get("dialog").trigger("click");
++
++        expect(wrapper.emitted("close")).toBeUndefined();
++    });
++
++    it("allows backdrop dismissal when the form is empty", async () => {
++        wrapper = mountFeedback();
++
++        await wrapper.get("dialog").trigger("click");
++
++        expect(wrapper.emitted("close")).toHaveLength(1);
++    });
++
++    it("allows Escape to close even when a draft exists", async () => {
++        store.feedbackFormText = "keep this draft";
++        wrapper = mountFeedback();
++
++        await wrapper.get("dialog").trigger("cancel");
++
++        expect(wrapper.emitted("close")).toHaveLength(1);
++        expect(store.feedbackFormText).toBe("keep this draft");
++    });
++
++    it("switches immediately to the thank-you message after submission", async () => {
++        store.feedbackFormHappiness = 3;
++        store.feedbackFormText = "thanks";
++        vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true }));
++        wrapper = mountFeedback();
++
++        await wrapper.get("form").trigger("submit");
++
++        expect(wrapper.text()).toContain("Thank you!");
++        expect(store.feedbackFormHappiness).toBeNull();
++        expect(store.feedbackFormText).toBe("");
++        expect(document.activeElement).toBe(
++            wrapper.get(".thanks-heading").element,
++        );
++    });
++
++    it("restores focus to the opener when the dialog unmounts", async () => {
++        const opener = document.createElement("button");
++        document.body.append(opener);
++        opener.focus();
++        wrapper = mountFeedback();
++        (wrapper.get(".btn-close").element as HTMLElement).focus();
++
++        await wrapper.get(".btn-close").trigger("click");
++        wrapper.unmount();
++
++        expect(document.activeElement).toBe(opener);
++        opener.remove();
++    });
++
++    it("shows status and readable server errors without exposing the raw body", async () => {
++        const json = vi.fn().mockResolvedValue({ error: "Please try again" });
++        vi.stubGlobal(
++            "fetch",
++            vi.fn().mockResolvedValue({ ok: false, status: 422, json }),
++        );
++        wrapper = mountFeedback();
++
++        await wrapper.get("form").trigger("submit");
++
++        expect(store.toast.msg).toBe(
++            "Failed to submit feedback (code 422): Please try again",
++        );
++        expect(json).toHaveBeenCalledOnce();
++    });
++
++    it("uses the connection message without exposing browser exception text", async () => {
++        vi.stubGlobal(
++            "fetch",
++            vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
++        );
++        wrapper = mountFeedback();
++
++        await wrapper.get("form").trigger("submit");
++
++        expect(store.toast.msg).toBe("Couldn’t connect. Try again.");
++        expect(store.toast.msg).not.toContain("Failed to fetch");
++    });
++});
+diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
+index 9f48d7d..c513f89 100644
+--- a/client/src/components/FeedbackModal.vue
++++ b/client/src/components/FeedbackModal.vue
+@@ -1,20 +1,54 @@
+ <script setup lang="ts">
+-import { ref } from "vue";
++import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import { DISCORD_LINK } from "@/config";
+ import store from "@/store";
+-import IconEmojiFrown from "~icons/bi/emoji-frown";
+-import IconEmojiFrownFill from "~icons/bi/emoji-frown-fill";
+-import IconEmojiNeutral from "~icons/bi/emoji-neutral";
+-import IconEmojiNeutralFill from "~icons/bi/emoji-neutral-fill";
+-import IconEmojiSmile from "~icons/bi/emoji-smile";
+-import IconEmojiSmileFill from "~icons/bi/emoji-smile-fill";
+-import IconXLg from "~icons/bi/x-lg";
+-import ScreenCover from "./ScreenCover.vue";
+ 
+ const emit = defineEmits(["close"]);
++const dialog = useTemplateRef("dialog");
++let opener: HTMLElement | null = null;
+ const submitting = ref(false);
+ const submitted = ref(false);
+ 
++onMounted(() => {
++    opener =
++        document.activeElement instanceof HTMLElement
++            ? document.activeElement
++            : null;
++    dialog.value?.showModal();
++});
++
++onUnmounted(() => opener?.focus());
++
++function hasDraft() {
++    return (
++        store.feedbackFormHappiness !== null ||
++        store.feedbackFormText.length > 0
++    );
++}
++
++async function responseError(resp: Response) {
++    let serverMessage: string | undefined;
++
++    try {
++        const data: unknown = await resp.json();
++        if (
++            typeof data === "object" &&
++            data !== null &&
++            "error" in data &&
++            typeof data.error === "string" &&
++            data.error.trim()
++        ) {
++            serverMessage = data.error.trim();
++        }
++    } catch {
++        // The status still gives a readable error when the response body is not JSON.
++    }
++
++    const status = `Failed to submit feedback (code ${resp.status})`;
++    return serverMessage ? `${status}: ${serverMessage}` : status;
++}
++
+ async function onSubmit() {
+     if (submitting.value) {
+         return;
+@@ -33,11 +67,8 @@ async function onSubmit() {
+         });
+ 
+         if (!resp.ok) {
+-            const data = await resp.json().catch(() => ({}));
+             store.toast = {
+-                msg:
+-                    data.error ??
+-                    `Failed to submit feedback (code ${resp.status})`,
++                msg: await responseError(resp),
+                 type: "error",
+             };
+             return;
+@@ -46,10 +77,11 @@ async function onSubmit() {
+         submitted.value = true;
+         store.feedbackFormHappiness = null;
+         store.feedbackFormText = "";
+-    } catch (e) {
+-        console.error(e);
++        await nextTick();
++        dialog.value?.querySelector<HTMLElement>(".thanks-heading")?.focus();
++    } catch {
+         store.toast = {
+-            msg: `Error: ${e}`,
++            msg: "Couldn’t connect. Try again.",
+             type: "error",
+         };
+     } finally {
+@@ -58,184 +90,170 @@ async function onSubmit() {
+ }
+ 
+ function onClose() {
++    dialog.value?.close();
+     submitted.value = false;
+     emit("close");
+ }
+ </script>
+ 
+ <template>
+-    <div class="modal-container">
+-        <!-- prevent screen cover from closing modal if text field isn't empty. -->
+-        <!-- the form won't be cleared (persisted in store), but hopefully -->
+-        <!-- prevents users from becoming frustrated if they accidentally misclick -->
+-        <ScreenCover
+-            @click="store.feedbackFormText.length === 0 && onClose()"
+-        />
+-
+-        <div class="modal">
+-            <button class="btn-close" @click="onClose">
+-                <IconXLg class="bi" />
+-            </button>
+-            <div class="modal-body thanks-modal">
+-                <template v-if="submitted">
+-                    <h2>Thank you!</h2>
+-                    <p>
+-                        I read everyone's feedback. It really helps me to know
+-                        what I should focus on.
+-                    </p>
+-                    <p>
+-                        <a :href="DISCORD_LINK" target="_blank"
+-                            >Join our discord!</a
+-                        >
+-                    </p>
+-                    <button
+-                        class="btn-primary btn-rounded btn-block"
+-                        @click="onClose"
++    <dialog
++        ref="dialog"
++        class="modal"
++        aria-label="Send feedback"
++        @cancel.prevent="onClose"
++        @click.self="!hasDraft() && onClose()"
++    >
++        <button
++            type="button"
++            class="btn-close"
++            aria-label="Close"
++            autofocus
++            @click="onClose"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++        </button>
++        <div class="modal-body thanks-modal">
++            <template v-if="submitted">
++                <h2 class="thanks-heading" tabindex="-1">Thank you!</h2>
++                <p>
++                    I read everyone's feedback. It really helps me to know what
++                    I should focus on.
++                </p>
++                <p>
++                    <a :href="DISCORD_LINK" target="_blank"
++                        >Join our discord!</a
+                     >
+-                        Close
+-                    </button>
+-                </template>
+-                <form v-else @submit.prevent="onSubmit">
+-                    <p>are you enjoying the site?</p>
+-                    <div class="emojis">
+-                        <label @click="store.feedbackFormHappiness = 1">
+-                            <component
+-                                :is="
+-                                    store.feedbackFormHappiness === 1
+-                                        ? IconEmojiFrownFill
+-                                        : IconEmojiFrown
+-                                "
+-                                class="bi"
+-                                :class="{
+-                                    selected: store.feedbackFormHappiness === 1,
+-                                }" />
+-                            <input
+-                                type="radio"
+-                                name="happiness"
+-                                value="1"
+-                                required
+-                                v-model="store.feedbackFormHappiness"
+-                        /></label>
+-                        <label @click="store.feedbackFormHappiness = 2"
+-                            ><component
+-                                :is="
+-                                    store.feedbackFormHappiness === 2
+-                                        ? IconEmojiNeutralFill
+-                                        : IconEmojiNeutral
+-                                "
+-                                class="bi"
+-                                :class="{
+-                                    selected: store.feedbackFormHappiness === 2,
+-                                }" /><input
+-                                type="radio"
+-                                name="happiness"
+-                                value="2"
+-                                required
+-                                v-model="store.feedbackFormHappiness"
+-                        /></label>
+-                        <label @click="store.feedbackFormHappiness = 3"
+-                            ><component
+-                                :is="
+-                                    store.feedbackFormHappiness === 3
+-                                        ? IconEmojiSmileFill
+-                                        : IconEmojiSmile
+-                                "
+-                                class="bi"
+-                                :class="{
+-                                    selected: store.feedbackFormHappiness === 3,
+-                                }" /><input
+-                                type="radio"
+-                                name="happiness"
+-                                value="3"
+-                                required
+-                                v-model="store.feedbackFormHappiness"
+-                        /></label>
+-                    </div>
+-                    <p>
+-                        if you're experiencing an issue please describe it in
+-                        detail. <i>"the site is broken"</i> isn't helpful
+-                    </p>
+-                    <textarea
+-                        v-model="store.feedbackFormText"
+-                        class="text-input rounded input-block"
+-                        maxlength="1000"
+-                        rows="4"
+-                        placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
+-                    ></textarea>
+-                    <p class="disclaimer">
+-                        Privacy disclaimer: responses include a heavily
+-                        obfuscated version of your IP to help fight against
+-                        spam.
+-                        <a
+-                            href="https://codeberg.org/jessienyan/booruview/src/branch/master/api/routes/feedback.go"
+-                            target="_blank"
+-                            >source code</a
++                </p>
++                <button
++                    class="btn-primary btn-rounded btn-block"
++                    @click="onClose"
++                >
++                    Close
++                </button>
++            </template>
++            <form v-else @submit.prevent="onSubmit">
++                <p>are you enjoying the site?</p>
++                <div class="emojis">
++                    <label>
++                        <md-gb-icon
++                            class="ui-icon"
++                            :class="{
++                                selected: store.feedbackFormHappiness === 1,
++                                'icon-filled':
++                                    store.feedbackFormHappiness === 1,
++                            }"
++                            aria-hidden="true"
++                            >sentiment_dissatisfied</md-gb-icon
+                         >
+-                    </p>
+-                    <button
+-                        type="submit"
+-                        class="btn-primary btn-rounded btn-block"
+-                        :disabled="submitting"
++                        <input
++                            type="radio"
++                            name="happiness"
++                            :value="1"
++                            aria-label="Unhappy"
++                            required
++                            v-model="store.feedbackFormHappiness"
++                        />
++                    </label>
++                    <label>
++                        <md-gb-icon
++                            class="ui-icon"
++                            :class="{
++                                selected: store.feedbackFormHappiness === 2,
++                                'icon-filled':
++                                    store.feedbackFormHappiness === 2,
++                            }"
++                            aria-hidden="true"
++                            >sentiment_neutral</md-gb-icon
++                        >
++                        <input
++                            type="radio"
++                            name="happiness"
++                            :value="2"
++                            aria-label="Neutral"
++                            required
++                            v-model="store.feedbackFormHappiness"
++                        />
++                    </label>
++                    <label>
++                        <md-gb-icon
++                            class="ui-icon"
++                            :class="{
++                                selected: store.feedbackFormHappiness === 3,
++                                'icon-filled':
++                                    store.feedbackFormHappiness === 3,
++                            }"
++                            aria-hidden="true"
++                            >sentiment_satisfied</md-gb-icon
++                        >
++                        <input
++                            type="radio"
++                            name="happiness"
++                            :value="3"
++                            aria-label="Happy"
++                            required
++                            v-model="store.feedbackFormHappiness"
++                        />
++                    </label>
++                </div>
++                <p>
++                    if you're experiencing an issue please describe it in
++                    detail.
++                    <i>"the site is broken"</i> isn't helpful
++                </p>
++                <textarea
++                    v-model="store.feedbackFormText"
++                    class="text-input rounded input-block"
++                    aria-label="Feedback"
++                    maxlength="1000"
++                    rows="4"
++                    placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
++                ></textarea>
++                <p class="disclaimer">
++                    Privacy disclaimer: responses include a heavily obfuscated
++                    version of your IP to help fight against spam.
++                    <a
++                        href="https://codeberg.org/jessienyan/booruview/src/branch/master/api/routes/feedback.go"
++                        target="_blank"
++                        >source code</a
+                     >
+-                        Submit
+-                    </button>
+-                </form>
+-            </div>
++                </p>
++                <button
++                    type="submit"
++                    class="btn-primary btn-rounded btn-block"
++                    :disabled="submitting"
++                >
++                    Submit
++                </button>
++            </form>
+         </div>
+-    </div>
++    </dialog>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/breakpoints";
+ @import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
+-
+-.modal-container {
+-    position: fixed;
+-    top: 0;
+-    left: 0;
+-    right: 0;
+-    bottom: 0;
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    z-index: 999;
+-}
++@import "@/assets/md-dialog";
+ 
+ .modal {
+-    position: relative;
+-    z-index: 1000;
+-    color: #ccc;
+-    margin: 1rem;
+-    min-width: 350px;
+-    max-width: 400px;
+-    background-color: $color-primary;
+-    border-radius: 8px;
+-}
+-
+-@media (max-width: $mobile-width) {
+-    .modal {
+-        width: 100%;
+-    }
++    @include md-dialog-native;
+ }
+ 
+ .modal-body {
++    @include md-dialog-supporting-text;
+     padding: 0.01em 0.8em;
++
++    h2 {
++        @include md-dialog-headline;
++    }
+ }
+ 
+ .btn-close {
+-    border: none;
+-    background: none;
+-    color: white;
+-    padding: 6px;
+-    margin: 6px;
+-    float: right;
+-    cursor: pointer;
++    @include md-dialog-close-btn;
+ }
+ 
+ .text-input {
+-    background-color: $color-darkgray;
++    background-color: var(--md-sys-color-surface-container-highest);
+     padding: 0.5em;
+     height: auto;
+ }
+@@ -258,11 +276,16 @@ function onClose() {
+     label {
+         font-size: 2.2em;
+         cursor: pointer;
+-        color: #999;
++        color: var(--md-sys-color-on-surface-variant);
+         padding: 0.3em;
+ 
+         &:hover {
+-            color: #ccc;
++            color: var(--md-sys-color-on-surface);
++        }
++
++        &:has(input:focus-visible) {
++            outline: 2px solid var(--md-sys-color-primary);
++            border-radius: var(--md-sys-shape-corner-full);
+         }
+ 
+         input {
+@@ -274,13 +297,13 @@ function onClose() {
+         }
+ 
+         .selected {
+-            color: $color-primary-light;
++            color: var(--md-sys-color-primary);
+         }
+     }
+ }
+ 
+ .disclaimer {
+     font-size: 0.8em;
+-    color: #aaa;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+-- 
+2.47.3
+

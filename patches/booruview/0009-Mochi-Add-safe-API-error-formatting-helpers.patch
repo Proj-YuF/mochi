@@ -1,0 +1,130 @@
+From 11d5b58906cc559d422de776205aa7c99e67d673 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Mon, 21 Dec 2026 23:55:34 -0500
+Subject: [PATCH] [Mochi] Add safe API error formatting helpers
+
+---
+ client/src/api-errors.test.ts | 62 +++++++++++++++++++++++++++++++++++
+ client/src/api-errors.ts      | 41 +++++++++++++++++++++++
+ 2 files changed, 103 insertions(+)
+ create mode 100644 client/src/api-errors.test.ts
+ create mode 100644 client/src/api-errors.ts
+
+diff --git a/client/src/api-errors.test.ts b/client/src/api-errors.test.ts
+new file mode 100644
+index 0000000..7bacb9e
+--- /dev/null
++++ b/client/src/api-errors.test.ts
+@@ -0,0 +1,62 @@
++import { describe, expect, it } from "vitest";
++import {
++    apiErrorMessage,
++    CONNECTION_ERROR_MESSAGE,
++    formatHttpError,
++    responseErrorMessage,
++} from "@/api-errors";
++
++describe("API error messages", () => {
++    it("reads only the server's error field", () => {
++        expect(
++            apiErrorMessage({
++                error: "  Password is incorrect  ",
++                extra: "internal context",
++            }),
++        ).toBe("Password is incorrect");
++        expect(apiErrorMessage({ error: "  " })).toBeUndefined();
++        expect(apiErrorMessage({ message: "not the API error field" })).toBe(
++            undefined,
++        );
++    });
++
++    it("includes the HTTP status and a readable API error", async () => {
++        const error = await responseErrorMessage(
++            {
++                status: 422,
++                json: async () => ({
++                    error: "password is too short",
++                    extra: "private response context",
++                }),
++            } as unknown as Response,
++            "Failed to change password",
++        );
++
++        expect(error).toBe(
++            "Failed to change password (code 422): password is too short",
++        );
++        expect(error).not.toContain("private response context");
++    });
++
++    it("keeps the status and omits unreadable response text", async () => {
++        const error = await responseErrorMessage(
++            {
++                status: 502,
++                json: async () => {
++                    throw new SyntaxError("raw browser parse error");
++                },
++            } as unknown as Response,
++            "Failed to fetch account data",
++        );
++
++        expect(error).toBe("Failed to fetch account data (code 502)");
++        expect(error).not.toContain("raw browser parse error");
++        expect(formatHttpError("Failed to register", 500)).toBe(
++            "Failed to register (code 500)",
++        );
++    });
++
++    it("uses the approved text when there is no HTTP response", () => {
++        expect(CONNECTION_ERROR_MESSAGE).toBe("Couldn’t connect. Try again.");
++    });
++});
+diff --git a/client/src/api-errors.ts b/client/src/api-errors.ts
+new file mode 100644
+index 0000000..b51dc7c
+--- /dev/null
++++ b/client/src/api-errors.ts
+@@ -0,0 +1,41 @@
++export const CONNECTION_ERROR_MESSAGE = "Couldn’t connect. Try again.";
++
++export function apiErrorMessage(payload: unknown): string | undefined {
++    if (
++        typeof payload !== "object" ||
++        payload === null ||
++        !("error" in payload) ||
++        typeof payload.error !== "string"
++    ) {
++        return undefined;
++    }
++
++    const message = payload.error.trim();
++    return message || undefined;
++}
++
++export function formatHttpError(
++    action: string,
++    status: number,
++    serverMessage?: string,
++): string {
++    const message = `${action} (code ${status})`;
++    return serverMessage ? `${message}: ${serverMessage}` : message;
++}
++
++export async function responseErrorMessage(
++    response: Response,
++    action: string,
++): Promise<string> {
++    let serverMessage: string | undefined;
++
++    try {
++        const readableResponse =
++            typeof response.clone === "function" ? response.clone() : response;
++        serverMessage = apiErrorMessage(await readableResponse.json());
++    } catch {
++        // Keep the HTTP status when the server response is empty or malformed.
++    }
++
++    return formatHttpError(action, response.status, serverMessage);
++}
+-- 
+2.47.3
+

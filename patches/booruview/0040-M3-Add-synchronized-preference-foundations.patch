@@ -1,0 +1,1361 @@
+From 232ff3d31de0847b65722008f02b5360dad8312d Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:36:44 -0500
+Subject: [PATCH] [M3] Add synchronized preference foundations
+
+---
+ client/src/store-account.test.ts  | 251 +++++++++++++++++++++++++++++-
+ client/src/store-search.test.ts   | 204 +++++++++++++++++++++++-
+ client/src/store-settings.test.ts | 137 +++++++++++++++-
+ client/src/store.ts               | 247 +++++++++++++++++++++++------
+ client/src/test-helpers.ts        |   8 +
+ client/src/test-setup.ts          |  39 +++++
+ 6 files changed, 828 insertions(+), 58 deletions(-)
+
+diff --git a/client/src/store-account.test.ts b/client/src/store-account.test.ts
+index e5a1c90..677cbfd 100644
+--- a/client/src/store-account.test.ts
++++ b/client/src/store-account.test.ts
+@@ -1,6 +1,7 @@
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { CURRENT_ACCOUNT_DATA_VERSION } from "@/migrations";
+ import { SearchQuery } from "@/search";
++import type { ThemeSelection } from "@/theme/store";
+ import store, { type SerializedSettings } from "@/store";
+ import { errJson, makePost, makeTag, okJson, resetStore } from "@/test-helpers";
+ 
+@@ -221,11 +222,11 @@ describe("addToAccountData", () => {
+         expect(store.account!.data!.favorite_posts.map((p) => p.id)).toEqual([
+             2, 1,
+         ]);
+-    });
+         expect(store.toast).toEqual({
+             msg: "Couldn’t connect. Try again.",
+             type: "error",
+         });
++    });
+ });
+ 
+ describe("addToAccountDataBulk", () => {
+@@ -1292,6 +1293,8 @@ const SETTINGS_SYNC_DEBOUNCE_MS = 1500;
+ // The exact settings keys that sync to the account. Duplicated here so the
+ // tests fail when the synced set changes.
+ const SYNCED_SETTINGS_KEYS = [
++    "contentPolicy",
++    "theme",
+     "autoplayVideo",
+     "checkForUpdates",
+     "closeSidebarOnSearch",
+@@ -1302,6 +1305,7 @@ const SYNCED_SETTINGS_KEYS = [
+     "enablePanZoom",
+     "enableWebp",
+     "experimentalPostApi",
++    "fullscreenMobileSearch",
+     "fullscreenViewMenuAnchor",
+     "fullscreenViewMenuRotate",
+     "highResImages",
+@@ -1326,11 +1330,18 @@ describe("fetchAccountData settings sync", () => {
+         store.settingsSyncTimer = null;
+     });
+ 
+-    // The server always sends every settings field (the Go struct marshals
+-    // them unconditionally), so test blobs must be complete too.
++    // Upstream fields are sent unconditionally; product-specific pointer
++    // fields such as contentPolicy and theme may be absent on older accounts.
+     const serverSettings = (
+         overrides: Partial<SerializedSettings> = {},
+     ): SerializedSettings => ({
++        contentPolicy: { rating: "general", controversial: true },
++        theme: {
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        },
+         autoplayVideo: true,
+         checkForUpdates: true,
+         closeSidebarOnSearch: true,
+@@ -1341,6 +1352,7 @@ describe("fetchAccountData settings sync", () => {
+         enablePanZoom: true,
+         enableWebp: true,
+         experimentalPostApi: true,
++        fullscreenMobileSearch: false,
+         fullscreenViewMenuAnchor: "bottomcenter",
+         fullscreenViewMenuRotate: false,
+         highResImages: true,
+@@ -1351,6 +1363,207 @@ describe("fetchAccountData settings sync", () => {
+         ...overrides,
+     });
+ 
++    it("preserves and uploads device content choices when the account lacks them", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.contentPolicy = {
++            rating: "sensitive",
++            controversial: false,
++        };
++        fetchMock.mockResolvedValue(okJson({}));
++
++        await store.applySettingsFromAccount(
++            serverSettings({ contentPolicy: undefined }),
++        );
++
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "sensitive",
++            controversial: false,
++        });
++        expect(
++            JSON.parse(fetchMock.mock.calls[0][1].body).settings.contentPolicy,
++        ).toEqual(store.settings.contentPolicy);
++    });
++
++    it("uses theme defaults when an existing account lacks the theme field", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.theme = {
++            seed: "blue",
++            style: "bold",
++            mode: "dark",
++            freeformHue: 247,
++        };
++        await store.applySettingsFromAccount(
++            serverSettings({ theme: undefined }),
++        );
++
++        expect(store.settings.theme).toEqual({
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        });
++        expect(document.documentElement.getAttribute("data-md-seed")).toBe(
++            "paper",
++        );
++        expect(fetchMock).not.toHaveBeenCalled();
++    });
++
++    it("uses theme defaults when an account theme value is invalid", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.theme = {
++            seed: "blue",
++            style: "bold",
++            mode: "dark",
++            freeformHue: 247,
++        };
++
++        await store.applySettingsFromAccount(
++            serverSettings({
++                theme: {
++                    seed: "unknown" as ThemeSelection["seed"],
++                    style: "soft",
++                    mode: "system",
++                    freeformHue: null,
++                },
++            }),
++        );
++
++        expect(store.settings.theme).toEqual({
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        });
++        expect(fetchMock).not.toHaveBeenCalled();
++    });
++
++    it("applies and persists an account theme selection", async () => {
++        await store.applySettingsFromAccount(
++            serverSettings({
++                theme: {
++                    seed: "custom",
++                    style: "bright",
++                    mode: "dark",
++                    freeformHue: 247,
++                },
++            }),
++        );
++
++        expect(store.settings.theme).toEqual({
++            seed: "custom",
++            style: "bright",
++            mode: "dark",
++            freeformHue: 247,
++        });
++        expect(localStorage.getItem("mochi.seed")).toBe("custom");
++        expect(localStorage.getItem("mochi.theme")).toBe("dark");
++        expect(document.documentElement.getAttribute("data-md-style")).toBe(
++            "bright",
++        );
++    });
++
++    it("keeps local content choices if uploading them fails", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.contentPolicy = {
++            rating: "sensitive",
++            controversial: false,
++        };
++        fetchMock.mockRejectedValue(new Error("offline"));
++        const log = vi.spyOn(console, "error").mockImplementation(() => {});
++        await expect(
++            store.applySettingsFromAccount(
++                serverSettings({ contentPolicy: undefined }),
++            ),
++        ).resolves.toBeUndefined();
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "sensitive",
++            controversial: false,
++        });
++        log.mockRestore();
++    });
++
++    it("applies account content choices unless settings sync is disabled", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.contentPolicy = {
++            rating: "general",
++            controversial: true,
++        };
++        const choices = { rating: "explicit" as const, controversial: false };
++
++        await store.applySettingsFromAccount(
++            serverSettings({ contentPolicy: choices }),
++        );
++        expect(store.settings.contentPolicy).toEqual(choices);
++        store.settings.syncSettings = false;
++        store.settings.theme = {
++            seed: "blue",
++            style: "bold",
++            mode: "dark",
++            freeformHue: 247,
++        };
++        await store.applySettingsFromAccount(
++            serverSettings({
++                theme: {
++                    seed: "red",
++                    style: "neutral",
++                    mode: "light",
++                    freeformHue: null,
++                },
++                contentPolicy: { rating: "general", controversial: true },
++            }),
++        );
++        expect(store.settings.contentPolicy).toEqual(choices);
++        expect(store.settings.theme).toEqual({
++            seed: "blue",
++            style: "bold",
++            mode: "dark",
++            freeformHue: 247,
++        });
++    });
++
++    it("clears completion and restores safe choices for an invalid account policy", async () => {
++        store.settings.contentPreferencesCompleted = true;
++
++        await store.applySettingsFromAccount(
++            serverSettings({
++                contentPolicy: {
++                    rating: "invalid" as Rating,
++                    controversial: false,
++                },
++            }),
++        );
++
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++    });
++
++    it("refreshes the submitted search when account content choices change", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.contentPolicy = {
++            rating: "general",
++            controversial: true,
++        };
++        const hasSearched = vi
++            .spyOn(store.routes.search, "hasSearched")
++            .mockReturnValue(true);
++        const search = vi
++            .spyOn(store.routes.search, "search")
++            .mockResolvedValue();
++        await store.applySettingsFromAccount(
++            serverSettings({
++                contentPolicy: { rating: "explicit", controversial: false },
++            }),
++        );
++        expect(search).toHaveBeenCalledWith(
++            expect.objectContaining({ force: true }),
++        );
++        hasSearched.mockRestore();
++        search.mockRestore();
++    });
++
+     it("applies preloaded server settings; local-only keys are untouched", async () => {
+         store.account = { username: "alice" };
+         store.settings.sidebarClosed = false;
+@@ -1398,6 +1611,36 @@ describe("fetchAccountData settings sync", () => {
+         expect(JSON.parse(localStorage.getItem("columnCount")!)).toBe(9);
+     });
+ 
++    it("applies a saved full-screen mobile search setting from the account", async () => {
++        const settings = Object.assign(serverSettings(), {
++            fullscreenMobileSearch: true,
++        });
++
++        await store.applySettingsFromAccount(settings);
++
++        expect(store.settings.fullscreenMobileSearch).toBe(true);
++        expect(
++            JSON.parse(localStorage.getItem("fullscreenMobileSearch")!),
++        ).toBe(true);
++    });
++
++    it("preserves and uploads the device choice when an older account lacks full-screen search", async () => {
++        store.account = { username: "alice", data: accountData() };
++        store.settings.fullscreenMobileSearch = true;
++        fetchMock.mockResolvedValue(okJson({}));
++        const settings = Object.assign(serverSettings(), {
++            fullscreenMobileSearch: undefined,
++        });
++
++        await store.applySettingsFromAccount(settings);
++
++        expect(store.settings.fullscreenMobileSearch).toBe(true);
++        expect(
++            JSON.parse(fetchMock.mock.calls[0][1].body).settings
++                .fullscreenMobileSearch,
++        ).toBe(true);
++    });
++
+     it("does not update the account modification timestamp after a fetch", async () => {
+         store.account = { username: "alice" };
+         store.saveAccountStateToLocalStorage();
+@@ -1500,6 +1743,7 @@ describe("fetchAccountData settings sync", () => {
+         store.account = { username: "alice" };
+         store.settings.syncSettings = false;
+         store.settings.columnCount = 2;
++        store.settings.fullscreenMobileSearch = true;
+         fetchMock.mockResolvedValue(
+             okJson({
+                 version: 1,
+@@ -1517,6 +1761,7 @@ describe("fetchAccountData settings sync", () => {
+         // Only the GET happened, no apply and no PATCH
+         expect(fetchMock).toHaveBeenCalledTimes(1);
+         expect(store.settings.columnCount).toBe(2);
++        expect(store.settings.fullscreenMobileSearch).toBe(true);
+     });
+ 
+     it("does not push settings when the response has null settings and this device opted out of sync", async () => {
+diff --git a/client/src/store-search.test.ts b/client/src/store-search.test.ts
+index 3955ce2..e996730 100644
+--- a/client/src/store-search.test.ts
++++ b/client/src/store-search.test.ts
+@@ -152,6 +152,204 @@ describe("searchPosts", () => {
+ 
+ describe("searchAndUpdateResults", () => {
+     const fetchMock = vi.fn();
++
++    it("refreshes the last submitted query after preferences change without submitting draft edits", async () => {
++        fetchMock.mockResolvedValue(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await store.routes.search.search({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        store.settings.queryHistory = [];
++        store.routes.search.query.includeTag(makeTag("cat"));
++        await store.saveContentPolicy({
++            rating: "sensitive",
++            controversial: false,
++        });
++        const url = fetchMock.mock.calls[1][0] as string;
++        expect(url).toContain("q=dog");
++        expect(url).not.toContain("q=cat");
++        expect(store.routes.search.query.isIncluded("cat")).toBe(true);
++        await vi.waitFor(() =>
++            expect(store.routes.search.fetching()).toBe(false),
++        );
++        expect(store.settings.queryHistory).toEqual([]);
++    });
++
++    it("does not refetch when unchanged preferences are saved", async () => {
++        fetchMock.mockResolvedValue(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await store.routes.search.search({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        await store.saveContentPolicy({ ...store.settings.contentPolicy });
++        expect(fetchMock).toHaveBeenCalledTimes(1);
++    });
++
++    it("finishes saving preferences without waiting for the refreshed search", async () => {
++        fetchMock.mockResolvedValueOnce(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await store.routes.search.search({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        let respond!: (value: ReturnType<typeof okJson>) => void;
++        fetchMock.mockReturnValueOnce(
++            new Promise((resolve) => {
++                respond = resolve;
++            }),
++        );
++        let saved = false;
++        const saving = store
++            .saveContentPolicy({ rating: "sensitive", controversial: false })
++            .then(() => {
++                saved = true;
++            });
++        await nextTick();
++        expect(saved).toBe(true);
++        respond(okJson({ count_per_page: 100, total_count: 0, results: [] }));
++        await saving;
++    });
++
++    it("applies content preferences to search requests and cached results", async () => {
++        store.settings.contentPolicy = {
++            rating: "general",
++            controversial: true,
++        };
++        fetchMock.mockResolvedValue(
++            okJson({
++                count_per_page: 100,
++                total_count: 3,
++                results: [
++                    makePost({ id: 1 }),
++                    makePost({ id: 2, rating: "explicit" }),
++                    makePost({ id: 3, tags: ["real_life"] }),
++                ],
++            }),
++        );
++        await store.searchAndUpdateResults({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        expect(fetchMock.mock.calls[0][0]).toContain("q=-rating%3Aexplicit");
++        expect(
++            store.routes.search.postsForCurrentPage()?.map((post) => post.id),
++        ).toEqual([1]);
++    });
++
++    it("refetches a cached page after content preferences change", async () => {
++        const query = dogQuery();
++        fetchMock.mockResolvedValue(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await store.searchAndUpdateResults({ query, page: 1, force: true });
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        await store.searchAndUpdateResults({ query, page: 1 });
++        expect(fetchMock).toHaveBeenCalledTimes(2);
++    });
++
++    it("discards a search response if content preferences changed in flight", async () => {
++        let respond!: (value: ReturnType<typeof okJson>) => void;
++        fetchMock
++            .mockReturnValueOnce(
++                new Promise((resolve) => {
++                    respond = resolve;
++                }),
++            )
++            .mockResolvedValueOnce(
++                okJson({ count_per_page: 100, total_count: 0, results: [] }),
++            );
++        const pending = store.searchAndUpdateResults({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        respond(
++            okJson({
++                count_per_page: 100,
++                total_count: 1,
++                results: [makePost({ id: 42 })],
++            }),
++        );
++        await pending;
++        expect(fetchMock).toHaveBeenCalledTimes(2);
++        expect(searchCache.posts.get(1)).toEqual([]);
++    });
++
++    it("keeps the newer search loading when an older search finishes", async () => {
++        let respondOld!: (value: ReturnType<typeof okJson>) => void;
++        let respondNew!: (value: ReturnType<typeof okJson>) => void;
++        fetchMock
++            .mockReturnValueOnce(
++                new Promise((resolve) => {
++                    respondOld = resolve;
++                }),
++            )
++            .mockReturnValueOnce(
++                new Promise((resolve) => {
++                    respondNew = resolve;
++                }),
++            );
++        const oldSearch = store.searchAndUpdateResults({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        const newSearch = store.searchAndUpdateResults({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        respondOld(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await oldSearch;
++        expect(store.routes.search.fetching()).toBe(true);
++        respondNew(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await newSearch;
++        expect(store.routes.search.fetching()).toBe(false);
++    });
++
++    it("uses loaded account preferences when a search waits for account data", async () => {
++        store.fetchingAccountData = true;
++        fetchMock.mockResolvedValue(
++            okJson({ count_per_page: 100, total_count: 0, results: [] }),
++        );
++        await store.searchAndUpdateResults({
++            query: dogQuery(),
++            page: 1,
++            force: true,
++        });
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        store.fetchingAccountData = false;
++        await nextTick();
++        await nextTick();
++        expect(fetchMock.mock.calls[0][0]).not.toContain("rating%3Aexplicit");
++    });
+     const mobileBreakpoint = 600;
+ 
+     beforeEach(() => {
+@@ -355,7 +553,9 @@ describe("searchAndUpdateResults", () => {
+ 
+         expect(store.fetchingPosts).toBe(false);
+         expect(store.toast.type).toBe("error");
+-        expect(store.toast.msg).toBe("rate limited");
++        expect(store.toast.msg).toBe(
++            "Something went wrong (code 400): rate limited",
++        );
+         expect(store.hasSearched).toBe(false);
+     });
+ 
+@@ -374,7 +574,7 @@ describe("searchAndUpdateResults", () => {
+ 
+         expect(store.fetchingPosts).toBe(false);
+         expect(store.toast.type).toBe("error");
+-        expect(store.toast.msg).toBe("Something went wrong: Error: mock error");
++        expect(store.toast.msg).toBe("Something went wrong (code 200)");
+     });
+ 
+     it("waits for fetchingAccountData to finish before searching", async () => {
+diff --git a/client/src/store-settings.test.ts b/client/src/store-settings.test.ts
+index b87bbca..f0944ca 100644
+--- a/client/src/store-settings.test.ts
++++ b/client/src/store-settings.test.ts
+@@ -9,6 +9,9 @@ const SETTINGS_KEYS = Object.keys(
+ ) as (keyof typeof store.settings)[];
+ 
+ describe("settings defaults", () => {
++    it("requires content preferences until this device has saved them", () => {
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++    });
+     it("defaults consented to true", () => {
+         expect(store.settings.consented).toBe(true);
+     });
+@@ -16,6 +19,19 @@ describe("settings defaults", () => {
+     it("defaults syncSettings to true", () => {
+         expect(store.settings.syncSettings).toBe(true);
+     });
++
++    it("defaults full-screen mobile search to off", () => {
++        expect(store.settings.fullscreenMobileSearch).toBe(false);
++    });
++
++    it("defaults to the Paper preset, Soft style, and System mode", () => {
++        expect(store.settings.theme).toEqual({
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        });
++    });
+ });
+ 
+ describe("loadSettings", () => {
+@@ -37,18 +53,101 @@ describe("loadSettings", () => {
+         };
+     });
+ 
++    it("reopens preferences with safe defaults when saved content choices are invalid", () => {
++        localStorage.setItem("contentPolicy", "null");
++        localStorage.setItem("contentPreferencesCompleted", "true");
++        store.loadSettingsFromLocalStorage();
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++    });
++
+     it("reads values from localStorage and leaves missing keys at default", () => {
+         localStorage.setItem("columnCount", JSON.stringify(5));
+         localStorage.setItem("autoplayVideo", JSON.stringify(false));
++        localStorage.setItem("fullscreenMobileSearch", JSON.stringify(true));
+ 
+         store.loadSettingsFromLocalStorage();
+ 
+         expect(store.settings.columnCount).toBe(5);
+         expect(store.settings.autoplayVideo).toBe(false);
++        expect(store.settings.fullscreenMobileSearch).toBe(true);
+         expect(store.settings.columnWidth).toBe(400);
+         expect(store.settings.maxPostHeight).toBe(600);
+     });
+ 
++    it("migrates the previous device-local theme keys", () => {
++        localStorage.setItem("mochi.seed", "violet");
++        localStorage.setItem("mochi.style", "bright");
++        localStorage.setItem("mochi.theme", "dark");
++        localStorage.setItem("mochi.freeformHue", "247");
++
++        store.loadSettingsFromLocalStorage();
++
++        expect(store.settings.theme).toEqual({
++            seed: "violet",
++            style: "bright",
++            mode: "dark",
++            freeformHue: 247,
++        });
++    });
++
++    it("restores existing Mochi content preferences from the device", () => {
++        localStorage.setItem(
++            "contentPolicy",
++            JSON.stringify({ rating: "explicit", controversial: false }),
++        );
++        store.loadSettingsFromLocalStorage();
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "explicit",
++            controversial: false,
++        });
++    });
++
++    it("records completed content preferences on this device", async () => {
++        await store.saveContentPolicy({
++            rating: "general",
++            controversial: true,
++        });
++        expect(
++            JSON.parse(localStorage.getItem("contentPreferencesCompleted")!),
++        ).toBe(true);
++    });
++
++    it("does not complete preferences if saving locally fails", async () => {
++        const save = vi.spyOn(store, "saveSettings").mockImplementation(() => {
++            throw new Error("storage unavailable");
++        });
++        await expect(
++            store.saveContentPolicy({
++                rating: "explicit",
++                controversial: false,
++            }),
++        ).rejects.toThrow("storage unavailable");
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++        save.mockRestore();
++    });
++
++    it("rejects invalid content preferences without completing the prompt", async () => {
++        await expect(
++            store.saveContentPolicy({
++                rating: "invalid" as Rating,
++                controversial: false,
++            }),
++        ).rejects.toThrow();
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++        expect(store.settings.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++    });
++
+     it("does not re-wrap an already-quoted columnSizing value", () => {
+         localStorage.setItem("columnSizing", '"dynamic"');
+ 
+@@ -374,6 +473,8 @@ const SETTINGS_SYNC_DEBOUNCE_MS = 1500;
+ // The exact settings keys that sync to the account. Duplicated here so the
+ // tests fail when the synced set changes.
+ const SYNCED_SETTINGS_KEYS = [
++    "contentPolicy",
++    "theme",
+     "autoplayVideo",
+     "checkForUpdates",
+     "closeSidebarOnSearch",
+@@ -384,6 +485,7 @@ const SYNCED_SETTINGS_KEYS = [
+     "enablePanZoom",
+     "enableWebp",
+     "experimentalPostApi",
++    "fullscreenMobileSearch",
+     "fullscreenViewMenuAnchor",
+     "fullscreenViewMenuRotate",
+     "highResImages",
+@@ -419,6 +521,23 @@ describe("settings account sync", () => {
+         store.settingsSyncTimer = null;
+     });
+ 
++    it("keeps saved content preferences when the later account sync fails", async () => {
++        store.account = loggedInAccount();
++        fetchMock.mockRejectedValue(new Error("offline"));
++        const log = vi.spyOn(console, "error").mockImplementation(() => {});
++        await store.saveContentPolicy({
++            rating: "sensitive",
++            controversial: false,
++        });
++        await vi.advanceTimersByTimeAsync(SETTINGS_SYNC_DEBOUNCE_MS);
++        expect(JSON.parse(localStorage.getItem("contentPolicy")!)).toEqual({
++            rating: "sensitive",
++            controversial: false,
++        });
++        expect(store.settings.contentPreferencesCompleted).toBe(true);
++        log.mockRestore();
++    });
++
+     it("saveSettings while logged in schedules one settings PATCH after the debounce", async () => {
+         store.account = loggedInAccount();
+         store.settings.columnCount = 7;
+@@ -518,6 +637,7 @@ describe("settings account sync", () => {
+     it("pushSettingsToAccount sends an immediate PATCH with the synced keys", async () => {
+         store.account = loggedInAccount();
+         store.settings.columnCount = 4;
++        store.settings.fullscreenMobileSearch = true;
+         fetchMock.mockResolvedValue(okJson({}));
+ 
+         await store.pushSettingsToAccount();
+@@ -532,6 +652,7 @@ describe("settings account sync", () => {
+             [...SYNCED_SETTINGS_KEYS].sort(),
+         );
+         expect(body.settings.columnCount).toBe(4);
++        expect(body.settings.fullscreenMobileSearch).toBe(true);
+     });
+ 
+     it("pushSettingsToAccount does nothing when account.data is undefined", async () => {
+@@ -558,6 +679,10 @@ describe("settings account sync", () => {
+         );
+ 
+         await expect(store.pushSettingsToAccount()).rejects.toThrow();
++        expect(store.toast).toEqual({
++            msg: "Failed to sync settings (code 503): settings service unavailable",
++            type: "error",
++        });
+     });
+ 
+     it("uses the approved connection message on a network error", async () => {
+@@ -567,6 +692,10 @@ describe("settings account sync", () => {
+         await expect(store.pushSettingsToAccount()).rejects.toThrow(
+             "Couldn’t connect. Try again.",
+         );
++        expect(store.toast).toEqual({
++            msg: "Couldn’t connect. Try again.",
++            type: "error",
++        });
+     });
+ 
+     it("pushSettingsToAccount toasts to refresh and rejects on a data version mismatch", async () => {
+@@ -655,11 +784,3 @@ describe("appVersion", () => {
+         expect(localStorage.getItem("appversion")).toBeNull();
+     });
+ });
+-        expect(store.toast).toEqual({
+-            msg: "Failed to sync settings (code 503): settings service unavailable",
+-            type: "error",
+-        });
+-        expect(store.toast).toEqual({
+-            msg: "Couldn’t connect. Try again.",
+-            type: "error",
+-        });
+diff --git a/client/src/store.ts b/client/src/store.ts
+index dcc5043..d9faeb4 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1,6 +1,19 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+ import type { RouteLocation } from "vue-router";
+ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
++import {
++    type ContentPreferences,
++    effectiveExclusions,
++    postAllowed,
++    ratings,
++} from "./content-policy";
++import {
++    applyThemeSelection,
++    defaultThemeSelection,
++    loadSelection as loadStoredThemeSelection,
++    normalizeSelection as normalizeThemeSelection,
++    type ThemeSelection,
++} from "./theme/store";
+ import {
+     CURRENT_ACCOUNT_DATA_VERSION,
+     migrateAccountData,
+@@ -20,6 +33,12 @@ import {
+     type SearchableRoute,
+ } from "./searchable-route";
+ import type { ChipActions, RefOrGetter } from "./types";
++import {
++    apiErrorMessage,
++    CONNECTION_ERROR_MESSAGE,
++    formatHttpError,
++    responseErrorMessage,
++} from "./api-errors";
+ 
+ export type SearchHistory = {
+     date: Date;
+@@ -33,12 +52,6 @@ export type AccountData = {
+     favorite_tags: Tag[];
+     blacklist: Tag[];
+     search_history: SearchHistory[];
+-import {
+-    apiErrorMessage,
+-    CONNECTION_ERROR_MESSAGE,
+-    formatHttpError,
+-    responseErrorMessage,
+-} from "./api-errors";
+     saved_searches: SavedSearch[];
+ };
+ 
+@@ -110,8 +123,10 @@ async function warnOnDataVersionMismatch(resp: Response): Promise<boolean> {
+         const body = await resp.json();
+         if (body?.error === "data version mismatch") {
+             notifyAppOutdated();
++            return true;
+         }
+     } catch {}
++    return false;
+ }
+ 
+ // Separate from the main store so it can be shallow reactive. Minor efficiency boost
+@@ -123,10 +138,8 @@ export const searchCache = shallowReactive({
+ });
+ 
+ export type FullscreenViewMenuAnchorPoint =
+-            return true;
+     | "topleft"
+     | "topcenter"
+-    return false;
+     | "topright"
+     | "right"
+     | "bottomright"
+@@ -141,6 +154,8 @@ const ACCOUNT_DATA_UPLOAD_CHUNK_SIZE = 5000;
+ // Wire format for the settings synced to an account. Field names must match
+ // the backend's UserSettings struct (models/user_data.go) exactly.
+ export type SerializedSettings = {
++    contentPolicy?: ContentPreferences;
++    theme?: ThemeSelection;
+     autoplayVideo: boolean;
+     checkForUpdates: boolean;
+     closeSidebarOnSearch: boolean;
+@@ -151,6 +166,7 @@ export type SerializedSettings = {
+     enablePanZoom: boolean;
+     enableWebp: boolean;
+     experimentalPostApi: boolean;
++    fullscreenMobileSearch?: boolean;
+     fullscreenViewMenuAnchor: FullscreenViewMenuAnchorPoint;
+     fullscreenViewMenuRotate: boolean;
+     highResImages: boolean;
+@@ -229,6 +245,9 @@ type Store = {
+     userIsSwipingToChangePage: boolean;
+ 
+     settings: {
++        contentPreferencesCompleted: boolean;
++        contentPolicy: ContentPreferences;
++        theme: ThemeSelection;
+         autoplayVideo: boolean;
+         blacklist: Tag[];
+         checkForUpdates: boolean;
+@@ -245,6 +264,7 @@ type Store = {
+         favHeaderOpen: boolean;
+         favoriteTags: Tag[];
+         favorites: Post[];
++        fullscreenMobileSearch: boolean;
+         fullscreenViewMenuAnchor: FullscreenViewMenuAnchorPoint;
+         fullscreenViewMenuRotate: boolean;
+         highResImages: boolean;
+@@ -264,6 +284,7 @@ type Store = {
+ 
+     loadSettingsFromLocalStorage(): void;
+     saveSettings(): void;
++    saveContentPolicy(policy: ContentPreferences): Promise<void>;
+     saveSettingsToLocalStorage(): void;
+     settingsSyncTimer: number | null;
+     appVersion(): Promise<string | null>;
+@@ -332,6 +353,7 @@ type Store = {
+     removeFavoriteTags(tagNames: string[]): Promise<void>;
+ 
+     blacklist(): ComputedRef<Tag[]>;
++    contentExclusions(): Tag[];
+     addToBlacklist(tags: Tag[]): Promise<void>;
+     removeFromBlacklist(tagNames: string[]): Promise<void>;
+ 
+@@ -381,7 +403,7 @@ const store = reactive<Store>({
+                 msg: CONNECTION_ERROR_MESSAGE,
+                 type: "error",
+             };
+-            throw err;
++            throw new Error(CONNECTION_ERROR_MESSAGE);
+         }
+ 
+         let data: unknown;
+@@ -456,7 +478,7 @@ const store = reactive<Store>({
+                 throw new Error(msg);
+             }
+         } catch (err) {
+-            throw new Error(CONNECTION_ERROR_MESSAGE);
++            throw err;
+         } finally {
+             this.account = null;
+             this.saveAccountStateToLocalStorage();
+@@ -530,6 +552,19 @@ const store = reactive<Store>({
+             throw new Error("error adding data");
+         }
+ 
++        let responseData: Partial<AccountDataResponse>;
++        try {
++            responseData = (await resp.json()) as Partial<AccountDataResponse>;
++        } catch {
++            this.toast = {
++                msg: formatHttpError(
++                    "Failed to update account data",
++                    resp.status,
++                ),
++                type: "error",
++            };
++            throw new Error("invalid account data response");
++        }
+         this.account.data = {
+             ...this.account.data,
+             ...this.parseAccountDataFromAPI(responseData),
+@@ -550,19 +585,6 @@ const store = reactive<Store>({
+         const posts = favorite_posts ?? [];
+         const chunks: Post[][] = [];
+ 
+-        let responseData: Partial<AccountDataResponse>;
+-        try {
+-            responseData = (await resp.json()) as Partial<AccountDataResponse>;
+-        } catch {
+-            this.toast = {
+-                msg: formatHttpError(
+-                    "Failed to update account data",
+-                    resp.status,
+-                ),
+-                type: "error",
+-            };
+-            throw new Error("invalid account data response");
+-        }
+         if (posts.length > ACCOUNT_DATA_UPLOAD_CHUNK_SIZE) {
+             for (
+                 let i = 0;
+@@ -639,6 +661,19 @@ const store = reactive<Store>({
+             throw new Error("error removing data");
+         }
+ 
++        let responseData: Partial<AccountDataResponse>;
++        try {
++            responseData = (await resp.json()) as Partial<AccountDataResponse>;
++        } catch {
++            this.toast = {
++                msg: formatHttpError(
++                    "Failed to update account data",
++                    resp.status,
++                ),
++                type: "error",
++            };
++            throw new Error("invalid account data response");
++        }
+         this.account.data = {
+             ...this.account.data,
+             ...this.parseAccountDataFromAPI(responseData),
+@@ -659,19 +694,6 @@ const store = reactive<Store>({
+         if (preloadedData) {
+             // Consume so logging into another account without a page reload
+             // cannot reuse this account's preloaded data
+-        let responseData: Partial<AccountDataResponse>;
+-        try {
+-            responseData = (await resp.json()) as Partial<AccountDataResponse>;
+-        } catch {
+-            this.toast = {
+-                msg: formatHttpError(
+-                    "Failed to update account data",
+-                    resp.status,
+-                ),
+-                type: "error",
+-            };
+-            throw new Error("invalid account data response");
+-        }
+             document.getElementById("account-data")!.textContent = "null";
+ 
+             if (!accountDataVersionMatches(preloadedData)) {
+@@ -738,10 +760,13 @@ const store = reactive<Store>({
+                 data = (await resp.json()) as AccountDataResponse;
+             } catch {
+                 this.toast = {
+-                    msg: "Failed to fetch account data",
++                    msg: formatHttpError(
++                        "Failed to fetch account data",
++                        resp.status,
++                    ),
+                     type: "error",
+                 };
+-                throw new Error("Failed to fetch account data");
++                throw new Error("invalid account data response");
+             }
+ 
+             if (!accountDataVersionMatches(data)) {
+@@ -761,13 +786,10 @@ const store = reactive<Store>({
+                 await this.applySettingsFromAccount(data.settings ?? null);
+             } catch {
+                 this.toast = {
+-                    msg: formatHttpError(
+-                        "Failed to fetch account data",
+-                        resp.status,
+-                    ),
++                    msg: "Failed to fetch account data",
+                     type: "error",
+                 };
+-                throw new Error("invalid account data response");
++                throw new Error("Failed to fetch account data");
+             }
+         } finally {
+             this.fetchingAccountData = false;
+@@ -905,6 +927,8 @@ const store = reactive<Store>({
+         }
+ 
+         const settings: SerializedSettings = {
++            contentPolicy: this.settings.contentPolicy,
++            theme: this.settings.theme,
+             autoplayVideo: this.settings.autoplayVideo,
+             checkForUpdates: this.settings.checkForUpdates,
+             closeSidebarOnSearch: this.settings.closeSidebarOnSearch,
+@@ -915,6 +939,7 @@ const store = reactive<Store>({
+             enablePanZoom: this.settings.enablePanZoom,
+             enableWebp: this.settings.enableWebp,
+             experimentalPostApi: this.settings.experimentalPostApi,
++            fullscreenMobileSearch: this.settings.fullscreenMobileSearch,
+             fullscreenViewMenuAnchor: this.settings.fullscreenViewMenuAnchor,
+             fullscreenViewMenuRotate: this.settings.fullscreenViewMenuRotate,
+             highResImages: this.settings.highResImages,
+@@ -984,6 +1009,10 @@ const store = reactive<Store>({
+         this.settings.enablePanZoom = settings.enablePanZoom;
+         this.settings.enableWebp = settings.enableWebp;
+         this.settings.experimentalPostApi = settings.experimentalPostApi;
++        if (settings.fullscreenMobileSearch != null) {
++            this.settings.fullscreenMobileSearch =
++                settings.fullscreenMobileSearch;
++        }
+         this.settings.fullscreenViewMenuAnchor =
+             settings.fullscreenViewMenuAnchor;
+         this.settings.fullscreenViewMenuRotate =
+@@ -995,7 +1024,41 @@ const store = reactive<Store>({
+         this.settings.swapLeftRightPostNavButtons =
+             settings.swapLeftRightPostNavButtons;
+ 
++        // Existing upstream settings are applied field by field. A theme
++        // field absent from an older account therefore resolves to theme
++        // defaults instead of preserving or uploading this device's choice.
++        const accountTheme =
++            normalizeThemeSelection(settings.theme) ?? defaultThemeSelection();
++        this.settings.theme = accountTheme;
++        await applyThemeSelection(accountTheme);
++
++        const previousPolicy = this.settings.contentPolicy;
++        if (settings.contentPolicy != null) {
++            if (
++                ratings.includes(settings.contentPolicy.rating) &&
++                typeof settings.contentPolicy.controversial === "boolean"
++            ) {
++                this.settings.contentPolicy = settings.contentPolicy;
++            } else {
++                this.settings.contentPolicy = {
++                    rating: "general",
++                    controversial: true,
++                };
++                this.settings.contentPreferencesCompleted = false;
++            }
++        }
++
+         this.saveSettingsToLocalStorage();
++        if (
++            settings.contentPolicy == null ||
++            settings.fullscreenMobileSearch == null
++        ) {
++            await this.pushSettingsToAccount().catch(() => {});
++        }
++        await refreshSearchForPolicy(
++            previousPolicy,
++            this.settings.contentPolicy,
++        );
+     },
+ 
+     get currentPage() {
+@@ -1037,6 +1100,14 @@ const store = reactive<Store>({
+         blacklist: [],
+         checkForUpdates: true,
+         closeSidebarOnSearch: true,
++        contentPolicy: { rating: "general", controversial: true },
++        contentPreferencesCompleted: false,
++        theme: {
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        },
+         sidebarClosed: true,
+         columnCount: 3,
+         columnSizing: "dynamic",
+@@ -1049,6 +1120,7 @@ const store = reactive<Store>({
+         favHeaderOpen: true,
+         favoriteTags: [],
+         favorites: [],
++        fullscreenMobileSearch: false,
+         fullscreenViewMenuAnchor: "bottomcenter",
+         fullscreenViewMenuRotate: false,
+         highResImages: true,
+@@ -1069,6 +1141,7 @@ const store = reactive<Store>({
+ 
+     loadSettingsFromLocalStorage() {
+         const storedVersion = readStoredAccountDataVersion();
++        let invalidContentPolicy = false;
+ 
+         for (const _k in this.settings) {
+             const k = _k as keyof typeof this.settings;
+@@ -1084,6 +1157,10 @@ const store = reactive<Store>({
+             try {
+                 val = JSON.parse(raw);
+             } catch (e) {
++                if (k === "contentPolicy") invalidContentPolicy = true;
++                if (k === "theme") {
++                    this.settings.theme = loadStoredThemeSelection();
++                }
+                 console.warn("bad setting value", { k, val, e });
+                 continue;
+             }
+@@ -1132,6 +1209,31 @@ const store = reactive<Store>({
+             (this.settings as any)[k] = val;
+         }
+ 
++        const storedTheme = localStorage.getItem("theme");
++        if (storedTheme == null) {
++            // Migrate the first theme patch's device-local keys into the
++            // settings object used by account sync.
++            this.settings.theme = loadStoredThemeSelection();
++        } else {
++            this.settings.theme =
++                normalizeThemeSelection(this.settings.theme) ??
++                loadStoredThemeSelection();
++        }
++
++        const policy = this.settings.contentPolicy;
++        if (
++            invalidContentPolicy ||
++            !policy ||
++            !ratings.includes(policy.rating) ||
++            typeof policy.controversial !== "boolean"
++        ) {
++            this.settings.contentPolicy = {
++                rating: "general",
++                controversial: true,
++            };
++            this.settings.contentPreferencesCompleted = false;
++        }
++
+         this.settings.favorites =
+             this.parseAccountDataFromAPI({
+                 favorite_posts: this.settings.favorites,
+@@ -1184,6 +1286,30 @@ const store = reactive<Store>({
+         }, SETTINGS_SYNC_DEBOUNCE_MS);
+     },
+ 
++    async saveContentPolicy(policy) {
++        if (
++            !policy ||
++            !ratings.includes(policy.rating) ||
++            typeof policy.controversial !== "boolean"
++        ) {
++            throw new Error("Invalid content preferences");
++        }
++        const previous = this.settings.contentPolicy;
++        const previouslyCompleted = this.settings.contentPreferencesCompleted;
++        this.settings.contentPolicy = policy;
++        this.settings.contentPreferencesCompleted = true;
++        try {
++            this.saveSettings();
++        } catch (error) {
++            this.settings.contentPolicy = previous;
++            this.settings.contentPreferencesCompleted = previouslyCompleted;
++            throw error;
++        }
++        refreshSearchForPolicy(previous, policy).catch((error) =>
++            console.error("error refreshing search", error),
++        );
++    },
++
+     async appVersion(): Promise<string | null> {
+         type versionStorage = {
+             version: string;
+@@ -1598,6 +1724,14 @@ const store = reactive<Store>({
+         });
+     },
+ 
++    contentExclusions(): Tag[] {
++        return effectiveExclusions(
++            this.settings.contentPolicy.rating,
++            this.settings.contentPolicy.controversial,
++            this.blacklist().value,
++        );
++    },
++
+     async addToBlacklist(tags: Tag[]) {
+         if (this.account?.data) {
+             return this.addToAccountData({ blacklist: tags });
+@@ -1698,13 +1832,31 @@ const store = reactive<Store>({
+ 
+ let routes: Store["routes"] | null = null;
+ 
++async function refreshSearchForPolicy(
++    previous: ContentPreferences,
++    current: ContentPreferences,
++) {
++    const search = store.routes.search;
++    if (
++        search.hasSearched() &&
++        (previous.rating !== current.rating ||
++            previous.controversial !== current.controversial)
++    ) {
++        await search.search({
++            query: search.lastQuery.copy(),
++            page: search.page,
++            force: true,
++        });
++    }
++}
++
+ function getRoutes(): Store["routes"] {
+     routes ??= {
+         search: createSearchRoute({
+             router,
+             cache: searchCache,
+             settings: () => store.settings,
+-            blacklist: () => store.blacklist().value,
++            blacklist: () => store.contentExclusions(),
+             searchPosts: (tags, page) => store.searchPosts(tags, page),
+             addToSearchHistory: (entries) => store.addToSearchHistory(entries),
+             setToast: (msg, type) => {
+@@ -1725,7 +1877,12 @@ function getRoutes(): Store["routes"] {
+         }),
+         favorites: createFavoritesRoute({
+             router,
+-            favoritePosts: () => store.favoritePosts().value,
++            favoritePosts: () => {
++                const exclusions = store.contentExclusions();
++                return store
++                    .favoritePosts()
++                    .value.filter((post) => postAllowed(post, exclusions));
++            },
+             tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
+             saveSettings: () => store.saveSettings(),
+             settings: () => store.settings,
+diff --git a/client/src/test-helpers.ts b/client/src/test-helpers.ts
+index a674a45..4100d9b 100644
+--- a/client/src/test-helpers.ts
++++ b/client/src/test-helpers.ts
+@@ -55,6 +55,14 @@ export const resetStore = () => {
+     store.viewingSinglePost = false;
+     store.toast = { msg: "", type: "info" };
+     store.settings.blacklist = [];
++    store.settings.contentPolicy = { rating: "general", controversial: true };
++    store.settings.contentPreferencesCompleted = false;
++    store.settings.theme = {
++        seed: "paper",
++        style: "soft",
++        mode: "system",
++        freeformHue: null,
++    };
+     store.settings.queryHistory = [];
+     store.settings.savedSearches = [];
+     store.settings.favorites = [];
+diff --git a/client/src/test-setup.ts b/client/src/test-setup.ts
+index 5e6e246..9061a25 100644
+--- a/client/src/test-setup.ts
++++ b/client/src/test-setup.ts
+@@ -20,3 +20,42 @@ console.warn = vi.fn();
+ 
+ // Suppress "Not implemented: Window's scrollTo() method"
+ window.scrollTo = vi.fn();
++
++// jsdom does not implement native modal dialog methods.
++if (typeof HTMLDialogElement.prototype.showModal !== "function") {
++    HTMLDialogElement.prototype.showModal = function () {
++        this.open = true;
++    };
++    HTMLDialogElement.prototype.close = function () {
++        this.open = false;
++    };
++}
++
++// Material Web's icon styles use constructed stylesheets, which jsdom 31
++// creates from a different realm than its adoptedStyleSheets setter accepts.
++const adoptedStyleSheetsByRoot = new WeakMap<object, unknown[]>();
++for (const prototype of [Document.prototype, ShadowRoot.prototype]) {
++    if (!Object.getOwnPropertyDescriptor(prototype, "adoptedStyleSheets")) {
++        continue;
++    }
++    Object.defineProperty(prototype, "adoptedStyleSheets", {
++        configurable: true,
++        get() {
++            return adoptedStyleSheetsByRoot.get(this) ?? [];
++        },
++        set(stylesheets: unknown) {
++            adoptedStyleSheetsByRoot.set(
++                this,
++                Array.isArray(stylesheets) ? stylesheets : [],
++            );
++        },
++    });
++}
++
++// jsdom does not implement the form-associated custom-element methods used by Material Web.
++if (typeof ElementInternals.prototype.setFormValue !== "function") {
++    ElementInternals.prototype.setFormValue = () => {};
++}
++if (typeof ElementInternals.prototype.setValidity !== "function") {
++    ElementInternals.prototype.setValidity = () => {};
++}
+-- 
+2.47.3
+

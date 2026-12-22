@@ -1,0 +1,121 @@
+From e2ca9c0c3d83449d8831a823c00e981103397afa Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:11:38 -0500
+Subject: [PATCH] [M3] Use filled cards for saved searches
+
+---
+ .../src/components/sidebar/main/SavedTab.vue  | 32 +++++++++++--------
+ 1 file changed, 18 insertions(+), 14 deletions(-)
+
+diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
+index 8bcba1c..3c2c331 100644
+--- a/client/src/components/sidebar/main/SavedTab.vue
++++ b/client/src/components/sidebar/main/SavedTab.vue
+@@ -4,9 +4,7 @@ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+ import store from "@/store";
+-import IconBookmark from "~icons/bi/bookmark";
+-import IconBookmarkFill from "~icons/bi/bookmark-fill";
+-import IconTrash3 from "~icons/bi/trash3";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ const savedSearches = store.savedSearches();
+ const listRef = useTemplateRef("savedList");
+@@ -31,7 +29,8 @@ async function onDelete(index: number) {
+     if (!entry) return;
+     store.removeFromSavedSearches([entry.query.toJSONSimple()]);
+     await nextTick();
+-    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    const buttons =
++        listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+     if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
+     else listRef.value?.focus();
+ }
+@@ -44,7 +43,7 @@ function tip() {
+ <template>
+     <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
+         Your saved searches will appear here. Searches can be saved with the
+-        <IconBookmark class="bi" @click="tip" /> button.
++        <md-gb-icon class="ui-icon" @click="tip">bookmark</md-gb-icon> button.
+     </p>
+     <div v-else ref="savedList" class="recent-list" tabindex="-1">
+         <div
+@@ -52,7 +51,11 @@ function tip() {
+             v-for="(entry, i) of savedSearches"
+             :key="entry.date.getTime()"
+         >
+-            <IconBookmarkFill class="bi corner-icon" />
++            <md-gb-icon
++                class="icon-filled ui-icon corner-icon"
++                aria-hidden="true"
++                >bookmark</md-gb-icon
++            >
+ 
+             <div class="tag-list">
+                 <TagList :tags="styledTags(entry.query).value" />
+@@ -64,7 +67,9 @@ function tip() {
+                     title="remove from saved searches"
+                     @click="onDelete(i)"
+                 >
+-                    <IconTrash3 class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >delete</md-gb-icon
++                    >
+                 </button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+@@ -86,9 +91,10 @@ function tip() {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+-@import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .saved-search-entry {
++    @include md-card-filled-base;
+     position: relative;
+     margin-bottom: 0.8rem;
+     overflow: hidden;
+@@ -99,19 +105,18 @@ function tip() {
+     top: 16px;
+     right: 16px;
+     font-size: 1.3em;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -121,7 +126,6 @@ function tip() {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+@@ -131,6 +135,6 @@ function tip() {
+     padding: 0.6rem;
+     margin: 0.6rem;
+     font-size: 20px;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+-- 
+2.47.3
+

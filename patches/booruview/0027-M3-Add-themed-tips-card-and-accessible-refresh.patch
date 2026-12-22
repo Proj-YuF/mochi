@@ -1,0 +1,113 @@
+From 6e654f746feb10330fd9aef281228dde8b313e43 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:07:39 -0500
+Subject: [PATCH] [M3] Add themed tips card and accessible refresh
+
+---
+ client/src/components/UserTips.test.ts | 26 ++++++++++++++++++++++
+ client/src/components/UserTips.vue     | 30 ++++++++++++++++++--------
+ 2 files changed, 47 insertions(+), 9 deletions(-)
+ create mode 100644 client/src/components/UserTips.test.ts
+
+diff --git a/client/src/components/UserTips.test.ts b/client/src/components/UserTips.test.ts
+new file mode 100644
+index 0000000..294aecd
+--- /dev/null
++++ b/client/src/components/UserTips.test.ts
+@@ -0,0 +1,26 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import store from "@/store";
++import UserTips from "./UserTips.vue";
++
++describe("UserTips", () => {
++    beforeEach(() => {
++        store.settings.lastViewedTipIndex = 0;
++        vi.spyOn(Math, "random").mockReturnValue(0);
++    });
++
++    afterEach(() => {
++        vi.restoreAllMocks();
++    });
++
++    it("names its native keyboard-operable refresh button", async () => {
++        const wrapper = mount(UserTips);
++        const refresh = wrapper.get("button.btn-refresh");
++
++        expect(refresh.attributes("type")).toBe("button");
++        expect(refresh.attributes("aria-label")).toBe("Show another tip");
++
++        await refresh.trigger("click");
++        expect(store.settings.lastViewedTipIndex).toBe(0);
++    });
++});
+diff --git a/client/src/components/UserTips.vue b/client/src/components/UserTips.vue
+index 7ab51d5..7fbb484 100644
+--- a/client/src/components/UserTips.vue
++++ b/client/src/components/UserTips.vue
+@@ -1,8 +1,7 @@
+ <script setup lang="ts">
+ import { ref } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store from "@/store";
+-import IconArrowClockwise from "~icons/bi/arrow-clockwise";
+-import IconInfoCircle from "~icons/bi/info-circle";
+ 
+ const tips = [
+     "swipe left or right to change pages on mobile",
+@@ -13,7 +12,7 @@ const tips = [
+     "the news tab has important updates",
+     "use {tag1 ~ tag2} to search posts with tag1 or tag2",
+     "direct link to posts: click post > info tab > source button",
+-    "blacklisted tags are located in the settings tab",
++    "excluded tags are located in the settings tab",
+     "you can import your favorites from gelbooru",
+     "accounts share your data across multiple devices",
+     "you can delete your account at any time",
+@@ -49,12 +48,24 @@ nextTip();
+ <template>
+     <div class="dyk-container">
+         <span class="header">
+-            <h3><IconInfoCircle class="bi tip-icon" /> tip</h3>
++            <h3>
++                <md-gb-icon class="ui-icon tip-icon" aria-hidden="true"
++                    >info</md-gb-icon
++                >
++                tip
++            </h3>
+             <span v-if="refreshCounter >= 15" class="refresh-count">{{
+                 refreshCounter
+             }}</span>
+-            <button class="btn-refresh" type="button" @click="nextTip()">
+-                <IconArrowClockwise class="bi" />
++            <button
++                class="btn-refresh"
++                type="button"
++                aria-label="Show another tip"
++                @click="nextTip()"
++            >
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >refresh</md-gb-icon
++                >
+             </button>
+         </span>
+         <p>{{ tips[index] }}</p>
+@@ -63,11 +74,12 @@ nextTip();
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/breakpoints";
+-@import "@/assets/colors";
++@import "@/assets/md-card";
+ 
++// Material 3 filled card, from @/assets/md-card.
+ .dyk-container {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-filled-base;
++    color: var(--md-sys-color-on-surface);
+     padding: 12px;
+     min-width: 400px;
+ 
+-- 
+2.47.3
+

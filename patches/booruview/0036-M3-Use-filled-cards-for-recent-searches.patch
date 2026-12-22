@@ -1,0 +1,90 @@
+From 5eea0bfae356803b04fac3b8f4b23ed2404a074f Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:11:35 -0500
+Subject: [PATCH] [M3] Use filled cards for recent searches
+
+---
+ .../src/components/sidebar/main/RecentTab.vue | 21 +++++++++++--------
+ 1 file changed, 12 insertions(+), 9 deletions(-)
+
+diff --git a/client/src/components/sidebar/main/RecentTab.vue b/client/src/components/sidebar/main/RecentTab.vue
+index 2a69c21..eb132ea 100644
+--- a/client/src/components/sidebar/main/RecentTab.vue
++++ b/client/src/components/sidebar/main/RecentTab.vue
+@@ -4,7 +4,7 @@ import TagList from "@/components/TagList.vue";
+ import { useRelativeTime } from "@/composable";
+ import type { SearchQuery } from "@/search";
+ import store from "@/store";
+-import IconTrash3 from "~icons/bi/trash3";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ const history = store.searchHistory();
+ const listRef = useTemplateRef("recentList");
+@@ -29,7 +29,8 @@ async function onDelete(index: number) {
+     if (!entry) return;
+     store.removeFromSearchHistory([entry.query.toJSONSimple()]);
+     await nextTick();
+-    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    const buttons =
++        listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+     if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
+     else listRef.value?.focus();
+ }
+@@ -55,7 +56,9 @@ async function onDelete(index: number) {
+                     title="remove from history"
+                     @click="onDelete(i)"
+                 >
+-                    <IconTrash3 class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >delete</md-gb-icon
++                    >
+                 </button>
+                 <span class="time" :title="entry.date.toLocaleString()">{{
+                     useRelativeTime(entry.date)
+@@ -82,22 +85,23 @@ async function onDelete(index: number) {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+-@import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .history-entry {
++    @include md-card-filled-base;
+     margin-bottom: 0.8rem;
++    overflow: hidden;
+ }
+ 
+ .entry-footer {
+-    border-top: 1px solid $color-primary-lighter;
+-    background-color: $color-primary-darker;
++    border-top: 1px solid var(--md-sys-color-outline-variant);
+     display: flex;
+     flex-direction: row;
+     align-items: center;
+ 
+     .time {
+         font-size: 16px;
+-        color: $color-primary-light;
++        color: var(--md-sys-color-on-surface-variant);
+     }
+ }
+ 
+@@ -107,7 +111,6 @@ async function onDelete(index: number) {
+ 
+ .tag-list {
+     padding: 0.8rem;
+-    background-color: $color-primary-darker;
+ }
+ 
+ .btn-delete {
+@@ -117,6 +120,6 @@ async function onDelete(index: number) {
+     padding: 0.6rem;
+     margin: 0.6rem;
+     font-size: 20px;
+-    color: $color-primary-light;
++    color: var(--md-sys-color-on-surface-variant);
+ }
+ </style>
+-- 
+2.47.3
+

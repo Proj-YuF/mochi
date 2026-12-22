@@ -1,0 +1,250 @@
+From 13ee4a0749b9a7cf908e55531defb63950759417 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:37:48 -0500
+Subject: [PATCH] [M3] Apply theme tokens to global controls
+
+---
+ client/src/assets/_buttons.scss  | 30 ++++++----------
+ client/src/assets/_document.scss | 59 ++++++++++++++++++++++++++------
+ client/src/assets/_form.scss     |  8 +++--
+ 3 files changed, 64 insertions(+), 33 deletions(-)
+
+diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
+index c923003..db73721 100644
+--- a/client/src/assets/_buttons.scss
++++ b/client/src/assets/_buttons.scss
+@@ -1,5 +1,8 @@
+ @import "./colors";
+ 
++// The hover rules used lighten() on the palette variables; the
++// variables are var() bindings now, and the Material 3 styles below
++// carry the hover state, so the lighten() rules are gone.
+ .btn-primary {
+     $bg: $color-primary;
+     $border: $color-primary-lighter;
+@@ -14,10 +17,6 @@
+         filter: brightness(0.75) grayscale(0.2);
+     }
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+ }
+ 
+ .btn-primary-darker {
+@@ -34,10 +33,6 @@
+         filter: brightness(0.75) grayscale(0.2);
+     }
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+ }
+ 
+ .btn-gray {
+@@ -46,7 +41,7 @@
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #bbb;
++    color: var(--md-sys-color-on-surface);
+     cursor: pointer;
+ 
+     &:disabled {
+@@ -54,19 +49,15 @@
+         filter: brightness(0.75);
+     }
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+ }
+ 
+ .btn-danger {
+-    $bg: #600;
+-    $border: #900;
++    $bg: var(--md-sys-color-error-container);
++    $border: var(--md-sys-color-error);
+ 
+     background-color: $bg;
+     border: 1px solid $border;
+-    color: #FFF;
++    color: var(--md-sys-color-on-error-container);
+     cursor: pointer;
+ 
+     &:disabled {
+@@ -74,10 +65,6 @@
+         filter: contrast(0.5) brightness(0.5);
+     }
+ 
+-    &:not(:disabled):hover {
+-        background-color: lighten($bg, 2.5%);
+-        border-color: lighten($border, 2.5%);
+-    }
+ }
+ 
+ .btn-rounded {
+@@ -89,3 +76,6 @@
+     width: 100%;
+     margin: 1em 0;
+ }
++
++// Material 3 button styles; they override the classes above.
++@import "./md-button";
+diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
+index 4384b70..ac22a07 100644
+--- a/client/src/assets/_document.scss
++++ b/client/src/assets/_document.scss
+@@ -3,10 +3,15 @@
+ 
+ @import "./breakpoints.scss";
+ @import "./colors";
++@import "./md-sys-tokens";
+ 
+ * {
+     box-sizing: border-box;
+-    font-family: Arial, Helvetica, sans-serif;
++    -webkit-tap-highlight-color: transparent;
++}
++
++:where(:not(md-gb-icon)) {
++    font-family: var(--md-ref-typeface-plain);
+ }
+ 
+ html,
+@@ -16,8 +21,9 @@ body {
+ }
+ 
+ body {
+-    background-color: $color-bg;
+-    color: #ccc;
++    height: 100dvh;
++    background-color: var(--md-sys-color-surface);
++    color: var(--md-sys-color-on-surface);
+     margin: 0;
+ }
+ 
+@@ -45,7 +51,7 @@ h3,
+ h4,
+ h5 {
+     margin: 1rem 0;
+-    color: #ccc;
++    color: var(--md-sys-color-on-surface);
+ 
+     &:first-child {
+         margin-top: 0;
+@@ -69,12 +75,31 @@ li {
+     margin-bottom: 0.2rem;
+ }
+ 
++// Outlined select colors, from material-web's outlined select
++// tokens (tokens/versions/latest/sass/_md-comp-outlined-select.scss).
+ select {
+-    background-color: #333;
+-    border: 1px solid #555;
++    background-color: var(--md-sys-color-surface-container-highest);
++    border: 1px solid var(--md-sys-color-outline);
+     padding: 0.6rem;
+-    border-radius: 0.4rem;
+-    color: #aaa;
++    border-radius: var(--md-sys-shape-corner-xs);
++    caret-color: var(--md-sys-color-primary);
++    color: var(--md-sys-color-on-surface);
++
++    &:hover {
++        border-color: var(--md-sys-color-on-surface);
++    }
++
++    &:focus {
++        border-color: var(--md-sys-color-primary);
++        // Paint-only focus ring, as on .text-input: the border
++        // keeps its resting width so focus never moves content.
++        box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
++    }
++
++    &:disabled {
++        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
++        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
++    }
+ }
+ 
+ .mobile-noscroll {
+@@ -84,12 +109,25 @@ select {
+     }
+ }
+ 
+-.bi {
++.ui-icon {
++    --md-icon-fill: 0;
++    font-size: inherit;
++    line-height: 1;
++    min-width: 0;
++    max-width: none;
+     width: 1em;
+     height: 1em;
+     vertical-align: middle;
+ }
+ 
++md-gb-icon.icon-filled {
++    --md-icon-fill: 1;
++}
++
++md-gb-icon-button > .ui-icon {
++    font-size: var(--md-icon-size);
++}
++
+ .noscript {
+     display: flex;
+     justify-content: center;
+@@ -99,13 +137,14 @@ select {
+ }
+ 
+ .text-pink {
+-    color: #ff9ff0;
++    color: var(--md-sys-color-tertiary);
+ }
+ 
+ /* styles a button to look like a regular <a> link */
+ .btn-link {
+     background: none;
+     border: none;
++    color: var(--md-sys-color-primary);
+     text-decoration: underline;
+     cursor: pointer;
+     padding: 0;
+diff --git a/client/src/assets/_form.scss b/client/src/assets/_form.scss
+index fa8a476..b7fa8f1 100644
+--- a/client/src/assets/_form.scss
++++ b/client/src/assets/_form.scss
+@@ -3,7 +3,7 @@
+ .text-input {
+     background-color: $color-darkgray;
+     border: 1px solid $color-lightgray;
+-    color: #ddd;
++    color: var(--md-sys-color-on-surface);
+     display: block;
+     padding-left: 0.5rem;
+     padding-right: 0.5rem;
+@@ -11,8 +11,8 @@
+ }
+ 
+ .touched:invalid {
+-    border: 1px solid #A00;
+-    color: #A00;
++    border: 1px solid var(--md-sys-color-error);
++    color: var(--md-sys-color-error);
+ }
+ 
+ .rounded {
+@@ -34,3 +34,5 @@
+     width: 100%;
+     margin: 1em 0;
+ }
++
++@import "./md-form";
+-- 
+2.47.3
+

@@ -1,116 +1,25 @@
-From e1ae35cbb5d6f4f92662c0e84562849ecc8151ea Mon Sep 17 00:00:00 2001
-From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:27:41 -0500
-Subject: [PATCH] [M3] Add the Material theme foundation
+From 1c134a00104da5a1bbacfc6f5b1072dd97d3d740 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:21:52 -0500
+Subject: [PATCH] [M3] Add theme schemes and runtime foundation
 
-Generate preset palettes and restore the selected theme before the
-first paint.
-
-Assisted-By: OpenAI
 ---
- client/env.d.ts                     |   3 +
- client/index.html                   |  10 +-
- client/src/main.test.ts             |   4 +
- client/src/main.ts                  |   4 +
- client/src/theme/presets.ts         | 105 +++++++++++++
- client/src/theme/scheme-tokens.ts   |  99 ++++++++++++
- client/src/theme/schemes.ts         | 216 ++++++++++++++++++++++++++
- client/src/theme/semantic-colors.ts |  47 ++++++
- client/src/theme/store.ts           | 232 ++++++++++++++++++++++++++++
- client/tools/generate-css.ts        | 127 +++++++++++++++
- client/tools/theme-css-plugin.ts    |  25 +++
- client/tsconfig.node.json           |   5 +
- client/vite.config.ts               |  23 ++-
- 13 files changed, 896 insertions(+), 4 deletions(-)
+ client/src/theme/presets.ts         | 105 +++++++++
+ client/src/theme/scheme-tokens.ts   |  99 ++++++++
+ client/src/theme/schemes.test.ts    |  31 +++
+ client/src/theme/schemes.ts         | 216 ++++++++++++++++++
+ client/src/theme/semantic-colors.ts |  47 ++++
+ client/src/theme/store.test.ts      |  55 +++++
+ client/src/theme/store.ts           | 340 ++++++++++++++++++++++++++++
+ 7 files changed, 893 insertions(+)
  create mode 100644 client/src/theme/presets.ts
  create mode 100644 client/src/theme/scheme-tokens.ts
+ create mode 100644 client/src/theme/schemes.test.ts
  create mode 100644 client/src/theme/schemes.ts
  create mode 100644 client/src/theme/semantic-colors.ts
+ create mode 100644 client/src/theme/store.test.ts
  create mode 100644 client/src/theme/store.ts
- create mode 100644 client/tools/generate-css.ts
- create mode 100644 client/tools/theme-css-plugin.ts
 
-diff --git a/client/env.d.ts b/client/env.d.ts
-index b1403eb..07e06f9 100644
---- a/client/env.d.ts
-+++ b/client/env.d.ts
-@@ -1,5 +1,8 @@
- /// <reference types="vite/client" />
- 
-+// Generated at build time by tools/theme-css-plugin.ts
-+declare module "virtual:mochi-theme.css";
-+
- type TagType =
-     | "tag"
-     | "artist"
-diff --git a/client/index.html b/client/index.html
-index 5a07999..3f61d21 100644
---- a/client/index.html
-+++ b/client/index.html
-@@ -11,7 +11,7 @@
-         <meta charset="UTF-8" />
-         <meta
-             name="viewport"
--            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no"
-+            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
-         />
-         <meta
-             name="description"
-@@ -21,7 +21,13 @@
-             name="keywords"
-             content="gelbooru,image,imageboard,viewer,scroller,gallery,search,anime,ecchi,nsfw,r34,open-source"
-         />
--        <meta name="color-scheme" content="dark" />
-+        <meta name="color-scheme" content="light dark" />
-+        <meta
-+            http-equiv="Content-Security-Policy"
-+            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
-+        />
-+        <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
-+        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
-         <meta property="og:image" content="/favicon-64.png" />
-         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
-         <link rel="icon" href="/favicon.png" sizes="16x16" />
-diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index 800d08e..7064da9 100644
---- a/client/src/main.test.ts
-+++ b/client/src/main.test.ts
-@@ -14,6 +14,10 @@ vi.mock("./store", () => ({
-     STALE_CLIENT_MSG: "booruview updated, refresh the page",
- }));
- 
-+vi.mock("./theme/store", () => ({
-+    initTheme: vi.fn(),
-+}));
-+
- vi.mock("./router", () => ({
-     router: { install: () => {}, push: vi.fn() },
- }));
-diff --git a/client/src/main.ts b/client/src/main.ts
-index a6077b4..86202e4 100644
---- a/client/src/main.ts
-+++ b/client/src/main.ts
-@@ -1,9 +1,12 @@
-+import "@fontsource-variable/roboto-flex";
-+import "virtual:mochi-theme.css";
- import { createApp } from "vue";
- import App from "./App.vue";
- import { patchFetch } from "./fetch";
- import { isStaleSchemaVersionEvent } from "./migrations";
- import { router } from "./router";
- import store, { APP_VERSION_TTL_MS, STALE_CLIENT_MSG } from "./store";
-+import { initTheme } from "./theme/store";
- 
- patchFetch();
- 
-@@ -48,6 +51,7 @@ if (buildId) {
-     }, APP_VERSION_TTL_MS);
- }
- 
-+initTheme();
- store.loadSettings();
- store.fetchAccountData();
- 
 diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
 new file mode 100644
 index 0000000..1dde79e
@@ -327,6 +236,43 @@ index 0000000..8aec818
 +export function kebabCase(name: string): string {
 +    return name.replace(/[A-Z]/g, (letter) => `-${letter.toLowerCase()}`);
 +}
+diff --git a/client/src/theme/schemes.test.ts b/client/src/theme/schemes.test.ts
+new file mode 100644
+index 0000000..654047d
+--- /dev/null
++++ b/client/src/theme/schemes.test.ts
+@@ -0,0 +1,31 @@
++import { describe, expect, it } from "vitest";
++import { ALL_PRESETS, THEME_STYLES } from "./presets";
++import {
++    customVarsForHue,
++    presetPreviewColors,
++    stylePreviewGradient,
++} from "./schemes";
++
++describe("generated theme schemes", () => {
++    it("generates preset previews and the four Material style variants", () => {
++        const paper = ALL_PRESETS.find((preset) => preset.slug === "paper")!;
++        const previews = THEME_STYLES.map((style) =>
++            presetPreviewColors(paper, style, false),
++        );
++
++        expect(previews).toHaveLength(4);
++        expect(previews[0]).toHaveLength(4);
++        expect(stylePreviewGradient(paper, "soft", false)).toContain(
++            "radial-gradient",
++        );
++    });
++
++    it("computes freeform tokens from the selected hue and mode", () => {
++        const light = customVarsForHue(180, "soft", false);
++        const dark = customVarsForHue(180, "soft", true);
++
++        expect(light["--md-sys-color-primary"]).toMatch(/^#[0-9a-f]{6}$/i);
++        expect(dark["--md-sys-color-primary"]).toMatch(/^#[0-9a-f]{6}$/i);
++        expect(light["--mochi-sys-color-artist"]).toMatch(/^#[0-9a-f]{6}$/i);
++    });
++});
 diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
 new file mode 100644
 index 0000000..f87496e
@@ -602,16 +548,79 @@ index 0000000..3253d99
 +    }
 +    return vars;
 +}
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+new file mode 100644
+index 0000000..9530fc1
+--- /dev/null
++++ b/client/src/theme/store.test.ts
+@@ -0,0 +1,55 @@
++import { beforeEach, describe, expect, it } from "vitest";
++import { ALL_PRESETS, DEFAULT_SEED, DEFAULT_STYLE } from "./presets";
++import {
++    applyThemeSelection,
++    loadSelection,
++    normalizeSelection,
++    type ThemeSelection,
++} from "./store";
++
++describe("theme settings", () => {
++    beforeEach(() => localStorage.clear());
++
++    it("offers 17 presets and defaults to Paper / Soft", () => {
++        expect(ALL_PRESETS).toHaveLength(17);
++        expect(DEFAULT_SEED).toBe("paper");
++        expect(DEFAULT_STYLE).toBe("soft");
++    });
++
++    it("loads the System mode when no device choice has been stored", () => {
++        expect(loadSelection()).toEqual({
++            seed: "paper",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        });
++    });
++
++    it("rejects invalid account values without changing local state", () => {
++        const invalid = normalizeSelection({
++            seed: "not-a-preset",
++            style: "soft",
++            mode: "system",
++            freeformHue: null,
++        });
++        expect(invalid).toBeNull();
++    });
++
++    it("applies and persists a valid account selection", async () => {
++        const selection: ThemeSelection = {
++            seed: "blue",
++            style: "bold",
++            mode: "dark",
++            freeformHue: 247,
++        };
++        const root = document.createElement("html");
++
++        await applyThemeSelection(selection, root);
++
++        expect(loadSelection()).toEqual(selection);
++        expect(root.getAttribute("data-md-seed")).toBe("blue");
++        expect(root.getAttribute("data-md-style")).toBe("bold");
++        expect(root.getAttribute("data-theme")).toBe("dark");
++        expect(localStorage.getItem("mochi.freeformHue")).toBe("247");
++    });
++});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
 new file mode 100644
-index 0000000..b5528f1
+index 0000000..f2a79e2
 --- /dev/null
 +++ b/client/src/theme/store.ts
-@@ -0,0 +1,232 @@
+@@ -0,0 +1,340 @@
 +import {
++    ALL_PRESETS,
 +    DEFAULT_SEED,
 +    DEFAULT_STYLE,
 +    isSingleStyleSeed,
++    THEME_STYLES,
 +    type ThemeStyle,
 +} from "./presets";
 +
@@ -621,7 +630,7 @@ index 0000000..b5528f1
 +// the generated stylesheet, see generate-css.ts) and inline custom
 +// properties for freeform hues.
 +//
-+// The pre-paint script in index.html reads the same storage keys and
++// The pre-paint script in public/theme-boot.js reads the same storage keys and
 +// applies the same state before first paint; keep the two in sync.
 +
 +const SEED_STORAGE_KEY = "mochi.seed";
@@ -632,7 +641,9 @@ index 0000000..b5528f1
 +
 +export type ThemeMode = "system" | "light" | "dark";
 +
-+const DEFAULT_THEME: ThemeMode = "system";
++const DEFAULT_MODE: ThemeMode = "system";
++let systemModeQuery: MediaQueryList | null = null;
++let systemModeListener: ((event: MediaQueryListEvent) => void) | null = null;
 +
 +// Seed value used while a freeform hue is active. Its colors do not come
 +// from the generated stylesheet; they are applied as inline custom
@@ -643,25 +654,73 @@ index 0000000..b5528f1
 +export interface ThemeSelection {
 +    seed: string;
 +    style: ThemeStyle;
-+    theme: ThemeMode;
++    mode: ThemeMode;
++    freeformHue: number | null;
++}
++
++export function defaultThemeSelection(): ThemeSelection {
++    return {
++        seed: DEFAULT_SEED,
++        style: DEFAULT_STYLE,
++        mode: DEFAULT_MODE,
++        freeformHue: null,
++    };
++}
++
++const VALID_SEEDS = new Set([
++    ...ALL_PRESETS.map((preset) => preset.slug),
++    CUSTOM_SEED,
++]);
++
++function validSelection(value: unknown): value is ThemeSelection {
++    if (typeof value !== "object" || value === null) return false;
++    const candidate = value as Partial<ThemeSelection>;
++    return (
++        typeof candidate.seed === "string" &&
++        VALID_SEEDS.has(candidate.seed) &&
++        typeof candidate.style === "string" &&
++        THEME_STYLES.includes(candidate.style as ThemeStyle) &&
++        (candidate.mode === "system" ||
++            candidate.mode === "light" ||
++            candidate.mode === "dark") &&
++        (candidate.freeformHue == null ||
++            (typeof candidate.freeformHue === "number" &&
++                Number.isFinite(candidate.freeformHue) &&
++                candidate.freeformHue >= 0 &&
++                candidate.freeformHue <= 360)) &&
++        (candidate.seed !== CUSTOM_SEED ||
++            typeof candidate.freeformHue === "number")
++    );
++}
++
++export function normalizeSelection(value: unknown): ThemeSelection | null {
++    return validSelection(value)
++        ? { ...value, freeformHue: value.freeformHue ?? null }
++        : null;
 +}
 +
 +export function loadSelection(): ThemeSelection {
-+    return {
++    const selection = {
 +        seed: localStorage.getItem(SEED_STORAGE_KEY) ?? DEFAULT_SEED,
-+        style:
-+            (localStorage.getItem(STYLE_STORAGE_KEY) as ThemeStyle | null) ??
-+            DEFAULT_STYLE,
-+        theme:
-+            (localStorage.getItem(THEME_STORAGE_KEY) as ThemeMode | null) ??
-+            DEFAULT_THEME,
++        style: localStorage.getItem(STYLE_STORAGE_KEY) ?? DEFAULT_STYLE,
++        mode: localStorage.getItem(THEME_STORAGE_KEY) ?? DEFAULT_MODE,
++        freeformHue: loadFreeformHue(),
 +    };
++    return normalizeSelection(selection) ?? defaultThemeSelection();
 +}
 +
 +function saveSelection(selection: ThemeSelection): void {
 +    localStorage.setItem(SEED_STORAGE_KEY, selection.seed);
 +    localStorage.setItem(STYLE_STORAGE_KEY, selection.style);
-+    localStorage.setItem(THEME_STORAGE_KEY, selection.theme);
++    localStorage.setItem(THEME_STORAGE_KEY, selection.mode);
++    if (selection.freeformHue === null) {
++        localStorage.removeItem(FREEFORM_HUE_STORAGE_KEY);
++    } else {
++        localStorage.setItem(
++            FREEFORM_HUE_STORAGE_KEY,
++            String(selection.freeformHue),
++        );
++    }
 +}
 +
 +// Reflects a selection on <html>. Single-style seeds never carry a
@@ -676,12 +735,15 @@ index 0000000..b5528f1
 +    } else {
 +        root.setAttribute("data-md-style", selection.style);
 +    }
-+    root.setAttribute("data-theme", selection.theme);
++    root.setAttribute("data-theme", selection.mode);
 +}
 +
 +export function loadCustomVars(): Record<string, string> | null {
 +    const raw = localStorage.getItem(CUSTOM_VARS_STORAGE_KEY);
 +    if (raw === null) {
++        return null;
++    }
++    if (raw.trim() === "") {
 +        return null;
 +    }
 +    try {
@@ -710,6 +772,9 @@ index 0000000..b5528f1
 +export function loadFreeformHue(): number | null {
 +    const raw = localStorage.getItem(FREEFORM_HUE_STORAGE_KEY);
 +    if (raw === null) {
++        return null;
++    }
++    if (raw.trim() === "") {
 +        return null;
 +    }
 +    const hue = Number(raw);
@@ -775,9 +840,7 @@ index 0000000..b5528f1
 +    if (theme === "light") {
 +        return false;
 +    }
-+    return (
-+        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
-+    );
++    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
 +}
 +
 +// Recomputes the freeform vars for the style and scheme the
@@ -793,7 +856,7 @@ index 0000000..b5528f1
 +    if (selection.seed !== CUSTOM_SEED) {
 +        return;
 +    }
-+    const hue = loadFreeformHue();
++    const hue = selection.freeformHue;
 +    if (hue === null) {
 +        return;
 +    }
@@ -801,7 +864,7 @@ index 0000000..b5528f1
 +    const vars = customVarsForHue(
 +        hue,
 +        selection.style,
-+        resolvesDark(selection.theme),
++        resolvesDark(selection.mode),
 +    );
 +    saveCustomVars(vars);
 +    applyCustomVars(vars, root);
@@ -812,7 +875,7 @@ index 0000000..b5528f1
 +    root: HTMLElement = document.documentElement,
 +): Promise<void> {
 +    const selection = loadSelection();
-+    selection.theme = theme;
++    selection.mode = theme;
 +    saveSelection(selection);
 +    applySelection(selection, root);
 +    await recomputeCustomVars(selection, root);
@@ -830,247 +893,68 @@ index 0000000..b5528f1
 +    applyCustomVars(vars, root);
 +}
 +
++// Replaces the active choice from local or account settings. Persisting
++// the same keys used by the early bootstrap keeps theme controls, account
++// sync, and the first-paint script in agreement.
++export async function applyThemeSelection(
++    value: ThemeSelection,
++    root: HTMLElement = document.documentElement,
++): Promise<void> {
++    const selection = normalizeSelection(value);
++    if (selection === null) return;
++    saveSelection(selection);
++    applySelection(selection, root);
++    if (selection.seed === CUSTOM_SEED && selection.freeformHue !== null) {
++        await recomputeCustomVars(selection, root);
++    } else {
++        clearCustomVars(root);
++    }
++}
++
 +// Applies the stored selection (and any cached freeform colors) to
 +// <html>. Runs once at startup; the pre-paint script in index.html has
-+// already applied the same state before first paint.
-+export function initTheme(root: HTMLElement = document.documentElement): void {
-+    applySelection(loadSelection(), root);
-+    const vars = loadCustomVars();
-+    if (vars !== null) {
-+        applyCustomVars(vars, root);
-+    }
-+}
-diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
-new file mode 100644
-index 0000000..e639247
---- /dev/null
-+++ b/client/tools/generate-css.ts
-@@ -0,0 +1,127 @@
-+import {
-+    argbFromHex,
-+    hexFromArgb,
-+    Hct,
-+    SchemeFruitSalad,
-+    SchemeMonochrome,
-+    type DynamicScheme,
-+} from "@material/material-color-utilities";
-+import {
-+    FRUIT_SALAD_PRESETS,
-+    MONOCHROMATIC_PRESET,
-+    STYLED_PRESETS,
-+    THEME_STYLES,
-+    type ThemeStyle,
-+} from "../src/theme/presets.ts";
-+import { semanticColorVars } from "../src/theme/semantic-colors.ts";
-+import {
-+    COLOR_TOKEN_NAMES,
-+    DYNAMIC_COLORS,
-+    kebabCase,
-+    SPEC_VERSION,
-+    STYLE_SCHEMES,
-+    type SchemeConstructor,
-+} from "../src/theme/scheme-tokens.ts";
-+
-+function schemeDeclarations(scheme: DynamicScheme): string {
-+    const variables = COLOR_TOKEN_NAMES.map(
-+        (name) =>
-+            `    --md-sys-color-${kebabCase(name)}: ${hexFromArgb(
-+                DYNAMIC_COLORS[name].getArgb(scheme),
-+            )};`,
-+    );
-+    // The semantic tag colors ride along in every rule, harmonized
-+    // toward this scheme's own source color.
-+    for (const [name, value] of Object.entries(
-+        semanticColorVars(scheme.sourceColorArgb, scheme.isDark),
-+    )) {
-+        variables.push(`    ${name}: ${value};`);
-+    }
-+    return variables.join("\n");
-+}
-+
-+// Visits every preset (and style, for styled presets) in one color
-+// scheme, with the attribute selector that keys its rule. Single-style
-+// presets have no data-md-style in their selectors.
-+function eachScheme(
-+    isDark: boolean,
-+    visit: (attributes: string, scheme: DynamicScheme) => void,
++// in public/theme-boot.js has already applied the same state before first paint.
++export function initTheme(
++    value?: ThemeSelection,
++    root: HTMLElement = document.documentElement,
 +): void {
-+    for (const preset of STYLED_PRESETS) {
-+        for (const style of THEME_STYLES) {
-+            visit(
-+                `[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
-+                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
-+            );
++    const selection = normalizeSelection(value) ?? loadSelection();
++    saveSelection(selection);
++    applySelection(selection, root);
++    const vars = loadCustomVars();
++    if (selection.seed === CUSTOM_SEED) {
++        if (vars !== null) applyCustomVars(vars, root);
++        void recomputeCustomVars(selection, root).catch(() => {});
++    } else {
++        clearCustomVars(root);
++    }
++
++    if (systemModeQuery !== null && systemModeListener !== null) {
++        systemModeQuery.removeEventListener("change", systemModeListener);
++    }
++    systemModeQuery =
++        window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
++    systemModeListener = (event) => {
++        const active = loadSelection();
++        if (active.mode === "system" && active.seed === CUSTOM_SEED) {
++            const hue = active.freeformHue;
++            if (hue !== null) {
++                void import("./schemes")
++                    .then(({ customVarsForHue }) => {
++                        const next = customVarsForHue(
++                            hue,
++                            active.style,
++                            event.matches,
++                        );
++                        saveCustomVars(next);
++                        applyCustomVars(next, root);
++                    })
++                    .catch(() => {});
++            }
 +        }
-+    }
-+
-+    visit(
-+        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
-+        schemeFor(SchemeMonochrome, MONOCHROMATIC_PRESET.seed, isDark),
-+    );
-+
-+    for (const preset of FRUIT_SALAD_PRESETS) {
-+        visit(
-+            `[data-md-seed="${preset.slug}"]`,
-+            schemeFor(SchemeFruitSalad, preset.seed, isDark),
-+        );
-+    }
-+}
-+
-+function schemeFor(
-+    constructor: SchemeConstructor,
-+    seed: string,
-+    isDark: boolean,
-+): DynamicScheme {
-+    return new constructor(
-+        Hct.fromInt(argbFromHex(seed)),
-+        isDark,
-+        0,
-+        SPEC_VERSION,
-+    );
-+}
-+
-+// Builds the full theme stylesheet: one rule per preset (and style, for
-+// styled presets) per color scheme. Following Modern Web Guidance, the
-+// used color scheme is the single source of truth: data-theme pins it
-+// through the color-scheme rules below, and the scheme variables follow
-+// the same signal. The light and dark modes apply their variables
-+// outright; system applies them under the matching prefers-color-scheme
-+// media query, so an explicit mode always overrides the OS preference.
-+export function buildThemeCss(): string {
-+    const blocks: string[] = [
-+        "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
-+        `:root[data-theme="system"] {\n    color-scheme: light dark;\n}`,
-+        `:root[data-theme="light"] {\n    color-scheme: light;\n}`,
-+        `:root[data-theme="dark"] {\n    color-scheme: dark;\n}`,
-+    ];
-+
-+    const pinned: string[] = [];
-+    const system: Record<"light" | "dark", string[]> = {
-+        light: [],
-+        dark: [],
 +    };
-+
-+    for (const isDark of [false, true]) {
-+        const mode = isDark ? "dark" : "light";
-+        eachScheme(isDark, (attributes, scheme) => {
-+            const declarations = schemeDeclarations(scheme);
-+            pinned.push(
-+                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
-+            );
-+            system[mode].push(
-+                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
-+            );
-+        });
-+    }
-+
-+    blocks.push(pinned.join("\n"));
-+    for (const mode of ["light", "dark"] as const) {
-+        blocks.push(
-+            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
-+        );
-+    }
-+
-+    return `${blocks.join("\n\n")}\n`;
++    systemModeQuery?.addEventListener("change", systemModeListener);
 +}
-diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
-new file mode 100644
-index 0000000..404cbe6
---- /dev/null
-+++ b/client/tools/theme-css-plugin.ts
-@@ -0,0 +1,25 @@
-+import type { Plugin } from "vite";
-+import { buildThemeCss } from "./generate-css.ts";
-+
-+// Import path for the generated theme stylesheet. The CSS only exists at
-+// build time; this plugin generates it on demand from the preset table,
-+// so there is no generated file to commit or keep in sync.
-+export const THEME_CSS_ID = "virtual:mochi-theme.css";
-+
-+export function themeCssPlugin(): Plugin {
-+    return {
-+        name: "mochi-theme-css",
-+        resolveId(id) {
-+            if (id === THEME_CSS_ID) {
-+                return THEME_CSS_ID;
-+            }
-+            return undefined;
-+        },
-+        load(id) {
-+            if (id === THEME_CSS_ID) {
-+                return buildThemeCss();
-+            }
-+            return undefined;
-+        },
-+    };
-+}
-diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
-index d5d97cf..9681df0 100644
---- a/client/tsconfig.node.json
-+++ b/client/tsconfig.node.json
-@@ -3,6 +3,10 @@
-     "include": [
-         "vite.config.*",
-         "vitest.config.*",
-+        "src/theme/presets.ts",
-+        "src/theme/scheme-tokens.ts",
-+        "tools/generate-css.ts",
-+        "tools/theme-css-plugin.ts",
-         "cypress.config.*",
-         "nightwatch.conf.*",
-         "playwright.config.*",
-@@ -14,6 +18,7 @@
- 
-         "module": "ESNext",
-         "moduleResolution": "Bundler",
-+        "allowImportingTsExtensions": true,
-         "types": ["node"]
-     }
- }
-diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 44a4603..12ca0db 100644
---- a/client/vite.config.ts
-+++ b/client/vite.config.ts
-@@ -5,10 +5,25 @@ import vue from "@vitejs/plugin-vue";
- import vueJsx from "@vitejs/plugin-vue-jsx";
- import Icons from "unplugin-icons/vite";
- import vueDevTools from "vite-plugin-vue-devtools";
-+import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
- 
- // https://vite.dev/config/
- export default defineConfig({
--    plugins: [vue(), vueJsx(), vueDevTools(), Icons({ compiler: "vue3" })],
-+    plugins: [
-+        vue({
-+            template: {
-+                compilerOptions: {
-+                    // The vendored material-web elements (src/material-web)
-+                    // are native custom elements, not Vue components.
-+                    isCustomElement: (tag) => tag.startsWith("md-"),
-+                },
-+            },
-+        }),
-+        vueJsx(),
-+        vueDevTools(),
-+        Icons({ compiler: "vue3" }),
-+        themeCssPlugin(),
-+    ],
-     resolve: {
-         alias: {
-             "@": fileURLToPath(new URL("./src", import.meta.url)),
-@@ -16,7 +31,11 @@ export default defineConfig({
-         },
-     },
-     build: {
--        rolldownOptions: { output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID } },
-+        // Pages authorizes the entry script using its integrity hash.
-+        // Keep the frontend code in one script for that deployment.
-+        rolldownOptions: {
-+            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
-+        },
-     },
-     css: {
-         preprocessorOptions: {
 -- 
 2.47.3
 

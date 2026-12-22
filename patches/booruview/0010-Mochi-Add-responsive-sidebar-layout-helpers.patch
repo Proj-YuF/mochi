@@ -1,0 +1,131 @@
+From e192c5b0915c338f4acf294c32b9fc50ac390384 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Mon, 21 Dec 2026 23:55:41 -0500
+Subject: [PATCH] [Mochi] Add responsive sidebar layout helpers
+
+---
+ .../components/sidebar/sidebar-layout.test.ts | 46 +++++++++++++++
+ .../src/components/sidebar/sidebar-layout.ts  | 58 +++++++++++++++++++
+ 2 files changed, 104 insertions(+)
+ create mode 100644 client/src/components/sidebar/sidebar-layout.test.ts
+ create mode 100644 client/src/components/sidebar/sidebar-layout.ts
+
+diff --git a/client/src/components/sidebar/sidebar-layout.test.ts b/client/src/components/sidebar/sidebar-layout.test.ts
+new file mode 100644
+index 0000000..bb3c8c8
+--- /dev/null
++++ b/client/src/components/sidebar/sidebar-layout.test.ts
+@@ -0,0 +1,46 @@
++import { describe, expect, it } from "vitest";
++import {
++    clampSidebarWidth,
++    maxSidebarWidthForViewport,
++    resizeSidebarWidth,
++    sidebarNeedsRail,
++    sidebarWidthThatFits,
++} from "./sidebar-layout";
++
++describe("sidebar layout", () => {
++    it.each([
++        [200, 320],
++        [450, 450],
++        [900, 640],
++        [Number.NaN, 450],
++    ])("clamps stored width %s to %s", (input, expected) => {
++        expect(clampSidebarWidth(input)).toBe(expected);
++    });
++
++    it("keeps the mobile drawer open without applying the desktop rail threshold", () => {
++        expect(sidebarNeedsRail(600, 640)).toBe(false);
++    });
++
++    it.each([
++        [929, true],
++        [930, false],
++    ])("uses the rail at viewport width %s: %s", (viewportWidth, expected) => {
++        expect(sidebarNeedsRail(viewportWidth, 450)).toBe(expected);
++    });
++
++    it("limits the desktop sidebar to the width that leaves room for results", () => {
++        expect(maxSidebarWidthForViewport(900)).toBe(420);
++        expect(sidebarWidthThatFits(900, 450)).toBe(420);
++    });
++
++    it("does not open the desktop drawer when the main area cannot fit", () => {
++        expect(sidebarWidthThatFits(799, 450)).toBeNull();
++    });
++
++    it("resizes the right edge in the pointer's direction and clamps both edges", () => {
++        expect(resizeSidebarWidth(450, 500, 600, 600)).toBe(550);
++        expect(resizeSidebarWidth(450, 500, 400, 600)).toBe(350);
++        expect(resizeSidebarWidth(450, 500, 900, 520)).toBe(520);
++        expect(resizeSidebarWidth(450, 500, 0, 520)).toBe(320);
++    });
++});
+diff --git a/client/src/components/sidebar/sidebar-layout.ts b/client/src/components/sidebar/sidebar-layout.ts
+new file mode 100644
+index 0000000..bf44443
+--- /dev/null
++++ b/client/src/components/sidebar/sidebar-layout.ts
+@@ -0,0 +1,58 @@
++export const SIDEBAR_MOBILE_WIDTH = 600;
++export const SIDEBAR_MIN_WIDTH = 320;
++export const SIDEBAR_DEFAULT_WIDTH = 450;
++export const SIDEBAR_MAX_WIDTH = 640;
++export const MAIN_MIN_WIDTH = 480;
++
++export function clampSidebarWidth(
++    width: number,
++    maxWidth = SIDEBAR_MAX_WIDTH,
++): number {
++    const upperBound = Math.max(
++        SIDEBAR_MIN_WIDTH,
++        Math.min(SIDEBAR_MAX_WIDTH, maxWidth),
++    );
++    const finiteWidth = Number.isFinite(width) ? width : SIDEBAR_DEFAULT_WIDTH;
++    return Math.min(upperBound, Math.max(SIDEBAR_MIN_WIDTH, finiteWidth));
++}
++
++export function maxSidebarWidthForViewport(viewportWidth: number): number {
++    return clampSidebarWidth(
++        Math.min(SIDEBAR_MAX_WIDTH, viewportWidth - MAIN_MIN_WIDTH),
++    );
++}
++
++export function sidebarNeedsRail(
++    viewportWidth: number,
++    sidebarWidth: number,
++): boolean {
++    return (
++        viewportWidth > SIDEBAR_MOBILE_WIDTH &&
++        sidebarWidth + MAIN_MIN_WIDTH > viewportWidth
++    );
++}
++
++export function sidebarWidthThatFits(
++    viewportWidth: number,
++    sidebarWidth: number,
++): number | null {
++    if (viewportWidth <= SIDEBAR_MOBILE_WIDTH) {
++        return clampSidebarWidth(sidebarWidth);
++    }
++
++    if (viewportWidth < SIDEBAR_MIN_WIDTH + MAIN_MIN_WIDTH) return null;
++
++    return clampSidebarWidth(
++        sidebarWidth,
++        Math.min(SIDEBAR_MAX_WIDTH, viewportWidth - MAIN_MIN_WIDTH),
++    );
++}
++
++export function resizeSidebarWidth(
++    startWidth: number,
++    startX: number,
++    currentX: number,
++    maxWidth: number,
++): number {
++    return clampSidebarWidth(startWidth + currentX - startX, maxWidth);
++}
+-- 
+2.47.3
+

@@ -1,0 +1,1164 @@
+From 16e7ebd8f39fa511f336bfa28206704d1104ecf4 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:37:20 -0500
+Subject: [PATCH] [M3] Add content preferences and route filtering
+
+---
+ client/src/App.test.ts                        |  52 ++-
+ client/src/App.vue                            |  85 +++--
+ .../components/sidebar/footer/Blacklist.vue   | 124 ++-----
+ .../sidebar/footer/ContentPreferences.test.ts | 148 ++++++++
+ .../sidebar/footer/ContentPreferences.vue     | 316 ++++++++++++++++++
+ client/src/searchable-route.test.ts           |  65 ++--
+ client/src/searchable-route.ts                |  74 ++--
+ 7 files changed, 690 insertions(+), 174 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/ContentPreferences.test.ts
+ create mode 100644 client/src/components/sidebar/footer/ContentPreferences.vue
+
+diff --git a/client/src/App.test.ts b/client/src/App.test.ts
+index 6e50755..6c2cd0b 100644
+--- a/client/src/App.test.ts
++++ b/client/src/App.test.ts
+@@ -21,15 +21,16 @@ vi.mock("vue-router", async (importOriginal) => {
+     };
+ });
+ 
+-function mountApp() {
++function mountApp(completed = true) {
++    store.settings.contentPreferencesCompleted = completed;
+     return mount(App, {
+         global: {
+             stubs: {
+                 ContentWarning: true,
++                ContentPreferences: true,
+                 Sidebar: true,
+                 ChipMenu: true,
+                 FullscreenView: true,
+-                LoadingResults: true,
+                 Toast: true,
+                 FeedbackModal: true,
+                 RouterView: true,
+@@ -43,6 +44,7 @@ let wrapper: ReturnType<typeof mount> | null = null;
+ describe("App document.title", () => {
+     beforeEach(() => {
+         resetStore();
++        window.innerWidth = 1200;
+         route.name = "landing";
+         route.params = {};
+     });
+@@ -110,6 +112,52 @@ describe("App document.title", () => {
+ 
+         expect(document.title).toBe("dog -cat - booruview");
+     });
++
++    it("makes results inert behind an open mobile sidebar", async () => {
++        window.innerWidth = 390;
++        store.settings.sidebarClosed = false;
++        wrapper = mountApp();
++
++        expect(wrapper.find("main").attributes("inert")).toBe("true");
++        expect(wrapper.find("main").classes()).toContain(
++            "mobile-toolbar-inset",
++        );
++
++        window.innerWidth = 1200;
++        window.dispatchEvent(new Event("resize"));
++        await nextTick();
++
++        expect(wrapper.find("main").attributes("inert")).toBeUndefined();
++        expect(wrapper.find("main").classes()).not.toContain(
++            "mobile-toolbar-inset",
++        );
++    });
++});
++
++describe("first visit", () => {
++    it("requires content preferences before rendering the application", () => {
++        resetStore();
++        wrapper = mountApp(false);
++        expect(
++            wrapper.find("content-preferences-stub").attributes("required"),
++        ).toBeDefined();
++        expect(wrapper.find("main").exists()).toBe(false);
++        wrapper.unmount();
++        wrapper = null;
++    });
++
++    it("opens the required prompt when async settings invalidate completion", async () => {
++        resetStore();
++        wrapper = mountApp(true);
++
++        store.settings.contentPreferencesCompleted = false;
++        await nextTick();
++
++        expect(
++            wrapper.find("content-preferences-stub").attributes("required"),
++        ).toBeDefined();
++        expect(wrapper.find("main").exists()).toBe(false);
++    });
+ });
+ 
+ describe("App fullscreen viewer", () => {
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 124501f..7f99ca2 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -1,6 +1,5 @@
+ <script setup lang="ts">
+ import {
+-    computed,
+     onMounted,
+     onUnmounted,
+     provide,
+@@ -9,14 +8,14 @@ import {
+     useTemplateRef,
+     watch,
+ } from "vue";
+-import { RouterView, useRoute } from "vue-router";
++import { RouterView, useRoute, useRouter } from "vue-router";
+ import Sidebar from "@/components/sidebar/Sidebar.vue";
++import { SIDEBAR_MOBILE_WIDTH } from "@/components/sidebar/sidebar-layout";
+ import store from "@/store";
+ import Banner from "./components/Banner.vue";
+-import ContentWarning from "./components/ContentWarning.vue";
++import ContentPreferences from "./components/sidebar/footer/ContentPreferences.vue";
+ import FeedbackModal from "./components/FeedbackModal.vue";
+ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+-import LoadingResults from "./components/LoadingResults.vue";
+ import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue";
+ import Toast from "./components/Toast.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+@@ -26,6 +25,7 @@ const mainContainer = useTemplateRef("main");
+ provide("mainContainer", readonly(mainContainer));
+ 
+ const showFeedbackModal = ref(false);
++const isMobileViewport = ref(window.innerWidth <= SIDEBAR_MOBILE_WIDTH);
+ 
+ watch(
+     () => store.settings.sidebarClosed,
+@@ -40,18 +40,30 @@ watch(
+     { flush: "post" },
+ );
+ 
+-const hasConsented = computed(() => {
+-    if (store.settings.consented) {
+-        return true;
+-    }
++const route = useRoute();
++const router = useRouter();
++const firstPrompt = ref(!store.settings.contentPreferencesCompleted);
+ 
+-    // Don't show consent modal for search engine crawlers
+-    const crawlers = /Googlebot|Bingbot|DuckDuckbot/;
+-    const isCrawler = crawlers.exec(navigator.userAgent) !== null;
+-    return isCrawler;
+-});
++watch(
++    () => store.settings.contentPreferencesCompleted,
++    (completed) => {
++        if (!completed) {
++            firstPrompt.value = true;
++        }
++    },
++);
+ 
+-const route = useRoute();
++function onPreferencesSaved() {
++    store.settings.consented = true;
++    store.saveSettings();
++    firstPrompt.value = false;
++    router.push({
++        name: "search",
++        params: route.name === "search" ? route.params : { page: 1, query: "" },
++        force: true,
++        replace: true,
++    });
++}
+ 
+ watch(
+     () => [store.lastQuery, route],
+@@ -77,23 +89,31 @@ function onOpen() {
+     showFeedbackModal.value = true;
+ }
+ 
+-onMounted(() =>
+-    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen),
+-);
++function onViewportResize() {
++    isMobileViewport.value = window.innerWidth <= SIDEBAR_MOBILE_WIDTH;
++}
+ 
+-onUnmounted(() =>
++onMounted(() => {
++    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen);
++    window.addEventListener("resize", onViewportResize);
++});
++
++onUnmounted(() => {
+     store.onOpenFeedbackModal.removeEventListener(
+         "open_feedback_modal",
+         onOpen,
+-    ),
+-);
++    );
++    window.removeEventListener("resize", onViewportResize);
++});
+ </script>
+ 
+ <template>
+     <div class="app-outer">
+-        <Transition v-if="!hasConsented" name="transition">
+-            <ContentWarning />
+-        </Transition>
++        <ContentPreferences
++            v-if="firstPrompt"
++            required
++            @saved="onPreferencesSaved"
++        />
+ 
+         <template v-else>
+             <NightlyMaintenanceBanner />
+@@ -126,15 +146,21 @@ onUnmounted(() =>
+                     id="scroll-container"
+                     ref="main"
+                     tabindex="-1"
++                    :inert="
++                        isMobileViewport && !store.settings.sidebarClosed
++                            ? true
++                            : undefined
++                    "
++                    :aria-busy="
++                        store.fetchingPosts || store.fetchingAccountData
++                    "
+                     :class="{
++                        'mobile-toolbar-inset': isMobileViewport,
+                         'prevent-pull-to-refresh':
+                             store.userIsSwipingToChangePage,
+-                        'hide-overflow':
+-                            store.fetchingPosts ||
+-                            store.userIsSwipingToChangePage,
++                        'hide-overflow': store.userIsSwipingToChangePage,
+                     }"
+                 >
+-                    <LoadingResults v-if="store.fetchingPosts" />
+                     <RouterView />
+                 </main>
+ 
+@@ -191,6 +217,11 @@ main {
+     }
+ }
+ 
++main.mobile-toolbar-inset {
++    box-sizing: border-box;
++    padding-top: 64px;
++}
++
+ .prevent-pull-to-refresh {
+     overscroll-behavior-y: contain;
+ }
+diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
+index be54d3b..167b622 100644
+--- a/client/src/components/sidebar/footer/Blacklist.vue
++++ b/client/src/components/sidebar/footer/Blacklist.vue
+@@ -1,100 +1,34 @@
+ <script setup lang="ts">
+ import { computed } from "vue";
+-import { defaultNSFWBlacklist } from "@/blacklist";
+ import Collapsable from "@/components/Collapsable.vue";
+ import Chip from "@/components/tag-chip/Chip.vue";
+-import { useDontShowAgain } from "@/composable";
++import { isPolicyManaged } from "@/content-policy";
+ import store from "@/store";
+ import { sortTags } from "@/tag";
++import ContentPreferences from "./ContentPreferences.vue";
+ 
+ const blacklist = store.blacklist();
+-const styledTags = computed<TagChip[]>(() => {
+-    const sorted = sortTags(blacklist.value);
+-    const styled = sorted.map<TagChip>((tag) => ({ tag, style: "default" }));
+-    return styled;
+-});
+ 
+-const defaultBlacklistVisibility = useDontShowAgain("hide-default-blacklist");
+-
+-// Consider NSFW enabled if the user hasn't blacklisted rating:explicit
+-const nsfwEnabled = computed(
+-    () => blacklist.value.findIndex((t) => t.name === "rating:explicit") === -1,
++// Policy-managed tags (ratings, the mandatory exclusion, and the
++// controversial preset while it is enabled) are not shown here; they
++// are managed in Content preferences. Manual exclusions stay in force
++// either way, and preset tags become editable again when the preset
++// is disabled.
++const styledTags = computed<TagChip[]>(() =>
++    sortTags(
++        blacklist.value.filter(
++            (tag) =>
++                !isPolicyManaged(tag.name, store.settings.contentPolicy.controversial),
++        ),
++    ).map<TagChip>((tag) => ({ tag, style: "default" })),
+ );
+-
+-const defaultBlacklistTags = computed(() =>
+-    defaultNSFWBlacklist().map<TagChip>((tag) => {
+-        const isBlacklisted =
+-            blacklist.value.findIndex((t) => t.name === tag.name) !== -1;
+-
+-        return {
+-            tag,
+-            style: isBlacklisted ? "strikethrough" : "default",
+-        };
+-    }),
+-);
+-
+-function addAllFromDefaultBlacklist() {
+-    const list: Tag[] = [];
+-
+-    for (const tag of defaultNSFWBlacklist()) {
+-        if (blacklist.value.findIndex((t) => t.name === tag.name) === -1) {
+-            list.push(tag);
+-        }
+-    }
+-
+-    if (list.length) {
+-        store.addToBlacklist(list);
+-        store.toast = {
+-            msg: `added ${list.length} tags to blacklist`,
+-            type: "info",
+-        };
+-    }
+-}
+ </script>
+ 
+ <template>
+-    <div
+-        v-if="defaultBlacklistVisibility.show.value && nsfwEnabled"
+-        class="default-blacklist"
+-    >
+-        <p>
+-            A default blacklist is available to filter content which may be
+-            considered controversial or extreme.
+-        </p>
+-        <p>
+-            <Collapsable text="tags">
+-                <div class="chips-container">
+-                    <Chip
+-                        v-for="t in defaultBlacklistTags"
+-                        :tag="t"
+-                        :actions="{
+-                            edit: false,
+-                            includeExcludeRemove: false,
+-                            favorite: false,
+-                        }"
+-                    />
+-                </div>
+-            </Collapsable>
+-        </p>
+-        <p>You can blacklist the tags individually if you prefer.</p>
+-        <p>
+-            <button
+-                class="btn-primary btn-rounded"
+-                @click="addAllFromDefaultBlacklist"
+-            >
+-                add all to blacklist
+-            </button>
+-            <button
+-                class="btn-primary-darker btn-rounded"
+-                @click="defaultBlacklistVisibility.onHide"
+-            >
+-                don't show again
+-            </button>
+-        </p>
+-    </div>
++    <ContentPreferences />
+ 
+     <p v-if="styledTags.length > 0">
+-        <Collapsable text="view blacklist">
++        <Collapsable text="view exclusions">
+             <div class="chips-container">
+                 <Chip v-for="t in styledTags" :tag="t" />
+             </div>
+@@ -103,34 +37,14 @@ function addAllFromDefaultBlacklist() {
+ 
+     <template v-else>
+         <p>
+-            Any tags you've blacklisted will appear here. Posts that have
+-            blacklisted tags will be hidden.
++            Any tags you've excluded will appear here. Posts that have excluded
++            tags will be hidden.
+         </p>
+-        <p>To blacklist, click a tag and then select "blacklist".</p>
++        <p>To exclude, click a tag and then select "exclude".</p>
+     </template>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
+-@import "@/assets/colors";
+-
+-.default-blacklist {
+-    padding: 0.8rem;
+-    background-color: $color-primary-darker;
+-
+-    p {
+-        color: $color-primary-light;
+-
+-        &:first-child {
+-            margin-top: 0;
+-        }
+-
+-        &:last-child {
+-            margin-bottom: 0;
+-        }
+-    }
+-}
+-
+ .chips-container {
+     margin-top: 1rem;
+     display: flex;
+diff --git a/client/src/components/sidebar/footer/ContentPreferences.test.ts b/client/src/components/sidebar/footer/ContentPreferences.test.ts
+new file mode 100644
+index 0000000..17b1431
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ContentPreferences.test.ts
+@@ -0,0 +1,148 @@
++import { mount } from "@vue/test-utils";
++import { beforeAll, describe, expect, it, vi } from "vitest";
++import ContentPreferences from "./ContentPreferences.vue";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++
++vi.mock("@material/web/dialog/dialog.js", () => ({}));
++vi.mock("@material/web/labs/gb/components/button/md-gb-button.js", () => ({}));
++vi.mock(
++    "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js",
++    () => ({}),
++);
++vi.mock("@material/web/labs/gb/components/list/md-gb-list.js", () => ({}));
++vi.mock("@material/web/labs/gb/components/list/md-gb-list-item.js", () => ({}));
++vi.mock("@material/web/labs/gb/styles/icon/md-gb-icon.js", () => ({}));
++
++beforeAll(() => {
++    customElements.define(
++        "md-dialog",
++        class extends HTMLElement {
++            show() {
++                this.setAttribute("open", "");
++            }
++            close() {
++                this.removeAttribute("open");
++            }
++        },
++    );
++});
++
++describe("required content preferences", () => {
++    it("opens on first visit and cannot be dismissed before saving", async () => {
++        resetStore();
++        const wrapper = mount(ContentPreferences, {
++            props: { required: true },
++        });
++        await wrapper.vm.$nextTick();
++        const dialog = wrapper.find("md-dialog");
++        expect(dialog.attributes("open")).toBeDefined();
++        const cancel = new Event("cancel", { cancelable: true });
++        dialog.element.dispatchEvent(cancel);
++        expect(cancel.defaultPrevented).toBe(true);
++        expect(store.settings.contentPreferencesCompleted).toBe(false);
++        wrapper.unmount();
++    });
++
++    it("saves the chosen rating and completes the required prompt", async () => {
++        resetStore();
++        const wrapper = mount(ContentPreferences, {
++            props: { required: true },
++        });
++        const sensitive = wrapper
++            .findAll("md-gb-list-item")
++            .find((item) => item.text() === "Sensitive")!;
++        await sensitive.trigger("click");
++        await wrapper
++            .findAll("md-gb-button")
++            .find((item) => item.text() === "Save")!
++            .trigger("click");
++        await vi.waitFor(() =>
++            expect(store.settings.contentPreferencesCompleted).toBe(true),
++        );
++        expect(store.settings.contentPolicy.rating).toBe("sensitive");
++        await vi.waitFor(() => expect(wrapper.emitted("saved")).toBeTruthy());
++        wrapper.unmount();
++    });
++
++    it("replaces a stale open draft when account choices arrive", async () => {
++        resetStore();
++        const wrapper = mount(ContentPreferences, {
++            props: { required: true },
++        });
++        await wrapper.vm.$nextTick();
++
++        await wrapper
++            .findAll("md-gb-list-item")
++            .find((item) => item.text() === "Sensitive")!
++            .trigger("click");
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        await wrapper.vm.$nextTick();
++
++        expect(
++            wrapper
++                .findAll("md-gb-list-item")
++                .find((item) => item.text() === "Explicit")!
++                .attributes("aria-label"),
++        ).toContain("selected");
++        expect(
++            wrapper
++                .findAll("md-gb-list-item")
++                .find((item) => item.text() === "Sensitive")!
++                .attributes("aria-label"),
++        ).not.toContain("selected");
++        expect(
++            wrapper
++                .findAll("md-gb-list-item")
++                .find((item) => item.text() === "Disabled")!
++                .attributes("aria-label"),
++        ).toContain("selected");
++        expect(wrapper.find("details").element.open).toBe(true);
++        wrapper.unmount();
++    });
++
++    it("discards unsaved edits when reopened from settings", async () => {
++        resetStore();
++        const wrapper = mount(ContentPreferences);
++        await wrapper.find("md-gb-button").trigger("click");
++        await wrapper
++            .findAll("md-gb-list-item")
++            .find((item) => item.text() === "Sensitive")!
++            .trigger("click");
++        await wrapper
++            .find('md-gb-icon-button[aria-label="Close"]')
++            .trigger("click");
++        await wrapper.find("md-gb-button").trigger("click");
++        expect(
++            wrapper
++                .findAll("md-gb-list-item")
++                .find((item) => item.text() === "General")!
++                .attributes("aria-label"),
++        ).toContain("selected");
++        expect(store.settings.contentPolicy.rating).toBe("general");
++        wrapper.unmount();
++    });
++
++    it("keeps controversial exclusions enabled until the confirmation is accepted", async () => {
++        resetStore();
++        const wrapper = mount(ContentPreferences);
++        await wrapper.find("md-gb-button").trigger("click");
++        await wrapper
++            .findAll("md-gb-list-item")
++            .find((item) => item.text() === "Disabled")!
++            .trigger("click");
++        expect(
++            wrapper.findAll("md-dialog")[1].attributes("open"),
++        ).toBeDefined();
++        expect(
++            wrapper
++                .findAll("md-gb-list-item")
++                .find((item) => item.text().includes("Enabled"))!
++                .attributes("aria-label"),
++        ).toContain("selected");
++        wrapper.unmount();
++    });
++});
+diff --git a/client/src/components/sidebar/footer/ContentPreferences.vue b/client/src/components/sidebar/footer/ContentPreferences.vue
+new file mode 100644
+index 0000000..b22a9db
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ContentPreferences.vue
+@@ -0,0 +1,316 @@
++<script setup lang="ts">
++import { onMounted, ref, useTemplateRef, watch } from "vue";
++import {
++    controversialExclusions,
++    ratings as contentRatings,
++} from "@/content-policy";
++import "@material/web/dialog/dialog.js";
++import "@material/web/labs/gb/components/button/md-gb-button.js";
++import "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js";
++import "@material/web/labs/gb/components/list/md-gb-list.js";
++import "@material/web/labs/gb/components/list/md-gb-list-item.js";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
++import store from "@/store";
++
++// The slice of the md-dialog element API this component uses, as in
++// ThemeSettings.
++type DialogElement = HTMLElementTagNameMap["md-dialog"];
++
++const parentDialog = useTemplateRef<DialogElement>("parentDialog");
++const confirmationDialog = useTemplateRef<DialogElement>("confirmationDialog");
++const informationDialog = useTemplateRef<DialogElement>("informationDialog");
++const infoButton =
++    useTemplateRef<HTMLElementTagNameMap["md-gb-button"]>("infoButton");
++const additionalOptions =
++    useTemplateRef<HTMLDetailsElement>("additionalOptions");
++const excludedTagsDetails = useTemplateRef<HTMLDetailsElement>(
++    "excludedTagsDetails",
++);
++
++const ratingLabels: Record<Rating, string> = {
++    general: "General",
++    sensitive: "Sensitive",
++    questionable: "Questionable",
++    explicit: "Explicit",
++};
++
++const draftRating = ref<Rating>("general");
++const draftControversial = ref(true);
++const additionalOpen = ref(false);
++const saveError = ref(false);
++const { required = false } = defineProps<{ required?: boolean }>();
++const emit = defineEmits<{ saved: [] }>();
++
++function syncDraftFromSavedPolicy() {
++    draftRating.value = store.settings.contentPolicy.rating;
++    draftControversial.value = store.settings.contentPolicy.controversial;
++    additionalOpen.value =
++        draftRating.value === "questionable" ||
++        draftRating.value === "explicit" ||
++        !draftControversial.value;
++    if (additionalOptions.value) {
++        additionalOptions.value.open = additionalOpen.value;
++    }
++}
++
++function onDialogCancel(event: Event) {
++    if (required) event.preventDefault();
++}
++
++function open() {
++    syncDraftFromSavedPolicy();
++    saveError.value = false;
++    void parentDialog.value?.show();
++}
++
++watch(
++    () => store.settings.contentPolicy,
++    () => {
++        // Account settings can finish loading after the required prompt opens.
++        // The resolved saved policy wins over a draft based on earlier values.
++        if (parentDialog.value?.hasAttribute("open")) {
++            syncDraftFromSavedPolicy();
++        }
++    },
++    { deep: true },
++);
++
++onMounted(() => {
++    if (required) open();
++});
++
++function onAdditionalToggle(event: Event) {
++    additionalOpen.value = (event.target as HTMLDetailsElement).open;
++}
++
++function onDisabledClick() {
++    // Every Enabled -> Disabled transition needs confirmation; clicking
++    // Disabled while it is already selected changes nothing.
++    if (!draftControversial.value) {
++        return;
++    }
++    void confirmationDialog.value?.show();
++}
++
++function confirmDisable() {
++    draftControversial.value = false;
++    void confirmationDialog.value?.close();
++}
++
++function openInformation() {
++    if (excludedTagsDetails.value) {
++        excludedTagsDetails.value.open = false;
++    }
++    void informationDialog.value?.show();
++}
++
++function onInformationClosed() {
++    infoButton.value?.focus();
++}
++
++function closeParent() {
++    // Discards the draft: nothing is saved until Save is clicked, and
++    // reopening re-reads the saved preferences.
++    void parentDialog.value?.close();
++}
++
++async function save() {
++    saveError.value = false;
++    try {
++        await store.saveContentPolicy({
++            rating: draftRating.value,
++            controversial: draftControversial.value,
++        });
++    } catch {
++        saveError.value = true;
++        return;
++    }
++    await parentDialog.value?.close();
++    emit("saved");
++}
++</script>
++
++<template>
++    <md-gb-button v-if="!required" type="button" color="text" @click="open">
++        Content preferences
++    </md-gb-button>
++
++    <md-dialog ref="parentDialog" @cancel="onDialogCancel">
++        <span slot="headline" class="headline-row">
++            <span>Content preferences</span>
++            <md-gb-icon-button
++                v-if="!required"
++                type="button"
++                size="sm"
++                aria-label="Close"
++                @click="closeParent"
++            >
++                <md-gb-icon aria-hidden="true">close</md-gb-icon>
++            </md-gb-icon-button>
++        </span>
++        <div slot="content" class="preferences-content">
++            <p class="intro">
++                If you are under the age of majority in your jurisdiction, do
++                not select additional options.
++            </p>
++
++            <h3>Maximum content rating</h3>
++            <md-gb-list segmented>
++                <md-gb-list-item
++                    v-for="rating in contentRatings.slice(0, 2)"
++                    :key="rating"
++                    :checked="draftRating === rating"
++                    :aria-label="`${ratingLabels[rating]}${draftRating === rating ? ', selected' : ''}`"
++                    @click="draftRating = rating"
++                >
++                    {{ ratingLabels[rating] }}
++                </md-gb-list-item>
++            </md-gb-list>
++
++            <details
++                ref="additionalOptions"
++                :open="additionalOpen"
++                @toggle="onAdditionalToggle"
++            >
++                <summary>Additional options</summary>
++
++                <md-gb-list segmented>
++                    <md-gb-list-item
++                        v-for="rating in contentRatings.slice(2)"
++                        :key="rating"
++                        :checked="draftRating === rating"
++                        :aria-label="`${ratingLabels[rating]}${draftRating === rating ? ', selected' : ''}`"
++                        @click="draftRating = rating"
++                    >
++                        {{ ratingLabels[rating] }}
++                    </md-gb-list-item>
++                </md-gb-list>
++
++                <h3>Controversial content exclusions</h3>
++                <md-gb-list segmented>
++                    <md-gb-list-item
++                        :checked="draftControversial"
++                        :aria-label="`Enabled (recommended)${draftControversial ? ', selected' : ''}`"
++                        @click="draftControversial = true"
++                    >
++                        Enabled (recommended)
++                    </md-gb-list-item>
++                    <md-gb-list-item
++                        :checked="!draftControversial"
++                        :aria-label="`Disabled${!draftControversial ? ', selected' : ''}`"
++                        aria-haspopup="dialog"
++                        @click="onDisabledClick"
++                    >
++                        Disabled
++                    </md-gb-list-item>
++                </md-gb-list>
++                <p v-if="!draftControversial" class="warning">
++                    You may see content considered controversial or extreme.
++                </p>
++            </details>
++
++            <p v-if="saveError" class="error" role="alert">
++                Couldn’t save your content preferences. Try again.
++            </p>
++        </div>
++        <div slot="actions" class="preferences-actions">
++            <md-gb-button
++                ref="infoButton"
++                color="text"
++                type="button"
++                @click="openInformation"
++            >
++                More information
++            </md-gb-button>
++            <md-gb-button color="filled" type="button" @click="save">
++                Save
++            </md-gb-button>
++        </div>
++    </md-dialog>
++
++    <md-dialog ref="confirmationDialog">
++        <span slot="headline">Disable controversial content exclusions?</span>
++        <p slot="content">
++            You are fully responsible for compliance with any laws, regulations,
++            and rules that apply to accessing, using, or distributing content.
++            By continuing to disable controversial content exclusions, you
++            acknowledge that you have fully read this warning and Mochi will not
++            be held liable in any way for any possible consequences should there
++            be any due to your usage of the feature.
++        </p>
++        <div slot="actions" class="preferences-actions">
++            <md-gb-button color="filled" type="button" @click="confirmDisable">
++                Disable controversial content exclusions
++            </md-gb-button>
++            <md-gb-button
++                color="filled"
++                type="button"
++                autofocus
++                @click="confirmationDialog?.close()"
++            >
++                Keep enabled
++            </md-gb-button>
++        </div>
++    </md-dialog>
++
++    <md-dialog ref="informationDialog" @closed="onInformationClosed">
++        <span slot="headline">About content preferences</span>
++        <div slot="content" class="preferences-content">
++            <p>
++                <a
++                    href="https://danbooru.donmai.us/wiki_pages/howto%3Arate"
++                    target="_blank"
++                    rel="noopener noreferrer"
++                    >Danbooru’s guide to ratings</a
++                >
++            </p>
++            <p>Tags may be controversial or extreme. Be warned.</p>
++            <details ref="excludedTagsDetails">
++                <summary>Show excluded tags</summary>
++                <ul>
++                    <li v-for="tag in controversialExclusions" :key="tag">
++                        {{ tag }}
++                    </li>
++                </ul>
++            </details>
++        </div>
++        <div slot="actions" class="preferences-actions">
++            <md-gb-button
++                color="filled"
++                type="button"
++                autofocus
++                @click="informationDialog?.close()"
++            >
++                OK
++            </md-gb-button>
++        </div>
++    </md-dialog>
++</template>
++
++<style scoped>
++.headline-row {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    gap: var(--md-sys-space-200);
++    width: 100%;
++}
++
++.preferences-content {
++    display: grid;
++    gap: var(--md-sys-space-200);
++}
++
++.preferences-content p,
++.preferences-content h3 {
++    margin: 0;
++}
++
++.preferences-actions {
++    flex-wrap: wrap;
++}
++
++.error {
++    color: var(--md-sys-color-error);
++}
++</style>
+diff --git a/client/src/searchable-route.test.ts b/client/src/searchable-route.test.ts
+index 2a10a68..97e501f 100644
+--- a/client/src/searchable-route.test.ts
++++ b/client/src/searchable-route.test.ts
+@@ -335,9 +335,25 @@ describe("createSearchRoute", () => {
+     const makeRoute = ({
+         viewingSinglePost = false,
+         totalCount = 200,
+-    }: { viewingSinglePost?: boolean; totalCount?: number } = {}) => {
++        results = viewingSinglePost && totalCount > 0 ? [makePost()] : [],
++        searchPosts = async () => ({
++            count_per_page: POSTS_PER_PAGE,
++            total_count: totalCount,
++            results,
++        }),
++    }: {
++        viewingSinglePost?: boolean;
++        totalCount?: number;
++        results?: Post[];
++        searchPosts?: () => Promise<{
++            count_per_page: number;
++            total_count: number;
++            results: Post[];
++        }>;
++    } = {}) => {
+         const { router, pushes } = makeFakeRouter("search", { page: "1" });
+         const showFullscreenPost = vi.fn();
++        const toasts: { msg: string; type: "error" | "info" }[] = [];
+         const route = createSearchRoute({
+             router,
+             cache: { posts: new Map<number, Post[]>() },
+@@ -347,13 +363,9 @@ describe("createSearchRoute", () => {
+                 consented: true,
+             }),
+             blacklist: () => [],
+-            searchPosts: async () => ({
+-                count_per_page: POSTS_PER_PAGE,
+-                total_count: totalCount,
+-                results: [],
+-            }),
++            searchPosts,
+             addToSearchHistory: async () => {},
+-            setToast: () => {},
++            setToast: (msg, type) => toasts.push({ msg, type }),
+             fetchingAccountData: () => false,
+             tagsToSearchQuery: async () => new SearchQuery(),
+             justClickedSearchButton: () => false,
+@@ -364,7 +376,7 @@ describe("createSearchRoute", () => {
+             showFullscreenPost,
+         });
+ 
+-        return { route, pushes, showFullscreenPost };
++        return { route, pushes, showFullscreenPost, toasts };
+     };
+ 
+     it("can save searches", () => {
+@@ -373,18 +385,6 @@ describe("createSearchRoute", () => {
+         expect(route.canSaveSearches).toBe(true);
+     });
+ 
+-    it("records the fetched query in lastQuery, not unsubmitted chip edits", async () => {
+-        const { route } = makeRoute();
+-
+-        const applied = new SearchQuery({ include: [makeTag("dog")] });
+-        await route.search({ query: applied, page: 1 });
+-
+-        route.query.includeTag(makeTag("cat"));
+-
+-        await route.search({ query: applied, page: 2 });
+-
+-        expect(route.lastQuery.isIncluded("dog")).toBe(true);
+-        expect(route.lastQuery.isIncluded("cat")).toBe(false);
+     it("does not expose browser exception text for unexpected search failures", async () => {
+         const { route, toasts } = makeRoute({
+             searchPosts: async () => {
+@@ -399,6 +399,18 @@ describe("createSearchRoute", () => {
+         ]);
+     });
+ 
++    it("records the fetched query in lastQuery, not unsubmitted chip edits", async () => {
++        const { route } = makeRoute();
++
++        const applied = new SearchQuery({ include: [makeTag("dog")] });
++        await route.search({ query: applied, page: 1 });
++
++        route.query.includeTag(makeTag("cat"));
++
++        await route.search({ query: applied, page: 2 });
++
++        expect(route.lastQuery.isIncluded("dog")).toBe(true);
++        expect(route.lastQuery.isIncluded("cat")).toBe(false);
+     });
+ 
+     it("does not go before the first page", async () => {
+@@ -445,6 +457,19 @@ describe("createSearchRoute", () => {
+         expect(showFullscreenPost).not.toHaveBeenCalled();
+     });
+ 
++    it("does not open a direct post viewer when the response has no visible posts", async () => {
++        const { route, showFullscreenPost } = makeRoute({
++            viewingSinglePost: true,
++            totalCount: 1,
++            results: [],
++        });
++        await route.onEnter(
++            mockRoute("search", { page: "1", query: "id:1234" }),
++            mockRoute("view-post"),
++        );
++        expect(showFullscreenPost).not.toHaveBeenCalled();
++    });
++
+     it("opens the fullscreen viewer when arriving from a single post with results", async () => {
+         const { route, showFullscreenPost } = makeRoute({
+             viewingSinglePost: true,
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index 0973895..5add9a1 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -7,6 +7,7 @@ import type {
+ } from "vue-router";
+ import { useIsMobile } from "./composable";
+ import { POSTS_PER_PAGE } from "./config";
++import { postAllowed } from "./content-policy";
+ import {
+     applySearchFilter,
+     type PostSearchFilter,
+@@ -77,6 +78,8 @@ type SearchRouteContext = {
+ };
+ 
+ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
++    let cachedExclusions: string | null = null;
++    let searchGeneration = 0;
+     const state = reactive({
+         page: 1,
+         query: new SearchQuery(),
+@@ -88,21 +91,24 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         totalPostCount: 0,
+     });
+ 
+-    function addQueryToHistory() {
+-        if (state.query.isEmpty() || state.query.equals(state.lastQuery)) {
++    function addQueryToHistory(query: SearchQuery) {
++        if (query.isEmpty() || query.equals(state.lastQuery)) {
+             return;
+         }
+ 
+         ctx.addToSearchHistory([
+             {
+                 date: new Date(),
+-                query: state.query.copy(),
++                query: query.copy(),
+             },
+         ]);
+     }
+ 
+     function postsForCurrentPage(): Post[] | undefined {
+-        return ctx.cache.posts.get(state.page);
++        const exclusions = ctx.blacklist();
++        return ctx.cache.posts
++            .get(state.page)
++            ?.filter((post) => postAllowed(post, exclusions));
+     }
+ 
+     function maxPage(): number {
+@@ -134,36 +140,59 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         page?: number;
+         force?: boolean;
+     }): Promise<void> {
++        const generation = ++searchGeneration;
+         state.isFetching = true;
+         const targetPage = page ?? state.page;
+         const sameQuery = query.equals(state.lastQuery);
+-
+-        // Don't refetch posts we already have
+-        if (!force && sameQuery && ctx.cache.posts.has(targetPage)) {
+-            state.isFetching = false;
+-            state.page = targetPage;
+-            return;
+-        }
+-
+-        const queryTags = query.toJSONSimple();
+-        queryTags.exclude = queryTags.exclude.concat(
+-            ctx.blacklist().map((t) => t.name),
+-        );
+-
+         const doSearch = async () => {
++            if (generation !== searchGeneration) return;
++            const exclusions = ctx.blacklist();
++            const exclusionsKey = exclusions
++                .map((tag) => tag.name)
++                .sort()
++                .join("\n");
++            if (
++                cachedExclusions !== null &&
++                cachedExclusions !== exclusionsKey
++            ) {
++                ctx.cache.posts = new Map();
++            }
++            cachedExclusions = exclusionsKey;
++            if (!force && sameQuery && ctx.cache.posts.has(targetPage)) {
++                state.isFetching = false;
++                state.page = targetPage;
++                return;
++            }
++            const queryTags = query.toJSONSimple();
++            queryTags.exclude = queryTags.exclude.concat(
++                exclusions.map((tag) => tag.name),
++            );
+             let posts: PostListResponse;
+ 
+             try {
+                 posts = await ctx.searchPosts(queryTags, targetPage);
+             } catch (e) {
++                if (generation !== searchGeneration) return;
+                 ctx.setToast(
+-                    typeof e === "string" ? e : `Something went wrong: ${e}`,
++                    typeof e === "string" ? e : "Something went wrong",
+                     "error",
+                 );
+                 state.isFetching = false;
+                 return;
+             }
+ 
++            if (generation !== searchGeneration) return;
++
++            if (
++                ctx
++                    .blacklist()
++                    .map((tag) => tag.name)
++                    .sort()
++                    .join("\n") !== exclusionsKey
++            ) {
++                return search({ query, page: targetPage, force: true });
++            }
++
+             state.didSearch = true;
+             state.isFetching = false;
+ 
+@@ -186,7 +215,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+                 ctx.saveSettings();
+             }
+ 
+-            addQueryToHistory();
++            addQueryToHistory(query);
+             state.lastQuery = query.copy();
+         };
+ 
+@@ -245,6 +274,8 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+     }
+ 
+     function reset() {
++        searchGeneration++;
++        cachedExclusions = null;
+         state.page = 1;
+         state.query = new SearchQuery();
+         state.lastQuery = new SearchQuery();
+@@ -294,7 +325,10 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+             });
+             state.lastRoute = to;
+ 
+-            if (ctx.viewingSinglePost() && state.totalPostCount > 0) {
++            if (
++                ctx.viewingSinglePost() &&
++                (postsForCurrentPage()?.length ?? 0) > 0
++            ) {
+                 ctx.showFullscreenPost();
+             }
+         } finally {
+-- 
+2.47.3
+

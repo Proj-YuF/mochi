@@ -1,0 +1,1829 @@
+From df9dc06fe7e03102336edcb2b36fac103aa6b3d5 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:21:42 -0500
+Subject: [PATCH] [M3] Add Material Web and theme build foundation
+
+---
+ build_prod.sh                                 |  16 +
+ client/Dockerfile                             |   2 +
+ client/env.d.ts                               |  10 +-
+ client/index.html                             |   6 +-
+ client/package.json                           |   9 +-
+ ...rial__material-color-utilities@0.4.0.patch | 130 ++++
+ client/pnpm-lock.yaml                         | 576 +++++++++++++-----
+ client/pnpm-workspace.yaml                    |   2 +
+ client/public/theme-boot.js                   |  39 ++
+ client/src/main.test.ts                       |  18 +-
+ client/src/main.ts                            |   6 +
+ client/tools/generate-css.ts                  | 127 ++++
+ client/tools/theme-css-plugin.ts              |  25 +
+ client/tools/verify-theme-boot.mjs            | 183 ++++++
+ client/tsconfig.app.json                      |   2 -
+ client/tsconfig.node.json                     |   4 +-
+ client/vite.config.ts                         |  22 +-
+ client/vitest.config.ts                       |  18 +-
+ 18 files changed, 1010 insertions(+), 185 deletions(-)
+ create mode 100644 client/patches/@material__material-color-utilities@0.4.0.patch
+ create mode 100644 client/public/theme-boot.js
+ create mode 100644 client/tools/generate-css.ts
+ create mode 100644 client/tools/theme-css-plugin.ts
+ create mode 100644 client/tools/verify-theme-boot.mjs
+
+diff --git a/build_prod.sh b/build_prod.sh
+index e54f29a..a4852ab 100755
+--- a/build_prod.sh
++++ b/build_prod.sh
+@@ -19,6 +19,22 @@ COMMIT=$(git rev-parse --short HEAD)
+ FRONTEND_BUILD_ID=$(git rev-parse HEAD)
+ DATE=$(date +%Y-%m-%d)
+ 
++# The composed tree builds this archive from the pinned Material Web source.
++# Stage only the package archive into Docker's client context; the source
++# checkout remains outside the image context and is never copied into client/.
++material_archive="../material-web.tgz"
++client_archive="client/material-web.tgz"
++if [ ! -s "$material_archive" ]; then
++    echo "Expected the composed Material Web package at $material_archive; run scripts/compose.sh first" >&2
++    exit 1
++fi
++if [ -e "$client_archive" ]; then
++    echo "Refusing to overwrite existing Docker context file: $client_archive" >&2
++    exit 1
++fi
++cp "$material_archive" "$client_archive"
++trap 'rm -f "$client_archive"' EXIT
++
+ echo ">>> building valkey image"
+ docker build --quiet -t $VALKEY_IMG valkey/
+ 
+diff --git a/client/Dockerfile b/client/Dockerfile
+index c83ad5a..c31a4c8 100644
+--- a/client/Dockerfile
++++ b/client/Dockerfile
+@@ -7,6 +7,8 @@ USER node
+ WORKDIR /app
+ 
+ COPY --chown=node package.json pnpm-lock.yaml pnpm-workspace.yaml ./
++COPY --chown=node patches ./patches
++COPY --chown=node material-web.tgz /material-web.tgz
+ RUN pnpm install --frozen-lockfile
+ 
+ COPY --chown=node . .
+diff --git a/client/env.d.ts b/client/env.d.ts
+index b1403eb..0da1142 100644
+--- a/client/env.d.ts
++++ b/client/env.d.ts
+@@ -1,5 +1,8 @@
+ /// <reference types="vite/client" />
+ 
++// Generated at build time by tools/theme-css-plugin.ts.
++declare module "virtual:mochi-theme.css";
++
+ type TagType =
+     | "tag"
+     | "artist"
+@@ -51,8 +54,11 @@ type Post = {
+ 
+ // Favorited posts may have a stale schema since they are stored as a snapshot
+ // of whatever the API returned at that point in time.
+-type FavoritePost = Omit<Post, "samplevid_url" | "samplevid_width" | "samplevid_height"> & {
++type FavoritePost = Omit<
++    Post,
++    "samplevid_url" | "samplevid_width" | "samplevid_height"
++> & {
+     samplevid_url?: string;
+     samplevid_width?: number;
+     samplevid_height?: number;
+-}
++};
+diff --git a/client/index.html b/client/index.html
+index 5a07999..ced8cec 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -11,7 +11,7 @@
+         <meta charset="UTF-8" />
+         <meta
+             name="viewport"
+-            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content, maximum-scale=1.0, user-scalable=no"
++            content="width=device-width, initial-scale=1.0, viewport-fit=cover, interactive-widget=resizes-content"
+         />
+         <meta
+             name="description"
+@@ -21,7 +21,9 @@
+             name="keywords"
+             content="gelbooru,image,imageboard,viewer,scroller,gallery,search,anime,ecchi,nsfw,r34,open-source"
+         />
+-        <meta name="color-scheme" content="dark" />
++        <meta name="color-scheme" content="light dark" />
++        <!-- Restore local theme tokens before the stylesheet is painted. -->
++        <script src="/theme-boot.js"></script>
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
+diff --git a/client/package.json b/client/package.json
+index e8243b3..90761b0 100644
+--- a/client/package.json
++++ b/client/package.json
+@@ -7,7 +7,8 @@
+         "dev": "vite",
+         "build": "run-p type-check \"build-only {@}\" --",
+         "preview": "vite preview",
+-        "build-only": "vite build",
++        "build-only": "vite build && pnpm verify:theme-boot",
++        "verify:theme-boot": "node tools/verify-theme-boot.mjs",
+         "type-check": "run-p type-check:app type-check:node --",
+         "type-check:app": "vue-tsc --noEmit -p tsconfig.app.json --incremental",
+         "type-check:node": "vue-tsc --noEmit -p tsconfig.node.json --incremental",
+@@ -18,6 +19,8 @@
+     "dependencies": {
+         "@csstools/normalize.css": "12.1.1",
+         "@date-fns/tz": "1.5.0",
++        "@material/material-color-utilities": "0.4.0",
++        "@material/web": "file:../../material-web.tgz",
+         "panzoom": "9.4.4",
+         "vanilla-swipe": "2.4.1",
+         "vue": "3.5.47",
+@@ -25,20 +28,20 @@
+     },
+     "devDependencies": {
+         "@biomejs/biome": "2.6.11",
+-        "@iconify-json/bi": "^1.2.7",
+         "@tsconfig/node26": "26.0.2",
+         "@types/node": "26.6.12",
+         "@vitejs/plugin-vue": "6.1.1",
+         "@vitejs/plugin-vue-jsx": "5.1.7",
+         "@vue/test-utils": "^2.6.0",
+         "@vue/tsconfig": "0.9.1",
++        "esbuild": "0.28.1",
+         "jsdom": "^31.3.0",
+         "npm-run-all2": "9.1.0",
+         "prettier": "3.10.3",
+         "sass-embedded": "1.109.0",
+         "typescript": "6.0.3",
+-        "unplugin-icons": "^24.0.1",
+         "vite": "8.4.4",
++        "vite-plugin-standard-css-modules": "0.3.0",
+         "vite-plugin-vue-devtools": "8.2.1",
+         "vitest": "^5.1.2",
+         "vue-component-type-helpers": "^3.4.2",
+diff --git a/client/patches/@material__material-color-utilities@0.4.0.patch b/client/patches/@material__material-color-utilities@0.4.0.patch
+new file mode 100644
+index 0000000..e6b6837
+--- /dev/null
++++ b/client/patches/@material__material-color-utilities@0.4.0.patch
+@@ -0,0 +1,130 @@
++diff --git a/dynamiccolor/color_spec_2025.js b/dynamiccolor/color_spec_2025.js
++index 8bef961c7c6127c028b98ee3305270be5247a0c2..271597946422c58b91a54c1e1a748d30350ac015 100644
++--- a/dynamiccolor/color_spec_2025.js
+++++ b/dynamiccolor/color_spec_2025.js
++@@ -18,7 +18,7 @@ import { Hct } from '../hct/hct.js';
++ import * as math from '../utils/math_utils.js';
++ import { ColorSpecDelegateImpl2021 } from './color_spec_2021.js';
++ import { ContrastCurve } from './contrast_curve.js';
++-import { DynamicColor, extendSpecVersion } from './dynamic_color';
+++import { DynamicColor, extendSpecVersion } from './dynamic_color.js';
++ import { ToneDeltaPair } from './tone_delta_pair.js';
++ import { Variant } from './variant.js';
++ /**
++diff --git a/scheme/scheme_content.js b/scheme/scheme_content.js
++index e06c67bc68883b4a5210dc4241544ed79dec905c..29d62f7514f53d30402ee2c002801d90a2938e2f 100644
++--- a/scheme/scheme_content.js
+++++ b/scheme/scheme_content.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A scheme that places the source color in `Scheme.primaryContainer`.
++diff --git a/scheme/scheme_expressive.js b/scheme/scheme_expressive.js
++index 43d05c6a9989566f2f300e8bf01fa4f1a8e120f0..baf7ca348f18ddc82e8d1f4df26161b70fbb578d 100644
++--- a/scheme/scheme_expressive.js
+++++ b/scheme/scheme_expressive.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A Dynamic Color theme that is intentionally detached from the source color.
++diff --git a/scheme/scheme_fidelity.js b/scheme/scheme_fidelity.js
++index a7461cdd4b49a49e642cd1060fba95ea1b6c7a1e..602d1eec140103f4f9501d9a84238eece61416f9 100644
++--- a/scheme/scheme_fidelity.js
+++++ b/scheme/scheme_fidelity.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A scheme that places the source color in `Scheme.primaryContainer`.
++diff --git a/scheme/scheme_fruit_salad.js b/scheme/scheme_fruit_salad.js
++index 87443afa8bb09d9c6f67be12fde55b7db9b9f37a..aeaff555801de637d3b8005eed30718d88c362df 100644
++--- a/scheme/scheme_fruit_salad.js
+++++ b/scheme/scheme_fruit_salad.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A playful theme - the source color's hue does not appear in the theme.
++diff --git a/scheme/scheme_monochrome.js b/scheme/scheme_monochrome.js
++index 30ad712ad104e397788ff3d8e11ea28ca00c0533..d18d656c4f98bbd4a1340feeaeff390f9a8b83fc 100644
++--- a/scheme/scheme_monochrome.js
+++++ b/scheme/scheme_monochrome.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /** A Dynamic Color theme that is grayscale. */
++ export class SchemeMonochrome extends DynamicScheme {
++diff --git a/scheme/scheme_neutral.js b/scheme/scheme_neutral.js
++index 0d03a5e0f0200feb471860b48d5243dd5da5429d..e4cffaaa9d66bd056fded64bfb0ce43341789c66 100644
++--- a/scheme/scheme_neutral.js
+++++ b/scheme/scheme_neutral.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /** A Dynamic Color theme that is near grayscale. */
++ export class SchemeNeutral extends DynamicScheme {
++diff --git a/scheme/scheme_rainbow.js b/scheme/scheme_rainbow.js
++index 65e6d3fd934ed07a2e6efdf6c552c306873d26e2..f80be9ae6da0d181c18a064ca4c645835abf9f86 100644
++--- a/scheme/scheme_rainbow.js
+++++ b/scheme/scheme_rainbow.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A playful theme - the source color's hue does not appear in the theme.
++diff --git a/scheme/scheme_tonal_spot.js b/scheme/scheme_tonal_spot.js
++index 6c506c3c23279e5842757b991cd066ef266fceea..c48f498c41e0cde98f34c3d7394a75ef1bf764cd 100644
++--- a/scheme/scheme_tonal_spot.js
+++++ b/scheme/scheme_tonal_spot.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A Dynamic Color theme with low to medium colorfulness and a Tertiary
++diff --git a/scheme/scheme_vibrant.js b/scheme/scheme_vibrant.js
++index cba1172e7d7ccae62d03e635c38063153bc5a61a..3a37230ad4b589c7d3071dbb093335eab0d71f4c 100644
++--- a/scheme/scheme_vibrant.js
+++++ b/scheme/scheme_vibrant.js
++@@ -14,7 +14,7 @@
++  * See the License for the specific language governing permissions and
++  * limitations under the License.
++  */
++-import { DynamicScheme } from '../dynamiccolor/dynamic_scheme';
+++import { DynamicScheme } from '../dynamiccolor/dynamic_scheme.js';
++ import { Variant } from '../dynamiccolor/variant.js';
++ /**
++  * A Dynamic Color theme that maxes out colorfulness at each position in the
+diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
+index bc94a66..9fd12b5 100644
+--- a/client/pnpm-lock.yaml
++++ b/client/pnpm-lock.yaml
+@@ -181,6 +181,9 @@ settings:
+   autoInstallPeers: true
+   excludeLinksFromLockfile: false
+ 
++patchedDependencies:
++  '@material/material-color-utilities@0.4.0': b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378
++
+ importers:
+ 
+   .:
+@@ -191,6 +194,12 @@ importers:
+       '@date-fns/tz':
+         specifier: 1.5.0
+         version: 1.5.0
++      '@material/material-color-utilities':
++        specifier: 0.4.0
++        version: 0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)
++      '@material/web':
++        specifier: file:../../material-web.tgz
++        version: file:../../material-web.tgz
+       panzoom:
+         specifier: 9.4.4
+         version: 9.4.4
+@@ -202,14 +211,11 @@ importers:
+         version: 3.5.47(typescript@6.0.3)
+       vue-router:
+         specifier: 5.7.2
+-        version: 5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
++        version: 5.7.2(@vue/compiler-sfc@3.5.47)(esbuild@0.28.1)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+     devDependencies:
+       '@biomejs/biome':
+         specifier: 2.6.11
+         version: 2.6.11
+-      '@iconify-json/bi':
+-        specifier: ^1.2.7
+-        version: 1.2.7
+       '@tsconfig/node26':
+         specifier: 26.0.2
+         version: 26.0.2
+@@ -218,16 +224,19 @@ importers:
+         version: 26.6.12
+       '@vitejs/plugin-vue':
+         specifier: 6.1.1
+-        version: 6.1.1(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
++        version: 6.1.1(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+       '@vitejs/plugin-vue-jsx':
+         specifier: 5.1.7
+-        version: 5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
++        version: 5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+       '@vue/test-utils':
+         specifier: ^2.6.0
+         version: 2.6.0(@vue/compiler-dom@3.5.47)(@vue/server-renderer@3.5.47)(vue@3.5.47(typescript@6.0.3))
+       '@vue/tsconfig':
+         specifier: 0.9.1
+         version: 0.9.1(typescript@6.0.3)(vue@3.5.47(typescript@6.0.3))
++      esbuild:
++        specifier: 0.28.1
++        version: 0.28.1
+       jsdom:
+         specifier: ^31.3.0
+         version: 31.3.0
+@@ -243,18 +252,18 @@ importers:
+       typescript:
+         specifier: 6.0.3
+         version: 6.0.3
+-      unplugin-icons:
+-        specifier: ^24.0.1
+-        version: 24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+       vite:
+         specifier: 8.4.4
+-        version: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++        version: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite-plugin-standard-css-modules:
++        specifier: 0.3.0
++        version: 0.3.0(lit@3.3.3)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+       vite-plugin-vue-devtools:
+         specifier: 8.2.1
+-        version: 8.2.1(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
++        version: 8.2.1(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+       vitest:
+         specifier: ^5.1.2
+-        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++        version: 5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+       vue-component-type-helpers:
+         specifier: ^3.4.2
+         version: 3.4.2
+@@ -264,12 +273,6 @@ importers:
+ 
+ packages:
+ 
+-  '@antfu/install-pkg@1.1.0':
+-    resolution: {integrity: sha512-MGQsmw10ZyI+EJo45CdSER4zEb+p31LpDAFp2Z3gkSd1yqVZGi0Ebx++YTEMonJy4oChEMLsxZ64j8FH6sSqtQ==}
+-
+-  '@antfu/install-pkg@2.1.0':
+-    resolution: {integrity: sha512-sdg9NxU3zR4Mnawfbc/x6GB5Wf17WYud5qOuEuxXjaKpYpMkISSJEjItGebXJ2bQ4DIcly4NYH23mtkGJjvKUw==}
+-
+   '@babel/code-frame@7.29.20':
+     resolution: {integrity: sha512-ftjFDL2cqMzvvK/x59SijatQjZM4E3T3bPdE7SyLerjEKvoVwQ6KZHGNqadPM75GWCIWNf6oH5HhF+0zP1bVIA==}
+     engines: {node: '>=6.9.0'}
+@@ -556,6 +559,162 @@ packages:
+   '@date-fns/tz@1.5.0':
+     resolution: {integrity: sha512-lwYN/vDPeNRULcepoE/LO2Pgx+7/RV+S9ARfbc9lr2DtGkOD7pAiruHvbR1RX3Qyf6ja47EWJDMsNK5vK08DJg==}
+ 
++  '@esbuild/aix-ppc64@0.28.1':
++    resolution: {integrity: sha512-Svl7tq8k/08+p6CXPpRjQ1fKX+1odH/BQbb48fV6fj3CWHhsoIOoY87w1oHXm0qEpkIK3ZfVgp0hed3XBXzXMQ==}
++    engines: {node: '>=18'}
++    cpu: [ppc64]
++    os: [aix]
++
++  '@esbuild/android-arm64@0.28.1':
++    resolution: {integrity: sha512-34EGEbCIAgosYz6goLcopX6Mo7NyGv9tfwEM2/7Ce2VcVRk568iSvniGWcUXIy7wEDR1wzolcxcriFVrWYcwBg==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [android]
++
++  '@esbuild/android-arm@0.28.1':
++    resolution: {integrity: sha512-0k2F129Xdio1TdJfzJ8sy1Q47vUD2NnwdhiAf7drUN1EBTfPf4hsFCtmMgu/6m8JSzsBrlmVjudMBQqOfG8usQ==}
++    engines: {node: '>=18'}
++    cpu: [arm]
++    os: [android]
++
++  '@esbuild/android-x64@0.28.1':
++    resolution: {integrity: sha512-dbwY7ltSMDWsRatcRpCnES4F+im88OCUgGZjy52shC7GqHRE/cYlxNbB4Z4UpJswpcc4Qxd2oE/ufM0p61IKng==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [android]
++
++  '@esbuild/darwin-arm64@0.28.1':
++    resolution: {integrity: sha512-TZbWkQY7kvTAXbXUT7uVACR5cMHsDiSz9z7ZKAX/RTq/WJEk3QyRr0wZpNhBDX+/0CtdqUIJlOiodQcta6tY3Q==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [darwin]
++
++  '@esbuild/darwin-x64@0.28.1':
++    resolution: {integrity: sha512-zfdzgK9ACBNZLI/CyHTOx81SyNbM6YXn7rxSgX97VjyiPl9W1i4Ka4fgKECEoFCKGpvBj5qArWIGgQjOwkgskQ==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [darwin]
++
++  '@esbuild/freebsd-arm64@0.28.1':
++    resolution: {integrity: sha512-wG2EA8ENdEI0qhkSZMjfqrdY+ziCYCPMmtZjjIwOmXFjmyzEHn+UUxk5of+SYsjtfs3VpnlC7QLzSI5hY/rOAw==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [freebsd]
++
++  '@esbuild/freebsd-x64@0.28.1':
++    resolution: {integrity: sha512-i7dZ9vQgnvSCzi/rYCXNgtF/U+eKZNJBzu3eTQbRgHnM7tNSizLOkRFAl3qzVc/Op/u5YkHHa4pf/3DOYHthLQ==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [freebsd]
++
++  '@esbuild/linux-arm64@0.28.1':
++    resolution: {integrity: sha512-yHs+0uc8+nvEAfAfxrWQKK5peSNzBc4PegcMO0EJ2hT71uA7vB8Ihg2e77R2P7SG5uYjPbHlLLmve4LLLRCf0g==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [linux]
++
++  '@esbuild/linux-arm@0.28.1':
++    resolution: {integrity: sha512-qVXBOHQS+d5Y722GwJzJUtOLlX7km3CraOaGormF1pDtPd2C/l1SHRPgjLunLGe51Sh5YYWKMFDyV4SxgMQYTQ==}
++    engines: {node: '>=18'}
++    cpu: [arm]
++    os: [linux]
++
++  '@esbuild/linux-ia32@0.28.1':
++    resolution: {integrity: sha512-d1z4ZuP0ajrfz/FhGT4vv278rX8KnPPJx8i5+AtK7TYbx9Le9F1hyzurZpkEyjkGa9dUGhQow4C1NmeGvqxN2w==}
++    engines: {node: '>=18'}
++    cpu: [ia32]
++    os: [linux]
++
++  '@esbuild/linux-loong64@0.28.1':
++    resolution: {integrity: sha512-M5sRjUVZrkm1OAPR3dlOYzNmN+loZKGVi1VUQGrwuqLcbR6qeAz+famMhjASeH3YVKvZz+zT1jlh/keC3Rj/lg==}
++    engines: {node: '>=18'}
++    cpu: [loong64]
++    os: [linux]
++
++  '@esbuild/linux-mips64el@0.28.1':
++    resolution: {integrity: sha512-mRObBZeHh2OxcBFPWE/FjylkRgZdYuiTR3vaTozquCGOH14iP9oN4x4Ge81CoIDYQrXmIxpFumJBu5MtZpnQJQ==}
++    engines: {node: '>=18'}
++    cpu: [mips64el]
++    os: [linux]
++
++  '@esbuild/linux-ppc64@0.28.1':
++    resolution: {integrity: sha512-slScBsMAb3GFDcdrCgLwZtPYRoH2H/youv10QiZyRjmsP48fznoveWytSgCI/R0ZcUgpc0ZhIUEx6LHts8yrfQ==}
++    engines: {node: '>=18'}
++    cpu: [ppc64]
++    os: [linux]
++
++  '@esbuild/linux-riscv64@0.28.1':
++    resolution: {integrity: sha512-kw0owk1o0GFETUJyW0jc0G4Yzs0BHZn0JDZ8JRT088vjJYX777BAs1fDGxAC+q831qOs2DTC96mNsG2opdfyyQ==}
++    engines: {node: '>=18'}
++    cpu: [riscv64]
++    os: [linux]
++
++  '@esbuild/linux-s390x@0.28.1':
++    resolution: {integrity: sha512-/lAIjX8aYFRByhh6L5rYtPEDRqa9de/4V/juOXcta5frjvzXO4/sqEtyytse0g3zZFuWu5cDN0MkLz2qRDD2Ag==}
++    engines: {node: '>=18'}
++    cpu: [s390x]
++    os: [linux]
++
++  '@esbuild/linux-x64@0.28.1':
++    resolution: {integrity: sha512-u/anNYF2mmVOEDwLtnQ1wOr3EZ9sTNGLWrsYGYwHWzGA3Si84IOkHXlbWTD1NB+9/1lcnweYKO54uhxZydNzfA==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [linux]
++
++  '@esbuild/netbsd-arm64@0.28.1':
++    resolution: {integrity: sha512-oks0DYbLwWMmaakTsCb+zL4E+aHRVLom9IJZOAthMQEPiQmydXHkziYEsGYRx0uNV/IjEKGAV941JzH02pflqw==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [netbsd]
++
++  '@esbuild/netbsd-x64@0.28.1':
++    resolution: {integrity: sha512-aeL6lAnN89Hz43Mlh1G8ARasbuoYvSITDEx0tHh5b7jJnHcssqgjy9Yx430GDpmCa6OyrKoS0aNRjKundRizGg==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [netbsd]
++
++  '@esbuild/openbsd-arm64@0.28.1':
++    resolution: {integrity: sha512-MEFJe5C3R8pwXdZ5Y21oo6m7ePiS0d9pWucn99O/wvyJZChoIQKrQDxKrGeW8F5+T0okTHesAmDeiHDTIq0V/Q==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [openbsd]
++
++  '@esbuild/openbsd-x64@0.28.1':
++    resolution: {integrity: sha512-i/ZLIOafE0Z8cI/XANJAixoJL/uRAoS2xOA3rb0xN+KK0K177cMAsQYkzHtBrtMXAKuAc7HGgcWiZ/sRC1Nxgw==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [openbsd]
++
++  '@esbuild/openharmony-arm64@0.28.1':
++    resolution: {integrity: sha512-ge+Z7EXFNt2BO1oAMsVpiQ8EwndV9i1xXerAeTIK7AtPs3bKFXQM7nlRxDSIUIMeueR1CNXxqztLzdNeReKBJg==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [openharmony]
++
++  '@esbuild/sunos-x64@0.28.1':
++    resolution: {integrity: sha512-BEjgtECkL3vY+SaSQ6nzVfiALUeFxpawyp8Jmf5PtYhf1Ug40N1h/hxlhts+f1FvSvarEigdxS3BlSMI2PJLcQ==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [sunos]
++
++  '@esbuild/win32-arm64@0.28.1':
++    resolution: {integrity: sha512-lCv9eK/H6ZJWbE7bh2nw54CZ9M2nupBxJcTsdk/QQnWkdSjKGuxmmH8/GWrlT1eMmZfn4dGcCjRte397WqfQXA==}
++    engines: {node: '>=18'}
++    cpu: [arm64]
++    os: [win32]
++
++  '@esbuild/win32-ia32@0.28.1':
++    resolution: {integrity: sha512-zvb/mB2bSCoJOpoCBgYKKpX6YM6mJBlBUVUtVj41DlZJVEB6/0CKlRYxP5wWl1C1ILiCoAU5wZZ4q1P3qeS6Eg==}
++    engines: {node: '>=18'}
++    cpu: [ia32]
++    os: [win32]
++
++  '@esbuild/win32-x64@0.28.1':
++    resolution: {integrity: sha512-bm4Mowrv+GXMlpWX++EcXw/iLyd1o3+bJkC2DkWXYVvgZCqD/bSj9ctZeAMC3cIxgjRVR2Dufaiu4YPxr5gW1A==}
++    engines: {node: '>=18'}
++    cpu: [x64]
++    os: [win32]
++
+   '@exodus/bytes@1.16.0':
+     resolution: {integrity: sha512-IcpW84uEn3N7ETtNZMlxKhfl6Pec8rUNGOTBtWbK1FKhJxIFAptZyVrvVRVBimAJxJCgc3PxepxkdWWG4DVzfA==}
+     engines: {node: ^20.19.0 || ^22.12.0 || >=24.0.0}
+@@ -565,15 +724,6 @@ packages:
+       '@noble/hashes':
+         optional: true
+ 
+-  '@iconify-json/bi@1.2.7':
+-    resolution: {integrity: sha512-IPz8WNxmLkH1I9msl+0Q4OnmjjvP4uU0Z61a4i4sqonB6vKSbMGUWuGn8/YuuszlReVj8rf+3gNv5JU8Xoljyg==}
+-
+-  '@iconify/types@2.0.0':
+-    resolution: {integrity: sha512-+wluvCrRhXrhyOmRDJ3q8mux9JkKy5SJ/v8ol2tu4FVjyYvtEzkc/3pK15ET6RKg4b4w4BmTk1+gsCUhf21Ykg==}
+-
+-  '@iconify/utils@3.1.7':
+-    resolution: {integrity: sha512-JZHlwdID+dy+lTgbYC8NEC4zeugqeYsc6jewvzb4c58kHauJn+X7rNwQjxz5p2qSjqaEeQoLkCIQ9v/H4PK0/w==}
+-
+   '@jridgewell/gen-mapping@0.3.13':
+     resolution: {integrity: sha512-2kkt/7niJ6MgEPxF0bYdQ6etZaA+fQvDcLKckhy1yIQOzaoKjBBjSj63/aLVjYE3qhRt5dvM+uUyfCg6UKCBbA==}
+ 
+@@ -593,6 +743,22 @@ packages:
+   '@jridgewell/trace-mapping@0.3.31':
+     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+ 
++  '@lit-labs/ssr-dom-shim@1.6.0':
++    resolution: {integrity: sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==}
++
++  '@lit/context@1.1.6':
++    resolution: {integrity: sha512-M26qDE6UkQbZA2mQ3RjJ3Gzd8TxP+/0obMgE5HfkfLhEEyYE3Bui4A5XHiGPjy0MUGAyxB3QgVuw2ciS0kHn6A==}
++
++  '@lit/reactive-element@2.1.2':
++    resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
++
++  '@material/material-color-utilities@0.4.0':
++    resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
++
++  '@material/web@file:../../material-web.tgz':
++    resolution: {integrity: sha512-+DZy/SuePnwvkVyv61fTnrZgCnPc3XzdL1Oy2eJx4lIIH0F1OAf9tPMoQDkIGAkbDeUeQoXLVhI76sOSi7LXUg==, tarball: file:../../material-web.tgz}
++    version: 2.5.0
++
+   '@one-ini/wasm@0.2.1':
+     resolution: {integrity: sha512-TUqERXGNTifZ9y2g3wPxQrw3HpHv/02DsW3D90T9x0hhonrL1ZqpSmNrU2XkoIq0fP1N6gZfVQzy2Fw1ZvGBNg==}
+ 
+@@ -803,6 +969,9 @@ packages:
+   '@types/node@26.6.12':
+     resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
+ 
++  '@types/trusted-types@2.0.7':
++    resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
++
+   '@vitejs/plugin-vue-jsx@5.1.7':
+     resolution: {integrity: sha512-XbIc/xT2tAwTAf3RuZ4f5hxgR1fwfNncVleaFds0xtPqUqy9HNMW+diLa/IoB7pLMYiImvrPxUGaiN4/voQDfg==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+@@ -1145,6 +1314,11 @@ packages:
+   es-module-lexer@2.3.2:
+     resolution: {integrity: sha512-poHGpORABojJJucnV9KbOavETW8lBVnphkW77ER5/BQ5Fz7oXSoCNek7IH3vR5nRjdsEz926ibFYX8KtLQmdyw==}
+ 
++  esbuild@0.28.1:
++    resolution: {integrity: sha512-HrJrvZv5ayxBzPfwphOoNzkzOIIlifzk0KJrGK2c8R4+LKpMtpYLQeUdjnwjWv/LZlkH2laZk+4w78pi99D4Vw==}
++    engines: {node: '>=18'}
++    hasBin: true
++
+   escalade@3.2.0:
+     resolution: {integrity: sha512-WUj2qlxaQtO4g6Pq5c29GTcWGDyd8itL8zTlipgECz3JesAiiOKotd8JU6otB3PACgG6xkJUyVhboMS+bje/jA==}
+     engines: {node: '>=6'}
+@@ -1199,9 +1373,6 @@ packages:
+   immutable@5.1.9:
+     resolution: {integrity: sha512-m8nVez3rwrgmWxtLMt1ZYXB2Lv7OKYn/disyxAlSDYAlKSlFoPPfIAmAM/M5xqL4m4C/wAPw7S2/CNaUii1Hxg==}
+ 
+-  import-meta-resolve@4.2.0:
+-    resolution: {integrity: sha512-Iqv2fzaTQN28s/FwZAoFq0ZSs/7hMAHJVX+w8PZl3cY19Pxk6jFFalxQoIfW2826i/fDLXv8IiEZRIT0lDuWcg==}
+-
+   ini@1.3.8:
+     resolution: {integrity: sha512-JV/yugV2uzW5iMRSiZAyDtQd+nxtUnjeLt0acNdw98kKLrvuRVyB80tsREOE7yvGVgalhZ6RNXCmEHkUKBKxew==}
+ 
+@@ -1361,6 +1532,15 @@ packages:
+     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
+     engines: {node: '>= 12.0.0'}
+ 
++  lit-element@4.2.2:
++    resolution: {integrity: sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==}
++
++  lit-html@3.3.3:
++    resolution: {integrity: sha512-el8M6jK2o3RXBnrSHX3ZKrsN8zEV63pSExTO1wYJz7QndGYZ8353e2a5PPX+qHe2aGayfnchQmkAojaWAREOIA==}
++
++  lit@3.3.3:
++    resolution: {integrity: sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==}
++
+   local-pkg@1.2.1:
+     resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
+     engines: {node: '>=14'}
+@@ -1468,9 +1648,6 @@ packages:
+     resolution: {integrity: sha512-++Zlftm0kVLPmzC06t6epuWmcRMDbI4z5P3NNX979WA/k23+NtSOynEGzsVfZwguKw2mi5umVgnBlJQMwRz4Pg==}
+     engines: {node: '>=20'}
+ 
+-  package-manager-detector@1.9.0:
+-    resolution: {integrity: sha512-zAMfbta9nPA8AKkA4WdmNAT8R8s6Dk0/xwPsqNnRidMFcLo1YkLuPDTgs2f64XdzS8vbLNnoJ+uUIkgbz7oRHA==}
+-
+   panzoom@9.4.4:
+     resolution: {integrity: sha512-r1KfkNZvsBw59IPq7Yy+GWZnZE1YCG/t7aG6caSkij/TBqdxTzmxNTm/lHf3h6qlVMFisIGIO+lgS2Ym23PIoA==}
+ 
+@@ -1565,6 +1742,9 @@ packages:
+   rxjs@7.8.2:
+     resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
+ 
++  safevalues@1.2.0:
++    resolution: {integrity: sha512-zIsuhjYvJCjfsfjoim2ab6gLKFYAnTiDSJGh0cC3T44L/4kNLL90hBG2BzrXPrHA3f8Ms8FSJ1mljKH5dVR1cw==}
++
+   sass-embedded-all-unknown@1.109.0:
+     resolution: {integrity: sha512-lpxxGJcMLdWBPDS2nsQnq1fM3SB//hvKfCIz+EvHh9vSOURbGc0QjF3wAlz+/PwcjFG5IaE1agh6bnzToflr3Q==}
+     cpu: ['!arm', '!arm64', '!riscv64', '!x64']
+@@ -1791,63 +1971,10 @@ packages:
+     resolution: {integrity: sha512-mZ8eZekRw1Cv94xAigmXNwZJqvLz8VSt4w61TYkf61twqjTMog818vNzOIbnnuUeyWE5VrKQHG3607WVwRHEGQ==}
+     engines: {node: '>=22.19.0'}
+ 
+-  unplugin-icons@24.0.1:
+-    resolution: {integrity: sha512-ytmJ1odUqKQ0ED2EdwfQ+wTRsKrqZZczrHbMTZnu+0pD6+2Qwea5R2vGVnsiDEbCYARu9wsKoppgSNoK3Dg2SQ==}
+-    peerDependencies:
+-      '@svgr/core': '>=7.0.0'
+-      '@svgx/core': ^1.0.1
+-      '@vue/compiler-sfc': ^3.0.2
+-      '@vue/compiler-vapor': ^3.6.0-rc.5
+-      svelte: ^3.0.0 || ^4.0.0 || ^5.0.0
+-    peerDependenciesMeta:
+-      '@svgr/core':
+-        optional: true
+-      '@svgx/core':
+-        optional: true
+-      '@vue/compiler-sfc':
+-        optional: true
+-      '@vue/compiler-vapor':
+-        optional: true
+-      svelte:
+-        optional: true
+-
+   unplugin-utils@0.3.2:
+     resolution: {integrity: sha512-xVToRh2CTmLk2HnEG7ac4rl1MJTT3RFkpS8B++/SnB0kXvuaavD+n3m/vrzyWQOdJNSZQACnbz01pnppbwV5BA==}
+     engines: {node: '>=20.19.0'}
+ 
+-  unplugin@3.3.0:
+-    resolution: {integrity: sha512-qa66K+crbfyE6JK10GjvbJeRrOsuC/JpbnHctfyp/i4oBTxWOzJfRZyDiOk1PtErMFRu8JhsU/wPvOdBNWe5Rg==}
+-    engines: {node: ^20.19.0 || >=22.12.0}
+-    peerDependencies:
+-      '@farmfe/core': '*'
+-      '@rspack/core': '*'
+-      bun-types-no-globals: '*'
+-      esbuild: '*'
+-      rolldown: '*'
+-      rollup: '*'
+-      unloader: '*'
+-      vite: '*'
+-      webpack: '*'
+-    peerDependenciesMeta:
+-      '@farmfe/core':
+-        optional: true
+-      '@rspack/core':
+-        optional: true
+-      bun-types-no-globals:
+-        optional: true
+-      esbuild:
+-        optional: true
+-      rolldown:
+-        optional: true
+-      rollup:
+-        optional: true
+-      unloader:
+-        optional: true
+-      vite:
+-        optional: true
+-      webpack:
+-        optional: true
+-
+   unplugin@3.8.0:
+     resolution: {integrity: sha512-41GuRch/ihay31XndI1aSC1hvZm8a2JcqlWrC+YJjwIDSbnjALsSlii0uKJ9p0SIUjrlz1yZkZMaZ3dyiId3tg==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+@@ -1916,6 +2043,19 @@ packages:
+       '@nuxt/kit':
+         optional: true
+ 
++  vite-plugin-standard-css-modules@0.3.0:
++    resolution: {integrity: sha512-3UmeEZCWKCTUCX5oqSI19Ti6W4kvZ9iYM9o8nRPWok6Ixmdh8E2VNSrwfNyLq/eP/EhAUO1Y2JX1VDMcZ47tpA==}
++    engines: {node: '>=20'}
++    peerDependencies:
++      lit: 3.x
++      oxc-parser: ^0.121.0
++      vite: 5.x || 6.x || 7.x || 8.x
++    peerDependenciesMeta:
++      lit:
++        optional: true
++      oxc-parser:
++        optional: true
++
+   vite-plugin-vue-devtools@8.2.1:
+     resolution: {integrity: sha512-5JLxXWWCo5lJMw16/xVeNvJ8k2zLwZPf1vITLzya/2IePrCBeGe/p/iAokgXHZpEi39fcYtPXmO8SaKeXmqCAA==}
+     engines: {node: '>=v14.21.3'}
+@@ -2116,16 +2256,6 @@ packages:
+ 
+ snapshots:
+ 
+-  '@antfu/install-pkg@1.1.0':
+-    dependencies:
+-      package-manager-detector: 1.9.0
+-      tinyexec: 1.3.1
+-
+-  '@antfu/install-pkg@2.1.0':
+-    dependencies:
+-      package-manager-detector: 1.9.0
+-      tinyexec: 1.3.1
+-
+   '@babel/code-frame@7.29.20':
+     dependencies:
+       '@babel/helper-validator-identifier': 7.29.20
+@@ -2441,19 +2571,85 @@ snapshots:
+ 
+   '@date-fns/tz@1.5.0': {}
+ 
+-  '@exodus/bytes@1.16.0': {}
++  '@esbuild/aix-ppc64@0.28.1':
++    optional: true
+ 
+-  '@iconify-json/bi@1.2.7':
+-    dependencies:
+-      '@iconify/types': 2.0.0
++  '@esbuild/android-arm64@0.28.1':
++    optional: true
+ 
+-  '@iconify/types@2.0.0': {}
++  '@esbuild/android-arm@0.28.1':
++    optional: true
+ 
+-  '@iconify/utils@3.1.7':
+-    dependencies:
+-      '@antfu/install-pkg': 2.1.0
+-      '@iconify/types': 2.0.0
+-      import-meta-resolve: 4.2.0
++  '@esbuild/android-x64@0.28.1':
++    optional: true
++
++  '@esbuild/darwin-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/darwin-x64@0.28.1':
++    optional: true
++
++  '@esbuild/freebsd-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/freebsd-x64@0.28.1':
++    optional: true
++
++  '@esbuild/linux-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/linux-arm@0.28.1':
++    optional: true
++
++  '@esbuild/linux-ia32@0.28.1':
++    optional: true
++
++  '@esbuild/linux-loong64@0.28.1':
++    optional: true
++
++  '@esbuild/linux-mips64el@0.28.1':
++    optional: true
++
++  '@esbuild/linux-ppc64@0.28.1':
++    optional: true
++
++  '@esbuild/linux-riscv64@0.28.1':
++    optional: true
++
++  '@esbuild/linux-s390x@0.28.1':
++    optional: true
++
++  '@esbuild/linux-x64@0.28.1':
++    optional: true
++
++  '@esbuild/netbsd-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/netbsd-x64@0.28.1':
++    optional: true
++
++  '@esbuild/openbsd-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/openbsd-x64@0.28.1':
++    optional: true
++
++  '@esbuild/openharmony-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/sunos-x64@0.28.1':
++    optional: true
++
++  '@esbuild/win32-arm64@0.28.1':
++    optional: true
++
++  '@esbuild/win32-ia32@0.28.1':
++    optional: true
++
++  '@esbuild/win32-x64@0.28.1':
++    optional: true
++
++  '@exodus/bytes@1.16.0': {}
+ 
+   '@jridgewell/gen-mapping@0.3.13':
+     dependencies:
+@@ -2476,6 +2672,25 @@ snapshots:
+       '@jridgewell/resolve-uri': 3.1.2
+       '@jridgewell/sourcemap-codec': 1.5.5
+ 
++  '@lit-labs/ssr-dom-shim@1.6.0': {}
++
++  '@lit/context@1.1.6':
++    dependencies:
++      '@lit/reactive-element': 2.1.2
++
++  '@lit/reactive-element@2.1.2':
++    dependencies:
++      '@lit-labs/ssr-dom-shim': 1.6.0
++
++  '@material/material-color-utilities@0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)': {}
++
++  '@material/web@file:../../material-web.tgz':
++    dependencies:
++      '@lit/context': 1.1.6
++      lit: 3.3.3
++      safevalues: 1.2.0
++      tslib: 2.8.1
++
+   '@one-ini/wasm@0.2.1': {}
+ 
+   '@oxc-project/types@0.162.0': {}
+@@ -2606,32 +2821,34 @@ snapshots:
+     dependencies:
+       undici-types: 8.9.0
+ 
+-  '@vitejs/plugin-vue-jsx@5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
++  '@types/trusted-types@2.0.7': {}
++
++  '@vitejs/plugin-vue-jsx@5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
+     dependencies:
+       '@babel/core': 7.29.20(supports-color@8.1.1)
+       '@babel/plugin-syntax-typescript': 7.29.7(@babel/core@7.29.20(supports-color@8.1.1))
+       '@babel/plugin-transform-typescript': 7.29.20(@babel/core@7.29.20(supports-color@8.1.1))(supports-color@8.1.1)
+       '@rolldown/pluginutils': 1.1.2
+       '@vue/babel-plugin-jsx': 2.0.1(@babel/core@7.29.20(supports-color@8.1.1))(supports-color@8.1.1)
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+       vue: 3.5.47(typescript@6.0.3)
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  '@vitejs/plugin-vue@6.1.1(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
++  '@vitejs/plugin-vue@6.1.1(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
+     dependencies:
+       '@rolldown/pluginutils': 1.1.2
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+       vue: 3.5.47(typescript@6.0.3)
+ 
+-  '@vitest/mocker@5.1.2(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))':
++  '@vitest/mocker@5.1.2(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))':
+     dependencies:
+       '@jridgewell/trace-mapping': 0.3.31
+       '@vitest/spy': 5.1.2
+       estree-walker: 3.0.3
+       magic-string: 1.5.0
+     optionalDependencies:
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+ 
+   '@vitest/spy@5.1.2': {}
+ 
+@@ -2989,6 +3206,35 @@ snapshots:
+ 
+   es-module-lexer@2.3.2: {}
+ 
++  esbuild@0.28.1:
++    optionalDependencies:
++      '@esbuild/aix-ppc64': 0.28.1
++      '@esbuild/android-arm': 0.28.1
++      '@esbuild/android-arm64': 0.28.1
++      '@esbuild/android-x64': 0.28.1
++      '@esbuild/darwin-arm64': 0.28.1
++      '@esbuild/darwin-x64': 0.28.1
++      '@esbuild/freebsd-arm64': 0.28.1
++      '@esbuild/freebsd-x64': 0.28.1
++      '@esbuild/linux-arm': 0.28.1
++      '@esbuild/linux-arm64': 0.28.1
++      '@esbuild/linux-ia32': 0.28.1
++      '@esbuild/linux-loong64': 0.28.1
++      '@esbuild/linux-mips64el': 0.28.1
++      '@esbuild/linux-ppc64': 0.28.1
++      '@esbuild/linux-riscv64': 0.28.1
++      '@esbuild/linux-s390x': 0.28.1
++      '@esbuild/linux-x64': 0.28.1
++      '@esbuild/netbsd-arm64': 0.28.1
++      '@esbuild/netbsd-x64': 0.28.1
++      '@esbuild/openbsd-arm64': 0.28.1
++      '@esbuild/openbsd-x64': 0.28.1
++      '@esbuild/openharmony-arm64': 0.28.1
++      '@esbuild/sunos-x64': 0.28.1
++      '@esbuild/win32-arm64': 0.28.1
++      '@esbuild/win32-ia32': 0.28.1
++      '@esbuild/win32-x64': 0.28.1
++
+   escalade@3.2.0: {}
+ 
+   estree-walker@2.0.2: {}
+@@ -3028,8 +3274,6 @@ snapshots:
+ 
+   immutable@5.1.9: {}
+ 
+-  import-meta-resolve@4.2.0: {}
+-
+   ini@1.3.8: {}
+ 
+   is-alphabetical@2.0.1: {}
+@@ -3160,6 +3404,22 @@ snapshots:
+       lightningcss-win32-arm64-msvc: 1.33.0
+       lightningcss-win32-x64-msvc: 1.33.0
+ 
++  lit-element@4.2.2:
++    dependencies:
++      '@lit-labs/ssr-dom-shim': 1.6.0
++      '@lit/reactive-element': 2.1.2
++      lit-html: 3.3.3
++
++  lit-html@3.3.3:
++    dependencies:
++      '@types/trusted-types': 2.0.7
++
++  lit@3.3.3:
++    dependencies:
++      '@lit/reactive-element': 2.1.2
++      lit-element: 4.2.2
++      lit-html: 3.3.3
++
+   local-pkg@1.2.1:
+     dependencies:
+       mlly: 1.8.2
+@@ -3258,8 +3518,6 @@ snapshots:
+       powershell-utils: 0.2.1
+       wsl-utils: 1.0.1
+ 
+-  package-manager-detector@1.9.0: {}
+-
+   panzoom@9.4.4:
+     dependencies:
+       amator: 1.1.0
+@@ -3360,6 +3618,8 @@ snapshots:
+     dependencies:
+       tslib: 2.8.1
+ 
++  safevalues@1.2.0: {}
++
+   sass-embedded-all-unknown@1.109.0:
+     dependencies:
+       sass: 1.109.0
+@@ -3531,49 +3791,21 @@ snapshots:
+ 
+   undici@8.14.1: {}
+ 
+-  unplugin-icons@24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+-    dependencies:
+-      '@antfu/install-pkg': 1.1.0
+-      '@iconify/utils': 3.1.7
+-      local-pkg: 1.2.1
+-      obug: 2.2.1
+-      unplugin: 3.3.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+-    optionalDependencies:
+-      '@vue/compiler-sfc': 3.5.47
+-    transitivePeerDependencies:
+-      - '@farmfe/core'
+-      - '@rspack/core'
+-      - bun-types-no-globals
+-      - esbuild
+-      - rolldown
+-      - rollup
+-      - unloader
+-      - vite
+-      - webpack
+-
+   unplugin-utils@0.3.2:
+     dependencies:
+       pathe: 2.0.3
+       picomatch: 4.0.7
+ 
+-  unplugin@3.3.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+-    dependencies:
+-      '@jridgewell/remapping': 2.3.5
+-      picomatch: 4.0.5
+-      webpack-virtual-modules: 0.6.2
+-    optionalDependencies:
+-      rolldown: 1.5.0
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+-
+-  unplugin@3.8.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  unplugin@3.8.0(esbuild@0.28.1)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@jridgewell/remapping': 2.3.5
+       '@rolldown/pluginutils': 1.1.2
+       picomatch: 4.0.7
+       webpack-virtual-modules: 0.6.2
+     optionalDependencies:
++      esbuild: 0.28.1
+       rolldown: 1.5.0
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+ 
+   update-browserslist-db@1.2.3(browserslist@4.28.7):
+     dependencies:
+@@ -3585,17 +3817,17 @@ snapshots:
+ 
+   varint@6.0.0: {}
+ 
+-  vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       birpc: 4.2.0
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+-      vite-hot-client: 2.2.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite-hot-client: 2.2.0(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+ 
+-  vite-hot-client@2.2.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  vite-hot-client@2.2.0(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+ 
+-  vite-plugin-inspect@11.4.1(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  vite-plugin-inspect@11.4.1(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       ansis: 4.5.1
+       error-stack-parser-es: 1.0.5
+@@ -3605,24 +3837,31 @@ snapshots:
+       perfect-debounce: 2.1.0
+       sirv: 3.0.2
+       unplugin-utils: 0.3.2
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+-      vite-dev-rpc: 2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite-dev-rpc: 2.0.0(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
++
++  vite-plugin-standard-css-modules@0.3.0(lit@3.3.3)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
++    dependencies:
++      magic-string: 0.30.21
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
++    optionalDependencies:
++      lit: 3.3.3
+ 
+-  vite-plugin-vue-devtools@8.2.1(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
++  vite-plugin-vue-devtools@8.2.1(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
+     dependencies:
+       '@vue/devtools-core': 8.2.1(vue@3.5.47(typescript@6.0.3))
+       '@vue/devtools-kit': 8.2.1
+       '@vue/devtools-shared': 8.2.1
+       sirv: 3.0.2
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+-      vite-plugin-inspect: 11.4.1(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+-      vite-plugin-vue-inspector: 6.0.0(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite-plugin-inspect: 11.4.1(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
++      vite-plugin-vue-inspector: 6.0.0(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+       vue: 3.5.47(typescript@6.0.3)
+     transitivePeerDependencies:
+       - '@nuxt/kit'
+       - supports-color
+ 
+-  vite-plugin-vue-inspector@6.0.0(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  vite-plugin-vue-inspector@6.0.0(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@babel/core': 7.29.20(supports-color@8.1.1)
+       '@babel/plugin-proposal-decorators': 7.29.7(@babel/core@7.29.20(supports-color@8.1.1))(supports-color@8.1.1)
+@@ -3633,11 +3872,11 @@ snapshots:
+       '@vue/compiler-dom': 3.5.47
+       kolorist: 1.8.0
+       magic-string: 0.30.21
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+     transitivePeerDependencies:
+       - supports-color
+ 
+-  vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0):
++  vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0):
+     dependencies:
+       lightningcss: 1.33.0
+       picomatch: 4.0.7
+@@ -3646,15 +3885,16 @@ snapshots:
+       tinyglobby: 0.2.17
+     optionalDependencies:
+       '@types/node': 26.6.12
++      esbuild: 0.28.1
+       fsevents: 2.3.3
+       napi-windows-process-start-time: 0.1.0
+       sass: 1.109.0
+       sass-embedded: 1.109.0
+ 
+-  vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  vitest@5.1.2(@types/node@26.6.12)(jsdom@31.3.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@types/chai': 5.2.3
+-      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      '@vitest/mocker': 5.1.2(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+       chai: 6.3.0
+       es-module-lexer: 2.3.2
+       expect-type: 1.4.0
+@@ -3665,7 +3905,7 @@ snapshots:
+       tinybench: 6.2.5
+       tinyexec: 1.3.1
+       tinyglobby: 0.2.17
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+       why-is-node-running: 3.2.1
+     optionalDependencies:
+       '@types/node': 26.6.12
+@@ -3688,7 +3928,7 @@ snapshots:
+ 
+   vue-component-type-helpers@3.4.2: {}
+ 
+-  vue-router@5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
++  vue-router@5.7.2(@vue/compiler-sfc@3.5.47)(esbuild@0.28.1)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
+     dependencies:
+       '@vue-macros/common': 3.1.4(vue@3.5.47(typescript@6.0.3))
+       '@vue/devtools-api': 8.2.1
+@@ -3704,12 +3944,12 @@ snapshots:
+       picomatch: 4.0.7
+       scule: 1.3.0
+       tinyglobby: 0.2.17
+-      unplugin: 3.8.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      unplugin: 3.8.0(esbuild@0.28.1)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0))
+       unplugin-utils: 0.3.2
+       vue: 3.5.47(typescript@6.0.3)
+     optionalDependencies:
+       '@vue/compiler-sfc': 3.5.47
+-      vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
++      vite: 8.4.4(@types/node@26.6.12)(esbuild@0.28.1)(sass-embedded@1.109.0)(sass@1.109.0)
+     transitivePeerDependencies:
+       - '@farmfe/core'
+       - '@rsbuild/core'
+diff --git a/client/pnpm-workspace.yaml b/client/pnpm-workspace.yaml
+index 02c57ba..e84bba6 100644
+--- a/client/pnpm-workspace.yaml
++++ b/client/pnpm-workspace.yaml
+@@ -1,6 +1,8 @@
+ allowBuilds:
+   '@parcel/watcher': true
+   esbuild: true
++patchedDependencies:
++  '@material/material-color-utilities@0.4.0': patches/@material__material-color-utilities@0.4.0.patch
+ minimumReleaseAgeExclude:
+   - '@vue/language-core@3.4.2'
+   - vue-tsc@3.4.2
+diff --git a/client/public/theme-boot.js b/client/public/theme-boot.js
+new file mode 100644
+index 0000000..1692c0d
+--- /dev/null
++++ b/client/public/theme-boot.js
+@@ -0,0 +1,39 @@
++(function () {
++    var root = document.documentElement;
++    var single = [
++        "monochromatic",
++        "yellow-and-red-two-color-palette",
++        "green-and-orange-two-color-palette",
++        "blue-and-green-two-color-palette",
++        "light-purple-and-blue-two-color-palette",
++        "pink-and-indigo-two-color-palette",
++    ];
++    var seed = "paper";
++    var style = "soft";
++    var mode = "system";
++    var customVars = null;
++    try {
++        var saved = JSON.parse(localStorage.getItem("theme") || "null");
++        if (saved && typeof saved === "object") {
++            seed = saved.seed || seed;
++            style = saved.style || style;
++            mode = saved.mode || mode;
++        } else {
++            seed = localStorage.getItem("mochi.seed") || seed;
++            style = localStorage.getItem("mochi.style") || style;
++            mode = localStorage.getItem("mochi.theme") || mode;
++        }
++        var raw = localStorage.getItem("mochi.customVars");
++        if (raw) customVars = JSON.parse(raw);
++    } catch (e) {}
++    root.setAttribute("data-md-seed", seed);
++    if (single.indexOf(seed) < 0) {
++        root.setAttribute("data-md-style", style);
++    }
++    root.setAttribute("data-theme", mode);
++    if (customVars && seed === "custom") {
++        Object.keys(customVars).forEach(function (key) {
++            root.style.setProperty(key, customVars[key]);
++        });
++    }
++})();
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index 24c0ce0..15d9d26 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -9,6 +9,8 @@ const storeMocks = vi.hoisted(() => ({
+     fetchAccountDataDebounced: vi.fn(() => Promise.resolve()),
+     appVersion: vi.fn(),
+     notifyAppOutdated: vi.fn(),
++    initTheme: vi.fn(),
++    initRipple: vi.fn(),
+     settings: { checkForUpdates: true },
+     toast: { msg: "", type: "info" },
+ }));
+@@ -33,6 +35,14 @@ vi.mock("./config", () => ({
+     COMMIT_SHA: "abc123",
+ }));
+ 
++vi.mock("./theme/store", () => ({
++    initTheme: storeMocks.initTheme,
++}));
++
++vi.mock("./ripple/ripple", () => ({
++    initRipple: storeMocks.initRipple,
++}));
++
+ vi.mock("./router", () => ({
+     router: { install: () => {}, push: vi.fn() },
+ }));
+@@ -61,6 +71,8 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.appVersion.mockReset();
+         storeMocks.notifyAppOutdated.mockClear();
++        storeMocks.initTheme.mockClear();
++        storeMocks.initRipple.mockClear();
+         storeMocks.settings.checkForUpdates = true;
+         storeMocks.toast = { msg: "", type: "info" };
+         fetchMock.mockReset();
+@@ -74,6 +86,8 @@ describe("app bootstrap (main.ts)", () => {
+         expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalledTimes(
+             1,
+         );
++        expect(storeMocks.initTheme).toHaveBeenCalledTimes(1);
++        expect(storeMocks.initRipple).toHaveBeenCalledTimes(1);
+         expect(storeMocks.fetchAccountData).toHaveBeenCalledTimes(1);
+     });
+ 
+@@ -243,7 +257,9 @@ describe("app bootstrap (main.ts)", () => {
+         );
+ 
+         expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalled();
+-        expect(storeMocks.loadAccountDataFromLocalStorage).not.toHaveBeenCalled();
++        expect(
++            storeMocks.loadAccountDataFromLocalStorage,
++        ).not.toHaveBeenCalled();
+         expect(storeMocks.fetchAccountData).not.toHaveBeenCalled();
+         expect(storeMocks.fetchAccountDataDebounced).not.toHaveBeenCalled();
+         expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 328fa1a..7a29312 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -1,10 +1,14 @@
++import "virtual:mochi-theme.css";
++import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
+ import { COMMIT_SHA } from "./config";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
++import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+ import { installScrollRestoration } from "./scroll-restore";
+ import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
++import { initTheme } from "./theme/store";
+ 
+ window.addEventListener("storage", () => {
+     if (isLocalStorageSchemaVersionStale()) {
+@@ -68,6 +72,8 @@ if (buildId) {
+ }
+ 
+ store.loadSettingsFromLocalStorage();
++initTheme(store.settings.theme);
++initRipple();
+ // fetchAccountData reports its own failures via toast
+ store.fetchAccountData().catch(() => {});
+ 
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+new file mode 100644
+index 0000000..e639247
+--- /dev/null
++++ b/client/tools/generate-css.ts
+@@ -0,0 +1,127 @@
++import {
++    argbFromHex,
++    hexFromArgb,
++    Hct,
++    SchemeFruitSalad,
++    SchemeMonochrome,
++    type DynamicScheme,
++} from "@material/material-color-utilities";
++import {
++    FRUIT_SALAD_PRESETS,
++    MONOCHROMATIC_PRESET,
++    STYLED_PRESETS,
++    THEME_STYLES,
++    type ThemeStyle,
++} from "../src/theme/presets.ts";
++import { semanticColorVars } from "../src/theme/semantic-colors.ts";
++import {
++    COLOR_TOKEN_NAMES,
++    DYNAMIC_COLORS,
++    kebabCase,
++    SPEC_VERSION,
++    STYLE_SCHEMES,
++    type SchemeConstructor,
++} from "../src/theme/scheme-tokens.ts";
++
++function schemeDeclarations(scheme: DynamicScheme): string {
++    const variables = COLOR_TOKEN_NAMES.map(
++        (name) =>
++            `    --md-sys-color-${kebabCase(name)}: ${hexFromArgb(
++                DYNAMIC_COLORS[name].getArgb(scheme),
++            )};`,
++    );
++    // The semantic tag colors ride along in every rule, harmonized
++    // toward this scheme's own source color.
++    for (const [name, value] of Object.entries(
++        semanticColorVars(scheme.sourceColorArgb, scheme.isDark),
++    )) {
++        variables.push(`    ${name}: ${value};`);
++    }
++    return variables.join("\n");
++}
++
++// Visits every preset (and style, for styled presets) in one color
++// scheme, with the attribute selector that keys its rule. Single-style
++// presets have no data-md-style in their selectors.
++function eachScheme(
++    isDark: boolean,
++    visit: (attributes: string, scheme: DynamicScheme) => void,
++): void {
++    for (const preset of STYLED_PRESETS) {
++        for (const style of THEME_STYLES) {
++            visit(
++                `[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
++                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
++            );
++        }
++    }
++
++    visit(
++        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
++        schemeFor(SchemeMonochrome, MONOCHROMATIC_PRESET.seed, isDark),
++    );
++
++    for (const preset of FRUIT_SALAD_PRESETS) {
++        visit(
++            `[data-md-seed="${preset.slug}"]`,
++            schemeFor(SchemeFruitSalad, preset.seed, isDark),
++        );
++    }
++}
++
++function schemeFor(
++    constructor: SchemeConstructor,
++    seed: string,
++    isDark: boolean,
++): DynamicScheme {
++    return new constructor(
++        Hct.fromInt(argbFromHex(seed)),
++        isDark,
++        0,
++        SPEC_VERSION,
++    );
++}
++
++// Builds the full theme stylesheet: one rule per preset (and style, for
++// styled presets) per color scheme. Following Modern Web Guidance, the
++// used color scheme is the single source of truth: data-theme pins it
++// through the color-scheme rules below, and the scheme variables follow
++// the same signal. The light and dark modes apply their variables
++// outright; system applies them under the matching prefers-color-scheme
++// media query, so an explicit mode always overrides the OS preference.
++export function buildThemeCss(): string {
++    const blocks: string[] = [
++        "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
++        `:root[data-theme="system"] {\n    color-scheme: light dark;\n}`,
++        `:root[data-theme="light"] {\n    color-scheme: light;\n}`,
++        `:root[data-theme="dark"] {\n    color-scheme: dark;\n}`,
++    ];
++
++    const pinned: string[] = [];
++    const system: Record<"light" | "dark", string[]> = {
++        light: [],
++        dark: [],
++    };
++
++    for (const isDark of [false, true]) {
++        const mode = isDark ? "dark" : "light";
++        eachScheme(isDark, (attributes, scheme) => {
++            const declarations = schemeDeclarations(scheme);
++            pinned.push(
++                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
++            );
++            system[mode].push(
++                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
++            );
++        });
++    }
++
++    blocks.push(pinned.join("\n"));
++    for (const mode of ["light", "dark"] as const) {
++        blocks.push(
++            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
++        );
++    }
++
++    return `${blocks.join("\n\n")}\n`;
++}
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+new file mode 100644
+index 0000000..404cbe6
+--- /dev/null
++++ b/client/tools/theme-css-plugin.ts
+@@ -0,0 +1,25 @@
++import type { Plugin } from "vite";
++import { buildThemeCss } from "./generate-css.ts";
++
++// Import path for the generated theme stylesheet. The CSS only exists at
++// build time; this plugin generates it on demand from the preset table,
++// so there is no generated file to commit or keep in sync.
++export const THEME_CSS_ID = "virtual:mochi-theme.css";
++
++export function themeCssPlugin(): Plugin {
++    return {
++        name: "mochi-theme-css",
++        resolveId(id) {
++            if (id === THEME_CSS_ID) {
++                return THEME_CSS_ID;
++            }
++            return undefined;
++        },
++        load(id) {
++            if (id === THEME_CSS_ID) {
++                return buildThemeCss();
++            }
++            return undefined;
++        },
++    };
++}
+diff --git a/client/tools/verify-theme-boot.mjs b/client/tools/verify-theme-boot.mjs
+new file mode 100644
+index 0000000..0ecdc81
+--- /dev/null
++++ b/client/tools/verify-theme-boot.mjs
+@@ -0,0 +1,183 @@
++import assert from "node:assert/strict";
++import { readFile } from "node:fs/promises";
++import { fileURLToPath } from "node:url";
++import { runInNewContext } from "node:vm";
++
++const clientRoot = fileURLToPath(new URL("../", import.meta.url));
++const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
++
++const sourceIndex = await readFile(`${clientRoot}/index.html`, "utf8");
++const builtIndex = await readFile(`${clientRoot}/dist/index.html`, "utf8");
++const sourceBoot = await readFile(`${clientRoot}/public/theme-boot.js`, "utf8");
++const builtBoot = await readFile(`${clientRoot}/dist/theme-boot.js`, "utf8");
++const caddyfile = await readFile(`${repoRoot}/caddy/Caddyfile`, "utf8");
++const caddyDockerfile = await readFile(`${repoRoot}/caddy/Dockerfile`, "utf8");
++
++function scriptTags(html) {
++    return [...html.matchAll(/<script\b([^>]*)>([\s\S]*?)<\/script\s*>/gi)].map(
++        (match) => ({
++            attributes: match[1],
++            body: match[2],
++            index: match.index,
++        }),
++    );
++}
++
++function sourceOf(tag) {
++    const match = tag.attributes.match(
++        /\bsrc\s*=\s*(?:"([^"]+)"|'([^']+)'|([^\s>]+))/i,
++    );
++    return match?.[1] ?? match?.[2] ?? match?.[3] ?? null;
++}
++
++function verifyIndex(html, label) {
++    const tags = scriptTags(html);
++    const bootTag = tags.find((tag) => sourceOf(tag) === "/theme-boot.js");
++    assert.ok(bootTag, `${label} must load /theme-boot.js`);
++
++    const scriptStart = bootTag.index;
++    const headStart = html.indexOf("<head");
++    const headEnd = html.indexOf("</head>");
++    assert.ok(
++        scriptStart > headStart && scriptStart < headEnd,
++        `${label} must load the bootstrap in <head>`,
++    );
++
++    const stylePositions = [
++        html.search(/<style\b/i),
++        html.search(/<link\b(?=[^>]*\brel=["']stylesheet["'])[^>]*>/i),
++    ].filter((position) => position >= 0);
++    assert.ok(stylePositions.length > 0, `${label} must include a stylesheet`);
++    assert.ok(
++        scriptStart < Math.min(...stylePositions),
++        `${label} must load theme tokens before CSS`,
++    );
++
++    for (const tag of tags) {
++        if (sourceOf(tag) !== null) continue;
++        if (/\btype\s*=\s*["']application\/json["']/i.test(tag.attributes))
++            continue;
++        assert.equal(
++            tag.body.trim(),
++            "",
++            `${label} must not contain executable inline scripts`,
++        );
++    }
++}
++
++verifyIndex(sourceIndex, "client/index.html");
++verifyIndex(builtIndex, "client/dist/index.html");
++
++const csp = caddyfile.match(/Content-Security-Policy\s+"([^"]+)"/i)?.[1];
++assert.ok(csp, "Caddy must set its Content-Security-Policy header");
++const directives = csp.split(";").map((directive) => directive.trim());
++const defaultSrc = directives.find((directive) =>
++    directive.startsWith("default-src "),
++);
++assert.equal(
++    defaultSrc,
++    "default-src 'self'",
++    "theme bootstrap must stay under same-origin CSP",
++);
++const scriptSrc = directives.find((directive) =>
++    directive.startsWith("script-src "),
++);
++const effectiveScriptSrc = scriptSrc ?? defaultSrc;
++assert.ok(
++    effectiveScriptSrc?.split(/\s+/).includes("'self'"),
++    "Caddy must allow same-origin scripts",
++);
++assert.ok(
++    !effectiveScriptSrc?.split(/\s+/).includes("'unsafe-inline'"),
++    "Caddy must not allow inline scripts",
++);
++
++assert.match(
++    caddyfile,
++    /@static\s+path\s+[^\n]*\*\.js/,
++    "Caddy must match JavaScript files as static assets",
++);
++assert.match(
++    caddyfile,
++    /handle\s+@static\s*\{\s*file_server\s*\}/,
++    "Caddy must serve matched JavaScript files",
++);
++assert.match(
++    caddyDockerfile,
++    /COPY\s+client\/dist\/\s+\/srv\b/,
++    "Caddy image must include the built root-level JavaScript file",
++);
++assert.equal(
++    builtBoot,
++    sourceBoot,
++    "Vite must copy the theme bootstrap unchanged to dist root",
++);
++
++function runThemeBoot(script, storage) {
++    const attributes = new Map();
++    const properties = new Map();
++    const root = {
++        setAttribute(name, value) {
++            attributes.set(name, value);
++        },
++        style: {
++            setProperty(name, value) {
++                properties.set(name, value);
++            },
++        },
++    };
++    const localStorage = {
++        getItem(key) {
++            return storage[key] ?? null;
++        },
++    };
++
++    runInNewContext(script, {
++        document: { documentElement: root },
++        localStorage,
++    });
++    return {
++        attributes: Object.fromEntries(attributes),
++        properties: Object.fromEntries(properties),
++    };
++}
++
++assert.deepEqual(
++    runThemeBoot(builtBoot, {
++        theme: JSON.stringify({
++            seed: "custom",
++            style: "bright",
++            mode: "dark",
++        }),
++        "mochi.customVars": JSON.stringify({
++            "--md-sys-color-primary": "#123456",
++        }),
++    }),
++    {
++        attributes: {
++            "data-md-seed": "custom",
++            "data-md-style": "bright",
++            "data-theme": "dark",
++        },
++        properties: { "--md-sys-color-primary": "#123456" },
++    },
++    "saved theme and custom colors must be applied before paint",
++);
++
++assert.deepEqual(
++    runThemeBoot(builtBoot, {
++        "mochi.seed": "monochromatic",
++        "mochi.style": "bold",
++        "mochi.theme": "light",
++    }),
++    {
++        attributes: {
++            "data-md-seed": "monochromatic",
++            "data-theme": "light",
++        },
++        properties: {},
++    },
++    "legacy values must preserve single-style preset behavior",
++);
++
++console.log("Verified same-origin CSP delivery and pre-paint theme behavior.");
+diff --git a/client/tsconfig.app.json b/client/tsconfig.app.json
+index 2ca4320..f20928d 100644
+--- a/client/tsconfig.app.json
++++ b/client/tsconfig.app.json
+@@ -7,8 +7,6 @@
+ 
+         "jsx": "preserve",
+         "jsxImportSource": "vue",
+-        "types": ["unplugin-icons/types/vue"],
+-
+         "paths": {
+             "@/*": ["./src/*"]
+         }
+diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
+index c7fd2dd..3e0fa46 100644
+--- a/client/tsconfig.node.json
++++ b/client/tsconfig.node.json
+@@ -6,7 +6,8 @@
+         "cypress.config.*",
+         "nightwatch.conf.*",
+         "playwright.config.*",
+-        "eslint.config.*"
++        "eslint.config.*",
++        "tools/**/*.ts"
+     ],
+     "compilerOptions": {
+         "noEmit": true,
+@@ -14,6 +15,7 @@
+ 
+         "module": "ESNext",
+         "moduleResolution": "Bundler",
++        "allowImportingTsExtensions": true,
+         "types": ["node"]
+     }
+ }
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 581fd3e..c88ec5a 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -3,8 +3,9 @@ import { fileURLToPath, URL } from "node:url";
+ import { defineConfig } from "vite";
+ import vue from "@vitejs/plugin-vue";
+ import vueJsx from "@vitejs/plugin-vue-jsx";
+-import Icons from "unplugin-icons/vite";
+ import vueDevTools from "vite-plugin-vue-devtools";
++import { standardCssModules } from "vite-plugin-standard-css-modules";
++import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
+ 
+ // https://vite.dev/config/
+ export default defineConfig({
+@@ -13,7 +14,19 @@ export default defineConfig({
+     legacy: {
+         inconsistentCjsInterop: true,
+     },
+-    plugins: [vue(), vueJsx(), vueDevTools(), Icons({ compiler: "vue3" })],
++    plugins: [
++        standardCssModules(),
++        themeCssPlugin(),
++        vue({
++            template: {
++                compilerOptions: {
++                    isCustomElement: (tag) => tag.startsWith("md-"),
++                },
++            },
++        }),
++        vueJsx(),
++        vueDevTools(),
++    ],
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
+@@ -21,7 +34,10 @@ export default defineConfig({
+         },
+     },
+     build: {
+-        rolldownOptions: { output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID } },
++        cssMinify: "esbuild",
++        rolldownOptions: {
++            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
++        },
+     },
+     css: {
+         preprocessorOptions: {
+diff --git a/client/vitest.config.ts b/client/vitest.config.ts
+index bc62ee9..9787159 100644
+--- a/client/vitest.config.ts
++++ b/client/vitest.config.ts
+@@ -1,11 +1,23 @@
+ import { defineConfig } from "vitest/config";
+ import vue from "@vitejs/plugin-vue";
+ import vueJsx from "@vitejs/plugin-vue-jsx";
+-import Icons from "unplugin-icons/vite";
+ import { fileURLToPath, URL } from "node:url";
++import { standardCssModules } from "vite-plugin-standard-css-modules";
++import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
+ 
+ export default defineConfig({
+-    plugins: [vue(), vueJsx(), Icons({ compiler: "vue3" })],
++    plugins: [
++        standardCssModules(),
++        themeCssPlugin(),
++        vue({
++            template: {
++                compilerOptions: {
++                    isCustomElement: (tag) => tag.startsWith("md-"),
++                },
++            },
++        }),
++        vueJsx(),
++    ],
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
+@@ -15,6 +27,6 @@ export default defineConfig({
+         environment: "jsdom",
+         include: ["src/**/*.test.ts"],
+         setupFiles: ["src/test-setup.ts"],
+-        pool: "vmThreads"
++        pool: "vmThreads",
+     },
+ });
+-- 
+2.47.3
+

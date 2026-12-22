@@ -1,0 +1,33 @@
+From 8f8055c7c6dfbaaa64c4f493dbed710fb1a4cf4d Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:08:20 -0500
+Subject: [PATCH] [M3] Use filled cards for news entries
+
+---
+ client/src/components/sidebar/main/NewsTab.vue | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/client/src/components/sidebar/main/NewsTab.vue b/client/src/components/sidebar/main/NewsTab.vue
+index de33681..a80f1af 100644
+--- a/client/src/components/sidebar/main/NewsTab.vue
++++ b/client/src/components/sidebar/main/NewsTab.vue
+@@ -44,14 +44,14 @@ onDeactivated(sawNews);
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .entry {
++    @include md-card-filled-base(#2d1b39, #ccc);
+     position: relative;
+     margin-bottom: 0.8rem;
+     padding: 0.8rem;
+     overflow: hidden;
+-    background-color: #2d1b39;
+ 
+     /* deep pp */
+     :deep(p) {
+-- 
+2.47.3
+

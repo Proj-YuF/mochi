@@ -1,0 +1,1564 @@
+From df1a7f60ae58773a2ec9d63e3d1721c712135609 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:12:29 -0500
+Subject: [PATCH] [Mochi] Add responsive sidebar shell and navigation
+
+---
+ client/src/components/sidebar/Sidebar.test.ts | 136 +++++
+ client/src/components/sidebar/Sidebar.vue     | 576 ++++++++++++++----
+ .../sidebar/footer/SidebarFooter.vue          | 347 +++++++++--
+ .../components/sidebar/main/SidebarMain.vue   | 154 ++++-
+ .../src/components/sidebar/tab-indicator.ts   |  85 +++
+ 5 files changed, 1113 insertions(+), 185 deletions(-)
+ create mode 100644 client/src/components/sidebar/Sidebar.test.ts
+ create mode 100644 client/src/components/sidebar/tab-indicator.ts
+
+diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
+new file mode 100644
+index 0000000..23ec5ee
+--- /dev/null
++++ b/client/src/components/sidebar/Sidebar.test.ts
+@@ -0,0 +1,136 @@
++import { flushPromises, mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { nextTick } from "vue";
++import { createMemoryHistory, createRouter } from "vue-router";
++import Sidebar from "@/components/sidebar/Sidebar.vue";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++
++const EmptyView = { template: "<div />" };
++
++let wrapper: ReturnType<typeof mount> | null = null;
++let router: ReturnType<typeof createRouter>;
++
++function mountSidebar() {
++    router = createRouter({
++        history: createMemoryHistory(),
++        routes: [
++            { path: "/", name: "landing", component: EmptyView },
++            {
++                path: "/search/:page/:query?",
++                name: "search",
++                component: EmptyView,
++            },
++            {
++                path: "/favs/:page",
++                name: "favorites",
++                component: EmptyView,
++            },
++        ],
++    });
++
++    wrapper = mount(Sidebar, {
++        global: {
++            plugins: [router],
++            stubs: {
++                SidebarFooter: true,
++                SidebarMain: true,
++            },
++        },
++    });
++    return wrapper;
++}
++
++describe("Sidebar", () => {
++    beforeEach(() => {
++        resetStore();
++        window.innerWidth = 1200;
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it("starts expanded on desktop when no width has been saved", async () => {
++        const sidebar = mountSidebar();
++        await nextTick();
++
++        expect(store.settings.sidebarClosed).toBe(false);
++        expect(localStorage.getItem("sidebarWidth")).toBe("450");
++        expect(sidebar.find(".sidebar-container").classes()).not.toContain(
++            "closed",
++        );
++    });
++
++    it("keeps the rail active while switching between Search and Favorites", async () => {
++        window.innerWidth = 900;
++        store.settings.sidebarClosed = false;
++        localStorage.setItem("sidebarWidth", "450");
++        const sidebar = mountSidebar();
++        await router.push("/");
++
++        expect(sidebar.find(".sidebar-container").classes()).toContain(
++            "closed",
++        );
++        await sidebar
++            .find('md-gb-button[aria-label="View favorites"]')
++            .trigger("click");
++        await flushPromises();
++
++        expect(router.currentRoute.value.name).toBe("favorites");
++        expect(store.settings.sidebarClosed).toBe(false);
++        expect(sidebar.find(".sidebar-container").classes()).toContain(
++            "closed",
++        );
++    });
++
++    it("fits the saved width when expanding the rail near the desktop threshold", async () => {
++        window.innerWidth = 900;
++        localStorage.setItem("sidebarWidth", "450");
++        store.settings.sidebarClosed = false;
++        const sidebar = mountSidebar();
++
++        await sidebar.find("md-gb-icon-button").trigger("click");
++
++        expect(localStorage.getItem("sidebarWidth")).toBe("420");
++        expect(store.settings.sidebarClosed).toBe(false);
++        expect(sidebar.find(".sidebar-container").classes()).not.toContain(
++            "closed",
++        );
++    });
++
++    it("grows and shrinks from the right edge with keyboard arrows", async () => {
++        localStorage.setItem("sidebarWidth", "450");
++        store.settings.sidebarClosed = false;
++        const sidebar = mountSidebar();
++
++        await sidebar.find('[role="separator"]').trigger("keydown", {
++            key: "ArrowRight",
++        });
++        expect(localStorage.getItem("sidebarWidth")).toBe("460");
++
++        await sidebar.find('[role="separator"]').trigger("keydown", {
++            key: "ArrowLeft",
++        });
++
++        expect(localStorage.getItem("sidebarWidth")).toBe("450");
++    });
++
++    it("closes the mobile drawer when the backdrop is tapped", async () => {
++        window.innerWidth = 390;
++        store.settings.sidebarClosed = true;
++        const sidebar = mountSidebar();
++
++        expect(sidebar.find(".sidebar-container").classes()).toContain(
++            "closed",
++        );
++
++        await sidebar.find("md-gb-icon-button").trigger("click");
++        expect(store.settings.sidebarClosed).toBe(false);
++        await sidebar.find(".sidebar-scrim").trigger("click");
++
++        expect(store.settings.sidebarClosed).toBe(true);
++        expect(localStorage.getItem("sidebarClosed")).toBe("true");
++    });
++});
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 3a9be0f..7d25969 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -1,169 +1,537 @@
+ <script setup lang="ts">
++import {
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++} from "vue";
++import { useRoute, useRouter } from "vue-router";
++import "@material/web/labs/gb/components/button/md-gb-button.js";
++import "@material/web/labs/gb/components/buttongroup/md-gb-button-group.js";
++import "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store from "@/store";
+-import IconHeart from "~icons/bi/heart";
+-import IconList from "~icons/bi/list";
+-import IconSearch from "~icons/bi/search";
+ import SidebarFooter from "./footer/SidebarFooter.vue";
+ import SidebarMain from "./main/SidebarMain.vue";
++import {
++    clampSidebarWidth,
++    maxSidebarWidthForViewport,
++    resizeSidebarWidth,
++    SIDEBAR_MIN_WIDTH,
++    SIDEBAR_MOBILE_WIDTH,
++    sidebarNeedsRail,
++    sidebarWidthThatFits,
++} from "./sidebar-layout";
++
++const route = useRoute();
++const router = useRouter();
++const toggleButton = useTemplateRef<HTMLElement>("toggleButton");
++const viewportWidth = ref(window.innerWidth);
++
++function loadSidebarWidth() {
++    const raw = localStorage.getItem("sidebarWidth");
++    if (raw === null) return clampSidebarWidth(Number.NaN);
++    try {
++        return clampSidebarWidth(JSON.parse(raw));
++    } catch {
++        return clampSidebarWidth(Number.NaN);
++    }
++}
++
++const sidebarWidth = ref(loadSidebarWidth());
++
++const isMobileViewport = computed(
++    () => viewportWidth.value <= SIDEBAR_MOBILE_WIDTH,
++);
++const needsRailForLayout = computed(() =>
++    sidebarNeedsRail(viewportWidth.value, sidebarWidth.value),
++);
++const isRail = computed(
++    () => store.settings.sidebarClosed || needsRailForLayout.value,
++);
++const maxResizableWidth = computed(() =>
++    maxSidebarWidthForViewport(viewportWidth.value),
++);
++const searchActive = computed(
++    () => route.name === "search" || route.name === "landing",
++);
++const favoritesActive = computed(() => route.name === "favorites");
++
++function hasSavedSidebarWidth() {
++    const raw = localStorage.getItem("sidebarWidth");
++    if (raw === null) return false;
++    try {
++        const value = JSON.parse(raw);
++        return typeof value === "number" && Number.isFinite(value);
++    } catch {
++        return false;
++    }
++}
++
++let initialDesktopStateHandled = hasSavedSidebarWidth();
++let userChangedSidebar = false;
++let resizeSession:
++    { pointerId: number; startX: number; startWidth: number } | undefined;
++
++function saveSidebarState() {
++    localStorage.setItem("sidebarWidth", JSON.stringify(sidebarWidth.value));
++    store.saveSettingsToLocalStorage();
++}
++
++function initializeDesktopState() {
++    if (
++        initialDesktopStateHandled ||
++        userChangedSidebar ||
++        isMobileViewport.value
++    ) {
++        return;
++    }
++
++    // The previous default was the rail. With the resizable desktop shell,
++    // an install with no saved width starts expanded as the settled default.
++    initialDesktopStateHandled = true;
++    store.settings.sidebarClosed = false;
++    saveSidebarState();
++}
++
++function onViewportResize() {
++    viewportWidth.value = window.innerWidth;
++    initializeDesktopState();
++}
++
++function toggleSidebar(event: MouseEvent) {
++    userChangedSidebar = true;
++    initialDesktopStateHandled = true;
++
++    if (isRail.value) {
++        if (!isMobileViewport.value) {
++            const width = sidebarWidthThatFits(
++                viewportWidth.value,
++                sidebarWidth.value,
++            );
++            if (width === null) return;
++            sidebarWidth.value = width;
++        }
++        store.settings.sidebarClosed = false;
++    } else {
++        store.settings.sidebarClosed = true;
++    }
++
++    saveSidebarState();
++    if (event.detail === 0) {
++        void nextTick().then(() => toggleButton.value?.focus());
++    }
++}
++
++function closeSidebar() {
++    userChangedSidebar = true;
++    initialDesktopStateHandled = true;
++    store.settings.sidebarClosed = true;
++    saveSidebarState();
++}
++
++function goSearch() {
++    void router.push(store.lastSearchRoute || { name: "landing" });
++}
++
++function goFavorites() {
++    void router.push(
++        store.routes.favorites.lastRoute || {
++            name: "favorites",
++            params: { page: "1" },
++        },
++    );
++}
++
++function stopResizeListeners() {
++    window.removeEventListener("pointermove", onPointerMove);
++    window.removeEventListener("pointerup", onPointerUp);
++    window.removeEventListener("pointercancel", onPointerCancel);
++}
++
++function onPointerMove(event: PointerEvent) {
++    if (!resizeSession || event.pointerId !== resizeSession.pointerId) return;
++    sidebarWidth.value = resizeSidebarWidth(
++        resizeSession.startWidth,
++        resizeSession.startX,
++        event.clientX,
++        maxResizableWidth.value,
++    );
++}
++
++function finishResize(event: PointerEvent, cancelled = false) {
++    if (!resizeSession || event.pointerId !== resizeSession.pointerId) return;
++    if (cancelled) {
++        sidebarWidth.value = resizeSession.startWidth;
++    } else {
++        userChangedSidebar = true;
++        initialDesktopStateHandled = true;
++        saveSidebarState();
++    }
++    resizeSession = undefined;
++    stopResizeListeners();
++}
++
++function onPointerUp(event: PointerEvent) {
++    finishResize(event);
++}
++
++function onPointerCancel(event: PointerEvent) {
++    finishResize(event, true);
++}
++
++function startResize(event: PointerEvent) {
++    if (event.button !== 0 || isRail.value) return;
++    event.preventDefault();
++    resizeSession = {
++        pointerId: event.pointerId,
++        startX: event.clientX,
++        startWidth: sidebarWidth.value,
++    };
++    window.addEventListener("pointermove", onPointerMove);
++    window.addEventListener("pointerup", onPointerUp);
++    window.addEventListener("pointercancel", onPointerCancel);
++}
++
++function resizeWithKeyboard(event: KeyboardEvent) {
++    const step = event.shiftKey ? 40 : 10;
++    let nextWidth: number | undefined;
++    if (event.key === "ArrowLeft") nextWidth = sidebarWidth.value - step;
++    else if (event.key === "ArrowRight") nextWidth = sidebarWidth.value + step;
++    else if (event.key === "Home") nextWidth = SIDEBAR_MIN_WIDTH;
++    else if (event.key === "End") nextWidth = maxResizableWidth.value;
++    else return;
++
++    event.preventDefault();
++    sidebarWidth.value = clampSidebarWidth(nextWidth, maxResizableWidth.value);
++    userChangedSidebar = true;
++    initialDesktopStateHandled = true;
++    saveSidebarState();
++}
++
++onMounted(() => {
++    window.addEventListener("resize", onViewportResize);
++    initializeDesktopState();
++});
++
++onUnmounted(() => {
++    window.removeEventListener("resize", onViewportResize);
++    stopResizeListeners();
++});
+ </script>
+ 
+ <template>
+-    <header
++    <div
+         class="sidebar-container"
+-        :class="{ closed: store.settings.sidebarClosed }"
++        :class="{ closed: isRail }"
++        :style="{ '--sidebar-width': `${sidebarWidth}px` }"
+     >
+-        <div class="buttons">
+-            <button
+-                class="btn-sidebar btn-toggle"
+-                @click="
+-                    store.settings.sidebarClosed =
+-                        !store.settings.sidebarClosed;
+-                    store.saveSettings();
+-                "
+-                title="toggle sidebar"
++        <header class="buttons">
++            <md-gb-icon-button
++                ref="toggleButton"
++                color="tonal"
++                size="sm"
++                width="wide"
++                type="button"
++                @click="toggleSidebar"
++                :aria-expanded="!isRail"
++                aria-controls="sidebar-content"
++                aria-label="Toggle sidebar"
++                title="Toggle sidebar"
+             >
+-                <IconList class="bi" />
+-            </button>
+-
+-            <div class="spacing"></div>
+-
+-            <RouterLink :to="store.lastSearchRoute || { name: 'landing' }">
+-                <button class="btn-sidebar btn-nav" title="view search results">
+-                    <IconSearch class="bi" />
+-                </button>
+-            </RouterLink>
+-            <RouterLink
+-                :to="
+-                    store.routes.favorites.lastRoute || {
+-                        name: 'favorites',
+-                        params: { page: '1' },
+-                    }
+-                "
++                <md-gb-icon aria-hidden="true">menu</md-gb-icon>
++            </md-gb-icon-button>
++
++            <div class="spacing" aria-hidden="true"></div>
++
++            <md-gb-button-group
++                class="nav-button-group"
++                variant="connected"
++                selection="single"
++                required
++                aria-label="Primary navigation"
+             >
+-                <button
+-                    class="btn-sidebar btn-nav"
+-                    title="view favorites"
+-                    ref="favorites-btn"
++                <md-gb-button
++                    color="text"
++                    size="sm"
++                    square
++                    :selected="searchActive"
++                    aria-label="View search results"
++                    title="View search results"
++                    @click="goSearch"
+                 >
+-                    <IconHeart class="bi" />
+-                </button>
+-            </RouterLink>
+-        </div>
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >search</md-gb-icon
++                    >
++                </md-gb-button>
++                <md-gb-button
++                    color="text"
++                    size="sm"
++                    square
++                    :selected="favoritesActive"
++                    aria-label="View favorites"
++                    title="View favorites"
++                    @click="goFavorites"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
++                </md-gb-button>
++            </md-gb-button-group>
++        </header>
+ 
+-        <div class="content" v-show="!store.settings.sidebarClosed">
++        <div
++            class="sidebar-scrim"
++            aria-hidden="true"
++            @click="closeSidebar"
++        ></div>
++
++        <div id="sidebar-content" class="content" :inert="isRail">
+             <SidebarMain />
+             <SidebarFooter />
+         </div>
+-    </header>
++
++        <div
++            v-if="!isMobileViewport && !isRail"
++            class="resize-handle"
++            role="separator"
++            aria-orientation="vertical"
++            aria-label="Resize sidebar"
++            :aria-valuemin="SIDEBAR_MIN_WIDTH"
++            :aria-valuemax="maxResizableWidth"
++            :aria-valuenow="sidebarWidth"
++            :aria-valuetext="`${sidebarWidth} pixels`"
++            tabindex="0"
++            @pointerdown="startResize"
++            @keydown="resizeWithKeyboard"
++        ></div>
++    </div>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
+ @import "@/assets/breakpoints";
+ @import "@/assets/colors";
+ 
+ .sidebar-container {
++    position: relative;
++    z-index: 0;
+     display: flex;
++    flex: 0 0 var(--sidebar-width, 450px);
+     flex-direction: column;
+-    background-color: $color-sidebar;
++    width: var(--sidebar-width, 450px);
++    min-width: 0;
+     height: 100%;
++    background-color: var(--md-sys-color-surface-container, $color-sidebar);
+ 
+-    @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            position: absolute;
+-            top: 0;
+-            left: 0;
+-            right: 0;
+-            bottom: 0;
+-            z-index: 1;
+-        }
+-
+-        .sidebar-closed & {
+-            height: auto;
+-        }
++    &.closed {
++        flex-basis: 60px;
++        width: 60px;
+     }
+ }
+ 
++.buttons {
++    display: flex;
++    flex: none;
++    align-items: center;
++    gap: 0.5rem;
++    width: 100%;
++    height: 64px;
++    padding-inline: 8px;
++    background-color: var(--md-sys-color-surface-container, $color-sidebar);
++}
++
+ .content {
+-    width: 450px;
+-    margin-top: 0.8rem;
+     position: relative;
+     display: flex;
+-    flex-direction: column;
+     flex: 1;
++    flex-direction: column;
++    width: 100%;
+     min-height: 0;
++    overflow-y: auto;
++}
+ 
+-    @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
++@media (min-width: 601px) {
++    .sidebar-container.closed {
++        .buttons {
++            flex-direction: column;
++            width: 60px;
++            height: 100%;
++            padding-inline: 0;
++        }
++
++        .content {
++            display: none;
++        }
++
++        .nav-button-group {
++            flex-direction: column;
+         }
+     }
+ }
+ 
+-$sidebar-btn-width: 60px;
++.spacing {
++    flex: 1;
++}
+ 
+-.buttons {
++.nav-button-group {
+     display: flex;
+-    flex-direction: row;
+-    font-size: 0;
+     align-items: center;
+-    padding-right: 10px;
+ 
+-    .sidebar-open & {
+-        width: 100%;
++    md-gb-button::part(btn) {
++        --container-color: var(--md-sys-color-surface, #{$color-bg});
++        --icon-color: var(
++            --md-sys-color-on-surface-variant,
++            #{$color-primary-lighter}
++        );
+     }
+ 
+-    .router-link-active {
+-        .btn-sidebar {
+-            color: $color-primary-light;
+-            filter: drop-shadow(
+-                0 0 5px transparentize($color-primary-light, 0.6)
+-            );
+-        }
++    md-gb-button[selected]::part(btn) {
++        --container-color: var(
++            --md-sys-color-secondary-container,
++            #{$color-primary-darker}
++        );
++        --icon-color: var(
++            --md-sys-color-on-secondary-container,
++            #{$color-primary-light}
++        );
++    }
++
++    .ui-icon {
++        font-size: 24px;
+     }
+ }
+ 
+-.btn-sidebar {
+-    background: none;
+-    border: none;
+-    cursor: pointer;
+-    font-size: 0;
+-    width: 60px;
+-    height: 60px;
+-    color: $color-primary-lighter;
++.resize-handle {
++    position: absolute;
++    z-index: 3;
++    top: 0;
++    right: -4px;
++    bottom: 0;
++    width: 8px;
++    cursor: col-resize;
++    touch-action: none;
+ 
+-    .bi {
+-        width: 100%;
+-        height: 100%;
+-        vertical-align: baseline;
++    &:focus-visible,
++    &:hover {
++        outline: none;
++        background-color: var(--md-sys-color-primary, #{$color-primary-light});
++        opacity: 0.45;
+     }
+ }
+ 
+-.btn-toggle {
+-    padding: 6px;
++.sidebar-scrim {
++    display: none;
+ }
+ 
+-.btn-nav {
+-    padding: 14px 9px;
+-    width: $sidebar-btn-width - 10px;
+-}
++@media (max-width: $mobile-width) {
++    .sidebar-container {
++        position: fixed;
++        z-index: 10;
++        inset: 0;
++        width: auto;
++        height: auto;
++        flex: none;
++        background: transparent;
++        pointer-events: none;
++
++        .buttons,
++        .sidebar-scrim,
++        .content {
++            pointer-events: auto;
++        }
++    }
++
++    .buttons {
++        position: fixed;
++        z-index: 2;
++        top: 0;
++        left: 0;
++        width: 100%;
++        height: 64px;
++        padding-inline: 8px;
++        background-color: var(--md-sys-color-surface-container, $color-sidebar);
++    }
++
++    .sidebar-container.closed .buttons {
++        flex-direction: row;
++        width: 100%;
++        height: 64px;
++        padding-inline: 8px;
++    }
++
++    .sidebar-container:not(.closed) .buttons {
++        width: var(--sidebar-drawer-inline-size);
++        border-start-end-radius: 20px;
++        border-end-end-radius: 20px;
++    }
++
++    .content {
++        display: flex;
++        position: fixed;
++        z-index: 1;
++        top: 0;
++        bottom: 0;
++        left: 0;
++        width: var(--sidebar-drawer-inline-size);
++        max-width: calc(100vw - 16px);
++        padding-top: 64px;
++        box-sizing: border-box;
++        overflow-y: auto;
++        background-color: var(--md-sys-color-surface-container, $color-sidebar);
++        border-start-end-radius: 20px;
++        border-end-end-radius: 20px;
++        box-shadow: none;
++        transform: translateX(0);
++    }
+ 
+-@media (min-width: $mobile-width) {
+-    .closed {
++    .sidebar-container.closed .content {
++        transform: translateX(-100%);
++    }
++
++    .nav-button-group {
++        flex-direction: row;
++    }
++
++    .sidebar-scrim {
++        display: block;
++        position: fixed;
++        z-index: 0;
++        inset: 0;
++        background-color: var(--md-sys-color-scrim, #000);
++        opacity: 0;
++        visibility: hidden;
++        pointer-events: none;
++    }
++
++    .sidebar-container:not(.closed) .sidebar-scrim {
++        opacity: 0.32;
++        visibility: visible;
++        pointer-events: auto;
++    }
++
++    @media (prefers-reduced-motion: no-preference) {
+         .buttons {
+-            flex-direction: column;
+-            height: 100%;
+-            width: $sidebar-btn-width;
+-            padding-right: 0;
++            transition: width 250ms cubic-bezier(0.2, 0, 0, 1);
+         }
+ 
+-        .btn-small {
+-            width: $sidebar-btn-width;
++        .content {
++            transition: transform 250ms cubic-bezier(0.2, 0, 0, 1);
++        }
++
++        .sidebar-scrim {
++            transition:
++                opacity 250ms cubic-bezier(0.2, 0, 0, 1),
++                visibility 250ms;
+         }
+     }
+ }
+ 
+-.spacing {
+-    margin: auto;
++.sidebar-container {
++    --sidebar-drawer-inline-size: min(
++        var(--sidebar-width, 450px),
++        calc(100vw - 16px)
++    );
+ }
+ </style>
+diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
+index c9c5cad..47a7a9b 100644
+--- a/client/src/components/sidebar/footer/SidebarFooter.vue
++++ b/client/src/components/sidebar/footer/SidebarFooter.vue
+@@ -1,7 +1,9 @@
+ <script setup lang="ts">
+-import { type Component, computed } from "vue";
++import { type Component, computed, useTemplateRef } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store, { type SidebarFooterTab } from "@/store";
+-import IconChevronDown from "~icons/bi/chevron-down";
++import { moveTabIndicator } from "../tab-indicator";
++import { onTabKeydown } from "../tab-keyboard";
+ import AboutTab from "./AboutTab.vue";
+ import AccountTab from "./AccountTab.vue";
+ import HelpTab from "./HelpTab.vue";
+@@ -14,67 +16,169 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
+     account: AccountTab,
+ };
+ 
+-function switchTab(tab: SidebarFooterTab | null) {
+-    store.settings.selectedSidebarFooterTab = tab;
+-    store.saveSettings();
++const footer = useTemplateRef("footer");
++const tabs = useTemplateRef("tabs");
++type FooterTransition = { skipTransition(): void };
++let tabTransition: FooterTransition | undefined;
++
++function runFooterTransition(
++    scope: HTMLElement | null,
++    update: () => void,
++): FooterTransition | undefined {
++    type TransitionScope = HTMLElement & {
++        startViewTransition?: (callback: () => void) => FooterTransition;
++    };
++    const start = (scope as TransitionScope | null)?.startViewTransition;
++    const reducedMotion =
++        globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
++        false;
++    if (!scope || !start || reducedMotion) {
++        update();
++        return undefined;
++    }
++    return start.call(scope, update);
++}
++
++function switchTab(tab: SidebarFooterTab | null, event?: MouseEvent) {
++    tabTransition?.skipTransition();
++    tabTransition = undefined;
++    if (store.settings.selectedSidebarFooterTab === tab) return;
++    const update = () => {
++        if (tab === null)
++            footer.value
++                ?.querySelector<HTMLButtonElement>(".tab-btn.active")
++                ?.focus();
++        store.settings.selectedSidebarFooterTab = tab;
++        store.saveSettings();
++    };
++    if (event?.detail && (tab === null || !isOpen.value)) {
++        tabTransition = runFooterTransition(footer.value, update);
++    } else if (event && tab !== null) {
++        moveTabIndicator(tabs.value, event, update);
++    } else update();
+ }
+ 
+ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+ </script>
+ 
+ <template>
+-    <div class="tab-container" :class="{ closed: !isOpen }">
++    <div ref="footer" class="tab-container" :class="{ closed: !isOpen }">
+         <header class="tabs">
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active: store.settings.selectedSidebarFooterTab === 'about',
+-                }"
+-                @click="switchTab('about')"
++            <div
++                ref="tabs"
++                class="tab-list"
++                role="tablist"
++                aria-label="Sidebar settings"
++                @keydown="onTabKeydown"
+             >
+-                about
+-            </button>
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active: store.settings.selectedSidebarFooterTab === 'help',
+-                }"
+-                @click="switchTab('help')"
+-            >
+-                help
+-            </button>
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active:
+-                        store.settings.selectedSidebarFooterTab === 'settings',
+-                }"
+-                @click="switchTab('settings')"
+-            >
+-                settings
+-            </button>
+-
+-            <button
+-                class="tab-btn"
+-                :class="{
+-                    active:
+-                        store.settings.selectedSidebarFooterTab === 'account',
+-                }"
+-                @click="switchTab('account')"
+-            >
+-                account
+-            </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-about"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'about' ||
++                        !isOpen
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab === 'about',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'about'
++                    "
++                    @click="switchTab('about', $event)"
++                >
++                    about
++                </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-help"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'help'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab === 'help',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'help'
++                    "
++                    @click="switchTab('help', $event)"
++                >
++                    help
++                </button>
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-settings"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'settings'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab ===
++                            'settings',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'settings'
++                    "
++                    @click="switchTab('settings', $event)"
++                >
++                    settings
++                </button>
+ 
++                <button
++                    class="tab-btn"
++                    id="sidebar-footer-account"
++                    role="tab"
++                    :aria-controls="isOpen ? 'sidebar-footer-panel' : undefined"
++                    :tabindex="
++                        store.settings.selectedSidebarFooterTab === 'account'
++                            ? 0
++                            : -1
++                    "
++                    :class="{
++                        active:
++                            store.settings.selectedSidebarFooterTab ===
++                            'account',
++                    }"
++                    :aria-selected="
++                        store.settings.selectedSidebarFooterTab === 'account'
++                    "
++                    @click="switchTab('account', $event)"
++                >
++                    account
++                </button>
++            </div>
+             <button
+                 v-if="isOpen"
+                 class="tab-btn close-btn"
+-                @click="switchTab(null)"
++                aria-label="close"
++                @click="switchTab(null, $event)"
+             >
+-                <IconChevronDown class="bi" />
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >expand_more</md-gb-icon
++                >
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container" v-if="isOpen">
++        <div
++            class="tab-content-container"
++            v-if="isOpen"
++            role="tabpanel"
++            id="sidebar-footer-panel"
++            :aria-labelledby="`sidebar-footer-${store.settings.selectedSidebarFooterTab}`"
++        >
+             <div class="tab-content">
+                 <KeepAlive>
+                     <component
+@@ -91,37 +195,82 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+ </template>
+ 
+ <style lang="scss" scoped>
++@import "@/assets/colors";
++
+ .tab-container {
+     display: flex;
+     flex-direction: column;
++    flex: none;
+     min-height: 0;
++    view-transition-scope: all;
++
++    .tab-content-container {
++        view-transition-name: sidebar-footer-panel;
++    }
+ 
+     &:not(.closed) {
++        // Keep the tabs anchored when their panels have different content heights.
++        flex: 1 1 0;
++
+         .tabs {
+-            border-bottom: 1px solid #555;
++            border-bottom: 1px solid var(--md-sys-color-outline-variant, #555);
+         }
+     }
+ }
+ 
+ .tabs {
+     display: flex;
+-    padding: 0 0.8rem;
++    flex: none;
++    align-items: center;
++    padding-inline: 0.5rem;
+     gap: 0.4rem;
+ }
+ 
+ .tab-btn {
+-    border: 1px solid #555;
+-    border-bottom: none;
+-    border-radius: 4px 4px 0 0;
+-    background-color: #1e1e1e;
+-    color: #999;
+-    cursor: pointer;
+     width: min-content;
++}
+ 
+-    &.active {
+-        border-color: #695675;
+-        color: #bb9fce;
+-        background-color: #342b3a;
++.tab-list {
++    display: flex;
++    position: relative;
++    min-width: 0;
++    gap: 0.4rem;
++    --active-indicator-height: 2px;
++    --active-indicator-color: var(
++        --md-sys-color-primary,
++        #{$color-primary-light}
++    );
++}
++
++@supports (anchor-name: --sidebar-footer-selected) and (left: anchor(left)) {
++    .tab-list {
++        anchor-scope: --sidebar-footer-selected;
++
++        &:has([aria-selected="true"])::after {
++            content: "";
++            position: absolute;
++            position-anchor: --sidebar-footer-selected;
++            left: anchor(left);
++            right: anchor(right);
++            bottom: 0;
++            border-block-end: var(--active-indicator-height) solid
++                var(--active-indicator-color);
++            transform-origin: left center;
++            pointer-events: none;
++        }
++    }
++
++    .tab-list .tab-btn[aria-selected="true"] {
++        anchor-name: --sidebar-footer-selected;
++        &::after {
++            display: none;
++        }
++    }
++}
++
++@media (forced-colors: active) {
++    .tab-btn[aria-selected="true"]::after {
++        border-block-end: var(--active-indicator-height) solid CanvasText;
+     }
+ }
+ 
+@@ -136,6 +285,86 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+ }
+ 
+ .tab-content {
++    min-inline-size: 0;
+     margin: 0.8rem;
+ }
++
++.tab-btn {
++    position: relative;
++    border: 0;
++    border-radius: 12px 12px 0 0;
++    padding: 0.6rem 0.5rem;
++    background: transparent;
++    color: var(--md-sys-color-on-surface-variant, #999);
++    cursor: pointer;
++    font-size: 16px;
++
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary, #{$color-primary-light});
++        outline-offset: -2px;
++    }
++
++    &.active {
++        color: var(--md-sys-color-on-surface, #{$color-primary-light});
++    }
++}
++
++.tab-btn[aria-selected="true"]::after {
++    content: "";
++    position: absolute;
++    right: 0.35rem;
++    bottom: 0;
++    left: 0.35rem;
++    border-bottom: 2px solid
++        var(--md-sys-color-primary, #{$color-primary-light});
++}
++
++.close-btn {
++    align-self: center;
++    &.active::after {
++        content: none;
++    }
++
++    .ui-icon {
++        font-size: 20px;
++    }
++}
++</style>
++
++<style>
++/* Material 3 Expressive default spatial web curve. */
++@media (prefers-reduced-motion: no-preference) {
++    .tab-container::view-transition-group(sidebar-footer-panel) {
++        animation-duration: var(
++            --md-sys-motion-spring-default-spatial-duration
++        );
++        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++    }
++    .tab-container::view-transition-old(sidebar-footer-panel) {
++        animation: footer-slide-out
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++    .tab-container::view-transition-new(sidebar-footer-panel) {
++        animation: footer-slide-in
++            var(--md-sys-motion-spring-default-spatial-duration)
++            var(--md-sys-motion-spring-default-spatial) both;
++    }
++}
++@keyframes footer-slide-in {
++    from {
++        transform: translateY(100%);
++    }
++    to {
++        transform: translateY(0);
++    }
++}
++@keyframes footer-slide-out {
++    from {
++        transform: translateY(0);
++    }
++    to {
++        transform: translateY(100%);
++    }
++}
+ </style>
+diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
+index 46285e8..eb969c2 100644
+--- a/client/src/components/sidebar/main/SidebarMain.vue
++++ b/client/src/components/sidebar/main/SidebarMain.vue
+@@ -1,7 +1,9 @@
+ <script setup lang="ts">
+-import { type Component, computed, ref } from "vue";
++import { type Component, computed, ref, useTemplateRef } from "vue";
+ import news from "@/news";
+ import store from "@/store";
++import { moveTabIndicator } from "../tab-indicator";
++import { onTabKeydown } from "../tab-keyboard";
+ import NewsTab from "./NewsTab.vue";
+ import RecentTab from "./RecentTab.vue";
+ import SavedTab from "./SavedTab.vue";
+@@ -15,9 +17,12 @@ const tabComponents: Record<Tab, Component> = {
+     news: NewsTab,
+ };
+ const currentTab = ref<Tab>("search");
++const tabs = useTemplateRef("tabs");
+ 
+-function switchTab(tab: Tab) {
+-    currentTab.value = tab;
++function switchTab(tab: Tab, event: MouseEvent) {
++    moveTabIndicator(tabs.value, event, () => {
++        currentTab.value = tab;
++    });
+ }
+ 
+ const numUnreadNews = computed(() => {
+@@ -33,38 +38,64 @@ const numUnreadNews = computed(() => {
+ 
+ <template>
+     <div class="tab-container">
+-        <header class="tabs">
++        <header
++            ref="tabs"
++            class="tabs"
++            role="tablist"
++            aria-label="Sidebar"
++            @keydown="onTabKeydown"
++        >
+             <button
+                 class="tab-btn"
++                id="sidebar-main-search"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'search'"
++                :tabindex="currentTab === 'search' ? 0 : -1"
+                 :class="{ active: currentTab === 'search' }"
+-                @click="switchTab('search')"
++                @click="switchTab('search', $event)"
+             >
+                 search
+             </button>
+             <button
+                 class="tab-btn"
++                id="sidebar-main-recent"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'recent'"
++                :tabindex="currentTab === 'recent' ? 0 : -1"
+                 :class="{ active: currentTab === 'recent' }"
+-                @click="switchTab('recent')"
++                @click="switchTab('recent', $event)"
+             >
+                 recent
+             </button>
+             <button
+                 class="tab-btn"
++                id="sidebar-main-saved"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'saved'"
++                :tabindex="currentTab === 'saved' ? 0 : -1"
+                 :class="{ active: currentTab === 'saved' }"
+-                @click="switchTab('saved')"
++                @click="switchTab('saved', $event)"
+             >
+                 saved
+             </button>
+ 
+-            <div class="spacer" />
++            <div class="spacer" role="presentation" />
+ 
+             <button
+                 class="tab-btn"
++                id="sidebar-main-news"
++                role="tab"
++                aria-controls="sidebar-main-panel"
++                :aria-selected="currentTab === 'news'"
++                :tabindex="currentTab === 'news' ? 0 : -1"
+                 :class="{
+                     active: currentTab === 'news',
+                     highlight: numUnreadNews > 0,
+                 }"
+-                @click="switchTab('news')"
++                @click="switchTab('news', $event)"
+             >
+                 news
+                 <template v-if="numUnreadNews > 0"
+@@ -73,7 +104,12 @@ const numUnreadNews = computed(() => {
+             </button>
+         </header>
+ 
+-        <div class="tab-content-container">
++        <div
++            class="tab-content-container"
++            role="tabpanel"
++            id="sidebar-main-panel"
++            :aria-labelledby="`sidebar-main-${currentTab}`"
++        >
+             <div class="tab-content">
+                 <KeepAlive>
+                     <component :is="tabComponents[currentTab]" />
+@@ -96,40 +132,52 @@ const numUnreadNews = computed(() => {
+ 
+     &:not(.closed) {
+         .tabs {
+-            border-bottom: 1px solid #555;
++            border-bottom: 1px solid var(--md-sys-color-outline-variant, #555);
+         }
+     }
+ }
+ 
+ .tabs {
+     display: flex;
++    position: relative;
++    --leading-space: 0px;
++    --trailing-space: 0px;
++    --active-indicator-inset: 0px;
++    --active-indicator-height: 2px;
++    --active-indicator-shape: 1px;
++    --active-indicator-color: var(
++        --md-sys-color-primary,
++        #{$color-primary-light}
++    );
+     padding: 0 0.8rem;
+     gap: 0.4rem;
++    overflow-x: auto;
++    background-color: var(--md-sys-color-surface-container, $color-sidebar);
+ 
+     .spacer {
+         flex: 1;
++        min-width: 0;
+     }
+ }
+ 
+ .tab-btn {
+-    border: 1px solid #555;
+-    border-bottom: none;
+-    border-radius: 4px 4px 0 0;
+-    background-color: #1e1e1e;
+-    color: #999;
++    position: relative;
++    border: 0;
++    border-radius: 12px 12px 0 0;
++    padding: 0.6rem 0.5rem;
++    background: transparent;
++    color: var(--md-sys-color-on-surface-variant, #999);
+     cursor: pointer;
+     font-size: 16px;
+     max-width: 100%;
+ 
+-    &.active {
+-        border-color: $color-primary-lighter;
+-        color: $color-primary-light;
+-        background-color: $color-primary;
++    &:focus-visible {
++        outline: 2px solid var(--md-sys-color-primary, #{$color-primary-light});
++        outline-offset: -2px;
+     }
+ 
+     &.highlight {
+         font-weight: bold;
+-        color: $color-primary-light;
+     }
+ }
+ 
+@@ -146,11 +194,73 @@ const numUnreadNews = computed(() => {
+ p,
+ li {
+     font-size: 16px;
+-    color: #999;
+ 
+     a,
+     a:visited {
+         color: $color-primary-light;
+     }
+ }
++
++@supports (anchor-name: --sidebar-main-selected) and (left: anchor(left)) {
++    .tabs {
++        anchor-scope: --sidebar-main-selected;
++
++        &::after {
++            content: "";
++            position: absolute;
++            position-anchor: --sidebar-main-selected;
++            left: calc(
++                anchor(left) + var(--leading-space) +
++                    var(--active-indicator-inset)
++            );
++            right: calc(
++                anchor(right) + var(--trailing-space) +
++                    var(--active-indicator-inset)
++            );
++            bottom: 0;
++            border-block-end: var(--active-indicator-height) solid
++                var(--active-indicator-color);
++            border-radius: var(--active-indicator-shape);
++            transform-origin: left center;
++            pointer-events: none;
++        }
++    }
++
++    .tabs .tab-btn[aria-selected="true"] {
++        anchor-name: --sidebar-main-selected;
++        &::after {
++            display: none;
++        }
++    }
++}
++
++@media (forced-colors: active) {
++    .tab-btn[aria-selected="true"]::after {
++        border-block-end: var(--active-indicator-height) solid CanvasText;
++    }
++}
++
++.tab-btn {
++    &.active {
++        background-color: transparent;
++        color: var(--md-sys-color-primary, #{$color-primary-light});
++    }
++
++    // The unread-news highlight keeps the bold weight from the tab
++    // styles above; its label takes the on-surface-variant color
++    // for unselected tabs, not $color-primary-light.
++    &.highlight:not(.active) {
++        color: var(--md-sys-color-on-surface-variant, #999);
++    }
++}
++
++.tab-btn[aria-selected="true"]::after {
++    content: "";
++    position: absolute;
++    right: 0.35rem;
++    bottom: 0;
++    left: 0.35rem;
++    border-bottom: 2px solid
++        var(--md-sys-color-primary, #{$color-primary-light});
++}
+ </style>
+diff --git a/client/src/components/sidebar/tab-indicator.ts b/client/src/components/sidebar/tab-indicator.ts
+new file mode 100644
+index 0000000..dd488dd
+--- /dev/null
++++ b/client/src/components/sidebar/tab-indicator.ts
+@@ -0,0 +1,85 @@
++import { nextTick } from "vue";
++
++const animations = new WeakMap<HTMLElement, Animation>();
++const revisions = new WeakMap<HTMLElement, number>();
++
++function indicatorBounds(list: HTMLElement) {
++    const style = getComputedStyle(list, "::after");
++    const left = parseFloat(style.left);
++    const width = parseFloat(style.width);
++    if (!Number.isFinite(left) || !Number.isFinite(width) || width <= 0) return;
++    const matrix =
++        style.transform && style.transform !== "none"
++            ? new DOMMatrixReadOnly(style.transform)
++            : null;
++    return {
++        left: left + (matrix?.m41 ?? 0),
++        width: width * (matrix?.m11 ?? 1),
++    };
++}
++
++/** Position once, then animate only the indicator's transform. */
++export function moveTabIndicator(
++    list: HTMLElement | null,
++    event: MouseEvent,
++    update: () => void,
++) {
++    if (!list) {
++        update();
++        return;
++    }
++    const revision = (revisions.get(list) ?? 0) + 1;
++    revisions.set(list, revision);
++    const supportsAnchorPositioning =
++        globalThis.CSS?.supports?.("anchor-name: --tab") ?? false;
++    const reducedMotion =
++        globalThis.matchMedia?.("(prefers-reduced-motion: reduce)").matches ??
++        false;
++    if (
++        !event.detail ||
++        !list.querySelector('[aria-selected="true"]') ||
++        !supportsAnchorPositioning ||
++        reducedMotion
++    ) {
++        animations.get(list)?.cancel();
++        update();
++        return;
++    }
++    const before = indicatorBounds(list);
++    animations.get(list)?.cancel();
++    update();
++    void nextTick().then(() => {
++        if (revisions.get(list) !== revision || !before) return;
++        const after = indicatorBounds(list);
++        if (
++            !after ||
++            (before.left === after.left && before.width === after.width)
++        )
++            return;
++        const tokens = getComputedStyle(list);
++        const durationToken = tokens
++            .getPropertyValue("--md-sys-motion-spring-default-spatial-duration")
++            .trim();
++        const duration =
++            parseFloat(durationToken) *
++            (durationToken.endsWith("ms") ? 1 : 1000);
++        const easing = tokens
++            .getPropertyValue("--md-sys-motion-spring-default-spatial")
++            .trim();
++        if (!Number.isFinite(duration) || !easing) return;
++        try {
++            const animation = list.animate(
++                [
++                    {
++                        transform: `translateX(${before.left - after.left}px) scaleX(${before.width / after.width})`,
++                    },
++                    { transform: "translateX(0) scaleX(1)" },
++                ],
++                { duration, easing, pseudoElement: "::after" },
++            );
++            animations.set(list, animation);
++        } catch {
++            // Unsupported pseudo-element animation leaves the indicator at its destination.
++        }
++    });
++}
+-- 
+2.47.3
+

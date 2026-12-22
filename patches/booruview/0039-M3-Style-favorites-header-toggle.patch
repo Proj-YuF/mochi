@@ -1,0 +1,60 @@
+From 8686d7a22af52ce9f4c139c8e4d82e98eb4d1e07 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:13:15 -0500
+Subject: [PATCH] [M3] Style favorites header toggle
+
+---
+ .../components/favorites/FavoritesHeader.vue  | 20 ++++++++++++-------
+ 1 file changed, 13 insertions(+), 7 deletions(-)
+
+diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
+index c4b6e0b..911b7ff 100644
+--- a/client/src/components/favorites/FavoritesHeader.vue
++++ b/client/src/components/favorites/FavoritesHeader.vue
+@@ -1,8 +1,7 @@
+ <script setup lang="ts">
+ import { onMounted, onUnmounted, ref } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store from "@/store";
+-import IconChevronDown from "~icons/bi/chevron-down";
+-import IconChevronUp from "~icons/bi/chevron-up";
+ import ImportGelbooruFavs from "./ImportGelbooruFavs.vue";
+ 
+ const showFavsModal = ref(false);
+@@ -37,8 +36,15 @@ onUnmounted(() =>
+         </button>
+     </div>
+     <button class="header-toggle-btn" @click="onToggle">
+-        <IconChevronUp v-if="store.settings.favHeaderOpen" class="bi" />
+-        <IconChevronDown v-else class="bi" />
++        <md-gb-icon
++            v-if="store.settings.favHeaderOpen"
++            class="ui-icon"
++            aria-hidden="true"
++            >expand_less</md-gb-icon
++        >
++        <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++            >expand_more</md-gb-icon
++        >
+     </button>
+ 
+     <Teleport to="body">
+@@ -61,12 +67,12 @@ onUnmounted(() =>
+ }
+ 
+ .header-toggle-btn {
+-    border: 1px solid #666;
++    border: 1px solid var(--md-sys-color-outline);
+     border-top: none;
+     padding: 0.6rem 1.6rem;
+     border-radius: 0 0 6px 6px;
+-    background-color: #1e1e1e;
+-    color: #aaa;
++    background-color: var(--md-sys-color-surface-container-low);
++    color: var(--md-sys-color-on-surface-variant);
+     cursor: pointer;
+     display: block;
+     margin: auto;
+-- 
+2.47.3
+

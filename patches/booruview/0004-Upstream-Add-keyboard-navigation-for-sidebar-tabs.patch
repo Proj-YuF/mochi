@@ -1,0 +1,106 @@
+From bd9e985821f1107f75adc8c7c8a4a0f72240cf9e Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:03:47 -0500
+Subject: [PATCH] [Upstream] Add keyboard navigation for sidebar tabs
+
+---
+ .../components/sidebar/tab-keyboard.test.ts   | 63 +++++++++++++++++++
+ client/src/components/sidebar/tab-keyboard.ts | 16 +++++
+ 2 files changed, 79 insertions(+)
+ create mode 100644 client/src/components/sidebar/tab-keyboard.test.ts
+ create mode 100644 client/src/components/sidebar/tab-keyboard.ts
+
+diff --git a/client/src/components/sidebar/tab-keyboard.test.ts b/client/src/components/sidebar/tab-keyboard.test.ts
+new file mode 100644
+index 0000000..448d42b
+--- /dev/null
++++ b/client/src/components/sidebar/tab-keyboard.test.ts
+@@ -0,0 +1,63 @@
++import { afterEach, describe, expect, it } from "vitest";
++import { onTabKeydown } from "./tab-keyboard";
++
++let tabList: HTMLElement | null = null;
++
++afterEach(() => {
++    tabList?.remove();
++    tabList = null;
++});
++
++describe("sidebar tab keyboard navigation", () => {
++    it("moves focus with arrows without selecting another tab", () => {
++        tabList = document.createElement("div");
++        tabList.innerHTML = `
++            <button role="tab" aria-selected="true">Search</button>
++            <button role="tab" aria-selected="false">Recent</button>
++        `;
++        tabList.addEventListener("keydown", onTabKeydown);
++        document.body.append(tabList);
++        const tabs = tabList.querySelectorAll<HTMLButtonElement>("[role=tab]");
++        tabs[0].focus();
++
++        tabs[0].dispatchEvent(
++            new KeyboardEvent("keydown", {
++                key: "ArrowRight",
++                bubbles: true,
++                cancelable: true,
++            }),
++        );
++
++        expect(document.activeElement).toBe(tabs[1]);
++        expect(tabs[0].getAttribute("aria-selected")).toBe("true");
++        expect(tabs[1].getAttribute("aria-selected")).toBe("false");
++    });
++
++    it("wraps arrow navigation and supports Home and End", () => {
++        tabList = document.createElement("div");
++        tabList.innerHTML = `
++            <button role="tab">Search</button>
++            <button role="tab">Recent</button>
++            <button role="tab">Saved</button>
++        `;
++        tabList.addEventListener("keydown", onTabKeydown);
++        document.body.append(tabList);
++        const tabs = tabList.querySelectorAll<HTMLButtonElement>("[role=tab]");
++
++        tabs[0].focus();
++        tabs[0].dispatchEvent(
++            new KeyboardEvent("keydown", { key: "ArrowLeft", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(tabs[2]);
++
++        tabs[2].dispatchEvent(
++            new KeyboardEvent("keydown", { key: "Home", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(tabs[0]);
++
++        tabs[0].dispatchEvent(
++            new KeyboardEvent("keydown", { key: "End", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(tabs[2]);
++    });
++});
+diff --git a/client/src/components/sidebar/tab-keyboard.ts b/client/src/components/sidebar/tab-keyboard.ts
+new file mode 100644
+index 0000000..6922e90
+--- /dev/null
++++ b/client/src/components/sidebar/tab-keyboard.ts
+@@ -0,0 +1,16 @@
++/** Move focus without selecting: selecting footer tabs persists settings. */
++export function onTabKeydown(event: KeyboardEvent) {
++    const list = event.currentTarget as HTMLElement;
++    const tabs = [...list.querySelectorAll<HTMLButtonElement>('[role="tab"]')];
++    const index = tabs.indexOf(document.activeElement as HTMLButtonElement);
++    if (index < 0) return;
++    let target = index;
++    if (event.key === "ArrowRight") target = (index + 1) % tabs.length;
++    else if (event.key === "ArrowLeft")
++        target = (index + tabs.length - 1) % tabs.length;
++    else if (event.key === "Home") target = 0;
++    else if (event.key === "End") target = tabs.length - 1;
++    else return;
++    event.preventDefault();
++    tabs[target]?.focus();
++}
+-- 
+2.47.3
+

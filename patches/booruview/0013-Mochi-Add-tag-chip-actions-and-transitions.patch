@@ -1,0 +1,1061 @@
+From 5969ec001a51aeb2ae5f54050cc1c88a8d390a02 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:05:54 -0500
+Subject: [PATCH] [Mochi] Add tag chip actions and transitions
+
+---
+ client/src/components/tag-chip/Chip.test.ts   |  99 ++++++
+ client/src/components/tag-chip/Chip.vue       | 290 +++++++++++-----
+ client/src/components/tag-chip/ChipMenu.vue   |  10 +
+ .../tag-chip/ChipMenuOptions.test.ts          | 160 +++++++++
+ .../components/tag-chip/ChipMenuOptions.vue   | 327 +++++++++++-------
+ 5 files changed, 676 insertions(+), 210 deletions(-)
+ create mode 100644 client/src/components/tag-chip/Chip.test.ts
+ create mode 100644 client/src/components/tag-chip/ChipMenuOptions.test.ts
+
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+new file mode 100644
+index 0000000..8cf4cf0
+--- /dev/null
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -0,0 +1,99 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { toValue } from "vue";
++import Chip from "@/components/tag-chip/Chip.vue";
++import { router } from "@/router";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("@material/web/labs/gb/styles/icon/md-gb-icon.js", () => ({}));
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function mountChip(
++    tag: Tag,
++    style: ChipStyle = "default",
++    actions: ChipActions = {},
++    jiggle = false,
++) {
++    wrapper = mount(Chip, {
++        props: { tag: { tag, style }, actions, jiggle },
++        global: { plugins: [router] },
++    });
++    return wrapper;
++}
++
++describe("Chip", () => {
++    beforeEach(() => {
++        resetStore();
++        store.chipMenu = null;
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it.each<[TagType, string]>([
++        ["artist", "--mochi-sys-color-artist"],
++        ["character", "--mochi-sys-color-character"],
++        ["copyright", "--mochi-sys-color-copyright"],
++        ["deprecated", "--mochi-sys-color-deprecated"],
++        ["metadata", "--mochi-sys-color-metadata"],
++        ["tag", "--md-sys-color-primary"],
++        ["unknown", "--mochi-sys-color-unknown"],
++    ])("uses semantic token colors for %s tags", (type, token) => {
++        const chip = mountChip(makeTag("example", type)).find(".chip");
++
++        expect(chip.classes()).toContain(`tag-${type}`);
++        expect(chip.element.getAttribute("style")).toContain(token);
++    });
++
++    it("uses an accessible link trigger and opens its action menu on click", async () => {
++        const chip = mountChip(makeTag("dog"));
++        const link = chip.find("a");
++
++        expect(link.attributes("href")).toBe("/search/1/dog");
++        expect(link.attributes("target")).toBe("_blank");
++        expect(link.attributes("rel")).toBe("noopener");
++        expect(link.attributes("aria-haspopup")).toBe("menu");
++        expect(link.attributes("aria-expanded")).toBe("false");
++        expect(link.find(".chip").attributes("data-ripple-surface")).toBe("");
++
++        await link.trigger("click");
++
++        expect(store.chipMenu?.tag.name).toBe("dog");
++        expect(toValue(store.chipMenu?.anchor)).toBe(link.element);
++        expect(link.attributes("aria-expanded")).toBe("true");
++    });
++
++    it("keeps static chips out of the link and action-menu interaction", async () => {
++        const chip = mountChip(makeTag("rating:general"), "default", {
++            static: true,
++        });
++        const link = chip.find("a");
++
++        expect(link.attributes("href")).toBeUndefined();
++        expect(link.attributes("aria-haspopup")).toBeUndefined();
++        await chip.find(".chip").trigger("click");
++        expect(store.chipMenu).toBeNull();
++    });
++
++    it("shows the selected icon while reserving chip space before its stepped reveal", () => {
++        const chip = mountChip(makeTag("dog", "tag"), "checkmark");
++
++        expect(chip.find(".chip").classes()).toContain("selected");
++        expect(chip.find("md-gb-icon").text()).toBe("check");
++        expect(chip.find("md-gb-icon").attributes("aria-hidden")).toBe("true");
++        expect(chip.find(".chip").element.getAttribute("style")).toContain(
++            "--chip-icon-slot-width: 22px",
++        );
++    });
++
++    it("does not animate chip reflow for the legacy jiggle prop", () => {
++        const chip = mountChip(makeTag("dog"), "default", {}, true);
++
++        expect(chip.find(".chip").classes()).not.toContain("jiggle");
++    });
++});
+diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
+index 5929345..3fa974b 100644
+--- a/client/src/components/tag-chip/Chip.vue
++++ b/client/src/components/tag-chip/Chip.vue
+@@ -1,25 +1,23 @@
+ <script setup lang="ts">
+-import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
++import { computed, toValue, useTemplateRef } from "vue";
+ import { useRouter } from "vue-router";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import store from "@/store";
+ import type { ChipActions } from "@/types";
+-import IconBan from "~icons/bi/ban";
+-import IconCheckLg from "~icons/bi/check-lg";
+-import IconHeartFill from "~icons/bi/heart-fill";
+ 
+ const {
+     tag,
+     actions = {},
+-    jiggle = false,
+     showHeart = true,
+ } = defineProps<{
++    // Retained for existing TagList callers; chips no longer jiggle or
++    // animate neighboring layout when query state changes.
+     jiggle?: boolean;
+     showHeart?: boolean;
+     tag: TagChip;
+     actions?: ChipActions;
+ }>();
+ 
+-const hasJiggled = ref(false);
+ const chipRef = useTemplateRef("chip");
+ 
+ const favTags = store.favoriteTags();
+@@ -29,10 +27,88 @@ const isFavorited = computed(
+ 
+ const cls = computed(() => ({
+     [`tag-${tag.tag.type}`]: true,
++    selected: tag.style === "checkmark",
+     strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
+-    jiggle: jiggle && !hasJiggled.value,
+ }));
+ 
++const semanticColors: Record<
++    TagType,
++    { label: string; container: string; onContainer: string }
++> = {
++    artist: {
++        label: "var(--mochi-sys-color-artist, var(--md-sys-color-error, currentColor))",
++        container:
++            "var(--mochi-sys-color-artist-container, var(--md-sys-color-error-container, var(--md-sys-color-surface-container)))",
++        onContainer:
++            "var(--mochi-sys-color-on-artist-container, var(--md-sys-color-on-error-container, var(--md-sys-color-on-surface)))",
++    },
++    character: {
++        label: "var(--mochi-sys-color-character, var(--md-sys-color-secondary, currentColor))",
++        container:
++            "var(--mochi-sys-color-character-container, var(--md-sys-color-secondary-container, var(--md-sys-color-surface-container)))",
++        onContainer:
++            "var(--mochi-sys-color-on-character-container, var(--md-sys-color-on-secondary-container, var(--md-sys-color-on-surface)))",
++    },
++    copyright: {
++        label: "var(--mochi-sys-color-copyright, var(--md-sys-color-tertiary, currentColor))",
++        container:
++            "var(--mochi-sys-color-copyright-container, var(--md-sys-color-tertiary-container, var(--md-sys-color-surface-container)))",
++        onContainer:
++            "var(--mochi-sys-color-on-copyright-container, var(--md-sys-color-on-tertiary-container, var(--md-sys-color-on-surface)))",
++    },
++    deprecated: {
++        label: "var(--mochi-sys-color-deprecated, var(--md-sys-color-on-surface-variant, currentColor))",
++        container:
++            "var(--mochi-sys-color-deprecated-container, var(--md-sys-color-surface-container))",
++        onContainer:
++            "var(--mochi-sys-color-on-deprecated-container, var(--md-sys-color-on-surface))",
++    },
++    metadata: {
++        label: "var(--mochi-sys-color-metadata, var(--md-sys-color-tertiary, currentColor))",
++        container:
++            "var(--mochi-sys-color-metadata-container, var(--md-sys-color-tertiary-container, var(--md-sys-color-surface-container)))",
++        onContainer:
++            "var(--mochi-sys-color-on-metadata-container, var(--md-sys-color-on-tertiary-container, var(--md-sys-color-on-surface)))",
++    },
++    tag: {
++        label: "var(--md-sys-color-primary, currentColor)",
++        container:
++            "var(--md-sys-color-primary-container, var(--md-sys-color-surface-container))",
++        onContainer:
++            "var(--md-sys-color-on-primary-container, var(--md-sys-color-on-surface))",
++    },
++    unknown: {
++        label: "var(--mochi-sys-color-unknown, var(--md-sys-color-on-surface-variant, currentColor))",
++        container:
++            "var(--mochi-sys-color-unknown-container, var(--md-sys-color-surface-container))",
++        onContainer:
++            "var(--mochi-sys-color-on-unknown-container, var(--md-sys-color-on-surface))",
++    },
++};
++
++const chipStyle = computed(() => {
++    const colors = semanticColors[tag.tag.type];
++    const icons =
++        Number(tag.style === "checkmark" || tag.style === "blacklist") +
++        Number(showHeart && isFavorited.value);
++    const iconContentWidth = icons === 0 ? 0 : icons * 18 + (icons - 1) * 4;
++
++    return {
++        "--chip-semantic-color": colors.label,
++        "--chip-container-color": colors.container,
++        "--chip-on-container-color": colors.onContainer,
++        "--chip-icon-slot-width":
++            icons === 0 ? "0px" : `${iconContentWidth + 4}px`,
++        "--chip-icon-content-width": `${iconContentWidth}px`,
++    };
++});
++
++const isOpen = computed(
++    () =>
++        store.chipMenu !== null &&
++        toValue(store.chipMenu.anchor) === chipRef.value,
++);
++
+ const router = useRouter();
+ const openInNewTabLink = computed(() => {
+     const negated = tag.style === "strikethrough";
+@@ -69,36 +145,57 @@ function onClickLink(e: MouseEvent) {
+         return;
+     }
+ 
+-    // Prevent the link from triggering if the user is just clicking it normally.
+-    // Control clicking or middle clicking will still trigger the link to open
+-    if (!e.ctrlKey && e.button === 0) {
++    // Plain clicks open the chip menu. Modified clicks keep the link's
++    // native open-in-new-tab or open-in-window behavior.
++    if (
++        !e.ctrlKey &&
++        !e.metaKey &&
++        !e.shiftKey &&
++        !e.altKey &&
++        e.button === 0
++    ) {
+         e.preventDefault();
++        onClick();
+     }
+ }
+-
+-onMounted(() => {
+-    if (jiggle) {
+-        // Prevents the jiggle animation from playing when the sidebar
+-        // is opened (display:none triggers animations)
+-        setTimeout(() => {
+-            hasJiggled.value = true;
+-        }, 1000);
+-    }
+-});
+ </script>
+ 
+ <template>
+-    <a :href="openInNewTabLink" target="_blank" @click="onClickLink">
+-        <div class="chip" :class="cls" ref="chip" @click="onClick">
+-            <span class="icons"
+-                ><IconCheckLg
+-                    class="bi"
+-                    v-if="tag.style === 'checkmark'" /><IconBan
+-                    class="bi"
+-                    v-if="tag.style === 'blacklist'" /><IconHeartFill
+-                    class="fav-heart bi"
+-                    v-if="showHeart && isFavorited"
+-            /></span>
++    <a
++        ref="chip"
++        :href="actions.static ? undefined : openInNewTabLink"
++        :target="actions.static ? undefined : '_blank'"
++        :rel="actions.static ? undefined : 'noopener'"
++        :aria-haspopup="actions.static ? undefined : 'menu'"
++        :aria-expanded="actions.static ? undefined : isOpen"
++        @click="onClickLink"
++    >
++        <div
++            class="chip"
++            data-ripple-surface
++            :class="[cls, { static: actions.static }]"
++            :style="chipStyle"
++        >
++            <span class="icon-slot"
++                ><span class="icons"
++                    ><md-gb-icon
++                        v-if="tag.style === 'checkmark'"
++                        class="ui-icon"
++                        aria-hidden="true"
++                        >check</md-gb-icon
++                    ><md-gb-icon
++                        v-if="tag.style === 'blacklist'"
++                        class="ui-icon"
++                        aria-hidden="true"
++                        >block</md-gb-icon
++                    ><md-gb-icon
++                        v-if="showHeart && isFavorited"
++                        class="icon-filled fav-heart ui-icon"
++                        aria-hidden="true"
++                        >favorite</md-gb-icon
++                    ></span
++                ></span
++            >
+             {{ tag.tag.name
+             }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
+                 (deprecated)</span
+@@ -108,87 +205,104 @@ onMounted(() => {
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/colors";
+-
+ .chip {
+-    padding: 0.5rem 0.6rem;
+-    border: none;
+-    border-radius: 0.5rem;
+-    display: inline-block;
++    display: inline-flex;
++    align-items: center;
++    box-sizing: border-box;
++    min-height: 32px;
++    padding: 4px 12px;
++    border: 1px solid
++        color-mix(
++            in srgb,
++            var(--chip-semantic-color) 24%,
++            var(--md-sys-color-outline-variant, currentColor)
++        );
++    border-radius: var(--md-sys-shape-corner-sm, 8px);
++    background: var(--md-sys-color-surface-container-low, transparent);
++    color: var(--chip-semantic-color);
++    box-shadow: var(--md-sys-elevation-shadow-0, none);
++    font: var(--md-sys-typescale-label-lg, inherit);
++    letter-spacing: var(--md-sys-typescale-label-lg-tracking, normal);
++    font-variation-settings: var(--md-sys-typescale-label-lg-axes, normal);
++    -webkit-font-smoothing: antialiased;
++    user-select: none;
++    transition: border-radius 180ms ease;
+     word-break: break-all;
+     cursor: pointer;
+-    color: #fff;
+-    text-shadow: 0 0 2px black;
+-    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
+ 
+-    .warning {
+-        color: #f44;
++    &.static {
++        cursor: default;
+     }
+-}
+ 
+-.icons:not(:empty) {
+-    display: inline-flex;
+-    justify-content: center;
+-    align-items: center;
+-    gap: 4px;
+-    position: relative;
+-    vertical-align: middle;
+-}
+-
+-.strikethrough {
+-    filter: brightness(0.85);
+-    text-decoration: line-through;
+-}
+-
+-@keyframes jiggle-anim {
+-    0% {
+-        transform: scale(0.9);
++    &.selected {
++        border-color: var(--chip-container-color);
++        border-radius: var(--md-sys-shape-corner-full, 999px);
++        background: var(--chip-container-color);
++        color: var(--chip-on-container-color);
+     }
+ 
+-    33% {
+-        transform: scale(1.1);
++    &.strikethrough {
++        filter: brightness(0.85);
++        text-decoration: line-through;
+     }
+ 
+-    66% {
+-        transform: scale(0.95);
++    &:active {
++        background-color: color-mix(
++            in srgb,
++            var(--chip-semantic-color) 16%,
++            var(--md-sys-color-surface-container-low, transparent)
++        );
+     }
+ 
+-    100% {
+-        transform: scale(1);
++    .warning {
++        margin-inline-start: 4px;
++        color: var(--md-sys-color-error, #f44);
+     }
+ }
+ 
+-.jiggle {
+-    animation: 300ms linear 0s jiggle-anim;
+-}
+-
+-.fav-heart {
+-    font-size: 0.8em;
++.icon-slot {
++    display: inline-flex;
++    align-items: center;
++    flex: none;
++    width: var(--chip-icon-slot-width);
++    overflow: hidden;
+ }
+ 
+-.tag-deprecated,
+-.tag-tag {
+-    background-color: #303030;
+-    color: hsl(208, 56%, 75%);
+-}
++.icons {
++    display: inline-flex;
++    align-items: center;
++    gap: 4px;
++    flex: none;
++    position: relative;
++    vertical-align: middle;
++    width: 0;
++    overflow: hidden;
++    transition: width 160ms steps(8, end);
+ 
+-.tag-artist {
+-    background-color: #7b1414;
+-}
++    &:not(:empty) {
++        width: var(--chip-icon-content-width);
++    }
+ 
+-.tag-copyright {
+-    background-color: #721d72;
++    .ui-icon {
++        flex: none;
++        --md-icon-color: currentColor;
++        --md-icon-size: 18px;
++    }
+ }
+ 
+-.tag-character {
+-    background-color: #126112;
++@media (prefers-reduced-motion: reduce) {
++    .chip,
++    .icons {
++        transition: none;
++    }
+ }
+ 
+-.tag-metadata {
+-    background-color: #7a5602;
++.fav-heart {
++    --md-icon-size: 16px;
+ }
+ 
+-.tag-unknown {
+-    background-color: #44527d;
++a:focus-visible .chip {
++    outline: 2px solid var(--md-sys-color-primary, currentColor);
++    outline-offset: 2px;
+ }
+ </style>
+diff --git a/client/src/components/tag-chip/ChipMenu.vue b/client/src/components/tag-chip/ChipMenu.vue
+index 5e0d401..8717965 100644
+--- a/client/src/components/tag-chip/ChipMenu.vue
++++ b/client/src/components/tag-chip/ChipMenu.vue
+@@ -4,6 +4,14 @@ import store from "@/store";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import ChipMenuOptions from "./ChipMenuOptions.vue";
+ 
++function getTeleportTarget() {
++    return (
++        toValue(store.chipMenu?.anchor)?.closest<HTMLElement>(
++            '[aria-modal="true"]',
++        ) ?? null
++    );
++}
++
+ const show = computed({
+     get: () => store.chipMenu !== null,
+     set: (v: boolean) => {
+@@ -16,7 +24,9 @@ const show = computed({
+ 
+ <template>
+     <DropdownMenu
++        menu-label="Tag actions"
+         :el="() => toValue(store.chipMenu?.anchor) ?? null"
++        :teleport-target="getTeleportTarget"
+         v-model:show="show"
+     >
+         <ChipMenuOptions
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.test.ts b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+new file mode 100644
+index 0000000..376f9aa
+--- /dev/null
++++ b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+@@ -0,0 +1,160 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { nextTick } from "vue";
++import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
++import { router } from "@/router";
++import { SearchQuery } from "@/search";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("@material/web/labs/gb/styles/icon/md-gb-icon.js", () => ({}));
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function mountOptions(
++    tag = makeTag("dog"),
++    actions?: ChipActions,
++    attachToBody = false,
++) {
++    const onClick = vi.fn();
++    wrapper = mount(ChipMenuOptions, {
++        props: { tag, actions, onClick },
++        global: { plugins: [router] },
++        attachTo: attachToBody ? document.body : undefined,
++    });
++    return { onClick, wrapper };
++}
++
++function itemTexts(group: Element): string[] {
++    return [...group.querySelectorAll<HTMLElement>("[role=menuitem]")]
++        .filter(
++            (item) =>
++                !item.hidden &&
++                item.style.display !== "none" &&
++                getComputedStyle(item).display !== "none",
++        )
++        .map((item) => {
++            const copy = item.cloneNode(true) as HTMLElement;
++            copy.querySelectorAll("md-gb-icon").forEach((icon) =>
++                icon.remove(),
++            );
++            return copy.textContent?.trim().replace(/\s+/g, " ") ?? "";
++        });
++}
++
++describe("ChipMenuOptions", () => {
++    beforeEach(() => {
++        resetStore();
++        store.chipMenu = null;
++        store.query = new SearchQuery();
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it("renders two accessible groups in the approved action order", () => {
++        const { wrapper: options } = mountOptions();
++        const groups = options.findAll('[role="group"]');
++
++        expect(groups).toHaveLength(2);
++        expect(groups[0].attributes("aria-label")).toBe(
++            "Current search actions",
++        );
++        expect(groups[1].attributes("aria-label")).toBe("Tag actions");
++        expect(itemTexts(groups[0].element)).toEqual(["include", "exclude"]);
++        expect(itemTexts(groups[1].element)).toEqual([
++            "open in new tab",
++            "favorite",
++            "hide tag",
++        ]);
++        expect(
++            options
++                .findAll('[role="menuitem"]')
++                .every((item) => item.attributes("tabindex") === "-1"),
++        ).toBe(true);
++        expect(
++            options
++                .findAll("md-gb-icon")
++                .every((icon) => icon.attributes("aria-hidden") === "true"),
++        ).toBe(true);
++        expect(options.text().toLowerCase()).not.toContain("blacklist");
++    });
++
++    it("puts Remove before the current-search Include/Exclude action", () => {
++        const tag = makeTag("dog");
++        store.query.includeTag(tag);
++        const { wrapper: options } = mountOptions(tag, { edit: true });
++        const searchGroup = options.find('[role="group"]');
++
++        expect(itemTexts(searchGroup.element)).toEqual([
++            "remove",
++            "exclude",
++            "edit",
++        ]);
++    });
++
++    it("confirms Hide tag before adding a persistent exclusion", async () => {
++        const tag = makeTag("dog");
++        const { onClick, wrapper: options } = mountOptions(
++            tag,
++            undefined,
++            true,
++        );
++        const hide = options
++            .findAll('button[role="menuitem"]')
++            .find((item) => item.text().includes("hide tag"));
++
++        expect(hide?.find("md-gb-icon").text()).toBe("visibility_off");
++        await hide!.trigger("click");
++        await nextTick();
++        expect(options.text()).toContain("confirm hide tag");
++        expect(document.activeElement).toBe(
++            options
++                .findAll('button[role="menuitem"]')
++                .find((item) => item.text().includes("confirm hide tag"))!
++                .element,
++        );
++        expect(store.settings.blacklist).toEqual([]);
++
++        await options
++            .findAll('button[role="menuitem"]')
++            .find((item) => item.text().includes("confirm hide tag"))!
++            .trigger("click");
++
++        expect(store.settings.blacklist.map((entry) => entry.name)).toContain(
++            "dog",
++        );
++        expect(store.query.isIncluded("dog")).toBe(false);
++        expect(onClick).toHaveBeenCalledTimes(1);
++    });
++
++    it("shows an excluded tag again with a visibility icon", () => {
++        const tag = makeTag("dog");
++        store.settings.blacklist = [tag];
++        const { wrapper: options } = mountOptions(tag);
++
++        expect(itemTexts(options.find('[role="group"]').element)).toEqual([
++            "show tag",
++        ]);
++        expect(
++            options
++                .findAll('button[role="menuitem"]')
++                .find((item) => item.text().includes("show tag"))!
++                .find("md-gb-icon")
++                .text(),
++        ).toBe("visibility");
++    });
++
++    it("does not offer persistent hide for a policy-managed tag", () => {
++        const { wrapper: options } = mountOptions(makeTag("real_life"));
++
++        expect(
++            options
++                .findAll('[role="group"]')
++                .flatMap((group) => itemTexts(group.element)),
++        ).not.toContain("hide tag");
++    });
++});
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
+index e863c18..0b2cf0e 100644
+--- a/client/src/components/tag-chip/ChipMenuOptions.vue
++++ b/client/src/components/tag-chip/ChipMenuOptions.vue
+@@ -1,18 +1,14 @@
+ <script setup lang="ts">
+-import { computed, ref } from "vue";
++import { computed, nextTick, ref, watch } from "vue";
+ import { useRouter } from "vue-router";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
++import { isPolicyManaged } from "@/content-policy";
+ import store from "@/store";
+ import type { ChipActions } from "@/types";
+-import IconBan from "~icons/bi/ban";
+-import IconBoxArrowUpRight from "~icons/bi/box-arrow-up-right";
+-import IconDashLg from "~icons/bi/dash-lg";
+-import IconHeart from "~icons/bi/heart";
+-import IconHeartFill from "~icons/bi/heart-fill";
+-import IconPencil from "~icons/bi/pencil";
+-import IconPlusLg from "~icons/bi/plus-lg";
+-import IconXLg from "~icons/bi/x-lg";
+-
+-const showBlacklistConfirm = ref(false);
++
++const router = useRouter();
++const showHideTagConfirm = ref(false);
++const confirmHideTagButton = ref<HTMLButtonElement | null>(null);
+ const {
+     onClick,
+     tag,
+@@ -40,13 +36,76 @@ const blacklistIndex = computed(() =>
+     blacklist.value.findIndex((t) => tag.name === t.name),
+ );
+ const isBlacklisted = computed(() => blacklistIndex.value !== -1);
++const policyManaged = computed(() =>
++    isPolicyManaged(tag.name, store.settings.contentPolicy.controversial),
++);
+ const favoriteIndex = computed(() =>
+     favTags.value.findIndex((t) => tag.name === t.name),
+ );
+ const isFavorited = computed(() => favoriteIndex.value !== -1);
+ 
++const showEdit = computed(
++    () => actions.value.edit && (isExcluded.value || isIncluded.value),
++);
++const showInclude = computed(
++    () =>
++        actions.value.includeExcludeRemove &&
++        !isBlacklisted.value &&
++        (isExcluded.value || !isIncluded.value),
++);
++const showExclude = computed(
++    () =>
++        actions.value.includeExcludeRemove &&
++        !isBlacklisted.value &&
++        (!isExcluded.value || isIncluded.value),
++);
++const showRemove = computed(
++    () =>
++        actions.value.includeExcludeRemove &&
++        !isBlacklisted.value &&
++        (isExcluded.value || isIncluded.value),
++);
++const showOpenInNewTab = computed(
++    () =>
++        actions.value.openInNewTab && !isBlacklisted.value && !isExcluded.value,
++);
++const showFavorite = computed(
++    () => actions.value.favorite && !isBlacklisted.value,
++);
++const showHideTag = computed(
++    () =>
++        actions.value.blacklist && !isBlacklisted.value && !policyManaged.value,
++);
++const showShowTag = computed(
++    () =>
++        actions.value.blacklist && isBlacklisted.value && !policyManaged.value,
++);
++
++// Keep current-search actions together, then the actions that affect
++// saved tag state or open another view. Edit remains available in the
++// contexts that already expose it.
++const showSearchGroup = computed(
++    () =>
++        showRemove.value ||
++        showInclude.value ||
++        showExclude.value ||
++        showEdit.value,
++);
++const showTagGroup = computed(
++    () =>
++        showOpenInNewTab.value ||
++        showFavorite.value ||
++        showHideTag.value ||
++        showShowTag.value,
++);
++
++watch(showHideTagConfirm, async (confirming) => {
++    if (!confirming) return;
++    await nextTick();
++    confirmHideTagButton.value?.focus();
++});
++
+ const openInNewTabUrl = computed(() => {
+-    const router = useRouter();
+     const url = router.resolve({
+         name: "search",
+         params: { page: 1, query: tag.name },
+@@ -59,11 +118,12 @@ function onAdd() {
+     onClick();
+ }
+ 
+-function onBlacklist() {
+-    showBlacklistConfirm.value = true;
++function onHideTag() {
++    showHideTagConfirm.value = true;
+ }
+ 
+-function onConfirmBlacklist() {
++function onConfirmHideTag() {
++    if (policyManaged.value) return;
+     store.addToBlacklist([tag]);
+     store.query.removeTag(tag);
+     onClick();
+@@ -94,120 +154,143 @@ function onUnfavorite() {
+     onClick();
+ }
+ 
+-function onWhitelist() {
++function onShowTag() {
++    if (policyManaged.value) return;
+     store.removeFromBlacklist([blacklist.value[blacklistIndex.value].name]);
+     onClick();
+ }
+ </script>
+ 
+ <template>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="actions.edit && (isExcluded || isIncluded)"
+-        @click="onEdit"
++    <div
++        class="menu-group"
++        role="group"
++        aria-label="Current search actions"
++        v-if="showSearchGroup"
+     >
+-        <IconPencil class="bi" /> edit
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="
+-            actions.includeExcludeRemove &&
+-            !isBlacklisted &&
+-            (isExcluded || !isIncluded)
+-        "
+-        @click="onAdd"
+-    >
+-        <IconPlusLg class="bi" /> include
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="
+-            actions.includeExcludeRemove &&
+-            !isBlacklisted &&
+-            (!isExcluded || isIncluded)
+-        "
+-        @click="onExclude"
+-    >
+-        <IconDashLg class="bi" /> exclude
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="
+-            (actions.includeExcludeRemove && !isBlacklisted && isExcluded) ||
+-            isIncluded
+-        "
+-        @click="onRemove"
+-    >
+-        <IconXLg class="bi" /> remove
+-    </button>
+-    <a
+-        :href="openInNewTabUrl"
+-        target="_blank"
+-        v-if="actions.openInNewTab && !isBlacklisted && !isExcluded"
+-    >
+-        <button class="dropdown-option btn-primary">
+-            <IconBoxArrowUpRight class="bi" /> open in new tab
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showRemove"
++            @click="onRemove"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++            remove
+         </button>
+-    </a>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="actions.favorite && !isBlacklisted && !isFavorited"
+-        @click="onFavorite"
+-    >
+-        <IconHeart class="bi" /> favorite
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="actions.favorite && !isBlacklisted && isFavorited"
+-        @click="onUnfavorite"
+-    >
+-        <IconHeartFill class="bi" /> unfavorite
+-    </button>
+-
+-    <!--
+-        NOTE: Important to use v-show here to avoid the menu being hidden.
+-        If the button element is removed from the page the click event won't
+-        appear to have come from within the container
+-        -->
+-    <button
+-        class="dropdown-option btn-primary blacklist"
+-        v-show="actions.blacklist && !isBlacklisted && !showBlacklistConfirm"
+-        @click="onBlacklist"
+-    >
+-        <IconBan class="bi" /> blacklist
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary blacklist"
+-        v-if="!isBlacklisted && showBlacklistConfirm"
+-        @click="onConfirmBlacklist"
+-    >
+-        <IconBan class="bi" /> confirm blacklist
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary rounded"
+-        v-if="actions.blacklist && isBlacklisted"
+-        @click="onWhitelist"
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showInclude"
++            @click="onAdd"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">add</md-gb-icon>
++            include
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showExclude"
++            @click="onExclude"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">remove</md-gb-icon>
++            exclude
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showEdit"
++            @click="onEdit"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">edit</md-gb-icon>
++            edit
++        </button>
++    </div>
++
++    <div
++        class="menu-group"
++        role="group"
++        aria-label="Tag actions"
++        v-if="showTagGroup"
+     >
+-        <IconXLg class="bi" /> remove from blacklist
+-    </button>
++        <a
++            :href="openInNewTabUrl"
++            target="_blank"
++            rel="noopener"
++            v-if="showOpenInNewTab"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            open in new tab
++        </a>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="actions.favorite && !isBlacklisted && !isFavorited"
++            @click="onFavorite"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">favorite</md-gb-icon>
++            favorite
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="actions.favorite && !isBlacklisted && isFavorited"
++            @click="onUnfavorite"
++        >
++            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                >favorite</md-gb-icon
++            >
++            unfavorite
++        </button>
++        <!-- Keep this button mounted while asking for confirmation so the
++             document-level outside-click handler still sees the original click. -->
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            data-keep-open
++            v-show="showHideTag && !showHideTagConfirm"
++            @click="onHideTag"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            hide tag
++        </button>
++        <button
++            ref="confirmHideTagButton"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showHideTag && showHideTagConfirm"
++            @click="onConfirmHideTag"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            confirm hide tag
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showShowTag"
++            @click="onShowTag"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility</md-gb-icon
++            >
++            show tag
++        </button>
++    </div>
+ </template>
+-
+-<style lang="scss" scoped>
+-@import "@/assets/buttons";
+-
+-/* Styles are defined in client/src/components/DropdownMenu.vue */
+-
+-.blacklist {
+-    color: #ff5d5d;
+-}
+-
+-.rounded {
+-    border-radius: 4px;
+-}
+-
+-a .dropdown-option {
+-    // hack :)
+-    border-radius: 0 !important;
+-    border-bottom: 0 !important;
+-}
+-</style>
+-- 
+2.47.3
+

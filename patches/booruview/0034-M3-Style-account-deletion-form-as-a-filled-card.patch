@@ -1,0 +1,30 @@
+From 33b2c45b978100f3a1b7f62efe5b5c8216b75f6e Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:11:16 -0500
+Subject: [PATCH] [M3] Style account-deletion form as a filled card
+
+---
+ .../src/components/sidebar/footer/account/DeleteAccount.vue   | 4 ++--
+ 1 file changed, 2 insertions(+), 2 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+index f60820b..02e03ff 100644
+--- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
++++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+@@ -103,11 +103,11 @@ async function doDelete() {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
++@import "@/assets/md-card";
+ 
+ .confirm-delete {
+-    background-color: $color-darkgray;
++    @include md-card-filled-base(#202024, #ccc);
+     padding: 0 1em;
+     display: flow-root;
+ 
+-- 
+2.47.3
+

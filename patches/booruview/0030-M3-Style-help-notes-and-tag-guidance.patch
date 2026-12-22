@@ -1,0 +1,181 @@
+From 42606f333a89a24d1da66daa89d6ffaf7b0ccd0e Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:08:26 -0500
+Subject: [PATCH] [M3] Style help notes and tag guidance
+
+---
+ .../src/components/sidebar/footer/HelpTab.vue | 89 +++++++++++++------
+ 1 file changed, 60 insertions(+), 29 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/HelpTab.vue b/client/src/components/sidebar/footer/HelpTab.vue
+index 5416fe9..72a831e 100644
+--- a/client/src/components/sidebar/footer/HelpTab.vue
++++ b/client/src/components/sidebar/footer/HelpTab.vue
+@@ -2,10 +2,6 @@
+ import { computed } from "vue";
+ import Chip from "@/components/tag-chip/Chip.vue";
+ import store from "@/store";
+-import IconArrowDown from "~icons/bi/arrow-down";
+-import IconDisplay from "~icons/bi/display";
+-import IconInfoCircle from "~icons/bi/info-circle";
+-import IconPhone from "~icons/bi/phone";
+ 
+ const blueSkyTag = computed<TagChip>(() => {
+     let style: ChipStyle = "default";
+@@ -28,58 +24,92 @@ const blueSkyTag = computed<TagChip>(() => {
+ <template>
+     <p>
+         <a href="#search-reference"
+-            ><IconArrowDown class="bi" /> Jump to search reference</a
++            ><md-gb-icon class="ui-icon" aria-hidden="true"
++                >arrow_downward</md-gb-icon
++            >
++            Jump to search reference</a
+         >
+     </p>
+ 
+     <h2>shortcuts</h2>
+     <p><b>browsing posts</b></p>
+     <ul>
+-        <li><IconPhone class="bi" /> Swipe left or right to change pages</li>
+         <li>
+-            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
+-            change pages
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            Swipe left or right to change pages
+         </li>
+         <li>
+-            <IconDisplay class="bi" /> <code>home</code> or <code>end</code> to
+-            jump to top/bottom
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change pages
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>home</code> or <code>end</code> to jump to top/bottom
+         </li>
+     </ul>
+ 
+     <p><b>fullscreen view</b></p>
+     <ul>
+-        <li><IconPhone class="bi" /> drag to pan, pinch to zoom</li>
+-        <li><IconDisplay class="bi" /> drag to pan, scroll to zoom</li>
+         <li>
+-            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
+-            change posts
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            drag to pan, pinch to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            drag to pan, scroll to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change posts
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>f</code> to favorite
+         </li>
+-        <li><IconDisplay class="bi" /> <code>f</code> to favorite</li>
+     </ul>
+ 
+     <p><b>searching tags</b></p>
+     <ul>
+         <li>
+-            <IconDisplay class="bi" /> <code>tab</code> to use first (or
+-            selected) suggestion
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>tab</code> to use first (or selected) suggestion
+         </li>
+         <li>
+-            <IconDisplay class="bi" /> <code>↑</code> or <code>↓</code> to
+-            select autocomplete suggestion
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>↑</code> or <code>↓</code> to select autocomplete suggestion
+         </li>
+     </ul>
+ 
+     <h2>tips</h2>
+     <ul>
+         <li>
+-            Click the <IconInfoCircle class="bi" /> icon when viewing a post to
+-            see its tags
++            Click the
++            <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon>
++            icon when viewing a post to see its tags
+         </li>
+         <li>
+             Any tag you find can be clicked to edit your search. No need to open
+             the sidebar every time
+         </li>
+-        <li>Blacklist tags you never want to see</li>
++        <li>Exclude tags you never want to see</li>
+         <li>Favorite tags to find them quicker</li>
+         <li>See your search history in the recent tab</li>
+         <li>
+@@ -117,8 +147,9 @@ const blueSkyTag = computed<TagChip>(() => {
+         <li><code>blue_sky</code></li>
+     </ul>
+     <p class="important">
+-        <IconInfoCircle class="bi" /> The search box is <b>only</b> for looking
+-        up tags to add to your search. It's not for the search query itself.
++        <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon> The
++        search box is <b>only</b> for looking up tags to add to your search.
++        It's not for the search query itself.
+     </p>
+ 
+     <h3>example #1</h3>
+@@ -182,9 +213,9 @@ const blueSkyTag = computed<TagChip>(() => {
+         />
+     </p>
+     <p class="important">
+-        <IconInfoCircle class="bi" /> Tags in an OR query (or any raw query)
+-        <b>must</b> use underscores instead of spaces.
+-        <code>{blue sky ~ sunset}</code> will not work.
++        <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon> Tags in
++        an OR query (or any raw query) <b>must</b> use underscores instead of
++        spaces. <code>{blue sky ~ sunset}</code> will not work.
+     </p>
+ 
+     <h3 id="search-reference">search reference</h3>
+@@ -210,6 +241,7 @@ const blueSkyTag = computed<TagChip>(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ code {
+     font-family: "Courier New", Courier, monospace;
+@@ -225,8 +257,7 @@ ul {
+ }
+ 
+ .important {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-filled-base(#2b222f, #bb9fce);
+     padding: 10px;
+ }
+ 
+-- 
+2.47.3
+
