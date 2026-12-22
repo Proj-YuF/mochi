@@ -73,6 +73,27 @@ if [ ! -s "$material_web_archive" ]; then
     echo "compose: expected Material Web package at $material_web_archive" >&2
     exit 1
 fi
-mv "$material_web_archive" "$dest/material-web.tgz"
+
+# Repack the archive deterministically. The client lockfile pins this
+# tarball by sha512 integrity, but `npm pack`'s output is not
+# byte-reproducible across environments: the uncompressed tar is
+# identical, yet the gzip stream depends on the zlib bundled with the
+# Node running npm (e.g. Node 26.13/zlib-ng 1.3.1 and Node
+# 26.15/zlib 1.4 produce different streams from identical input), so
+# a hash recorded under one toolchain fails frozen install under
+# another. Rebuild the tarball here with fixed entry order, mtime,
+# and ownership, compressed by the system gzip with no stored name
+# or timestamp; GNU gzip output is stable across versions for a
+# fixed input and level (verified for 1.12 vs 1.13).
+repack_stage="$(mktemp -d)"
+repack_list="$(mktemp)"
+trap 'rm -rf "$repack_stage" "$repack_list"' EXIT
+tar -p -xzf "$material_web_archive" -C "$repack_stage"
+(cd "$repack_stage" && find package ! -type d -print | LC_ALL=C sort > "$repack_list")
+LC_ALL=C tar --format=gnu --mtime=@499162500 \
+    --owner=0 --group=0 --numeric-owner \
+    -cf - -C "$repack_stage" -T "$repack_list" \
+    | gzip -n -9 > "$dest/material-web.tgz"
+rm -f "$material_web_archive"
 
 echo "compose: tree ready at $dest"
