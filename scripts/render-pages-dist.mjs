@@ -48,7 +48,10 @@ const styleHashes = new Set(
 );
 html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes, body) => {
     if (/\btype="application\/json"/i.test(attributes)) return tag;
-    const source = attributes.match(/\bsrc="(\/assets\/[\w.-]+)"/i);
+    // Same-origin script files only: the Vite entry under /assets/ and
+    // root-level public scripts such as /theme-boot.js. Anything else
+    // (external or templated sources) is unexpected.
+    const source = attributes.match(/\bsrc="(\/[\w.-]+(?:\/[\w.-]+)*)"/i);
     if (source) {
         const integrity = hash(readFileSync(join(out, source[1])));
         scriptHashes.add(integrity);
