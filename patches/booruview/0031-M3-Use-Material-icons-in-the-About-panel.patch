@@ -1,0 +1,81 @@
+From 4b77788828e7afbf9730e4c1353816be1d7411c3 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:08:30 -0500
+Subject: [PATCH] [M3] Use Material icons in the About panel
+
+---
+ .../components/sidebar/footer/AboutTab.vue    | 32 +++++++++++++------
+ 1 file changed, 23 insertions(+), 9 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
+index 554be24..a7f2637 100644
+--- a/client/src/components/sidebar/footer/AboutTab.vue
++++ b/client/src/components/sidebar/footer/AboutTab.vue
+@@ -9,10 +9,7 @@ import {
+     LAST_COMMIT_DATE,
+ } from "@/config";
+ import store from "@/store";
+-import IconBugFill from "~icons/bi/bug-fill";
+-import IconCash from "~icons/bi/cash";
+-import IconDiscord from "~icons/bi/discord";
+-import IconSendFill from "~icons/bi/send-fill";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import ChangeLog from "./ChangeLog.vue";
+ </script>
+ 
+@@ -33,22 +30,39 @@ import ChangeLog from "./ChangeLog.vue";
+             <a
+                 href="https://codeberg.org/jessienyan/booruview/issues"
+                 target="_blank"
+-                ><IconBugFill class="bi" />Report a bug</a
++                ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                    >bug_report</md-gb-icon
++                >Report a bug</a
+             >
+         </li>
+         <li>
+             <a href="#" @click.prevent="store.openFeedbackModal()"
+-                ><IconSendFill class="bi" />Give feedback</a
++                ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                    >send</md-gb-icon
++                >Give feedback</a
+             >
+         </li>
+         <li>
+             <a :href="DISCORD_LINK" target="_blank"
+-                ><IconDiscord class="bi" />Discord (feedback+art)</a
++                ><!-- Discord glyph from Bootstrap Icons (MIT): https://github.com/twbs/icons -->
++                <svg
++                    class="discord-logo ui-icon"
++                    viewBox="0 0 16 16"
++                    aria-hidden="true"
++                    focusable="false"
++                >
++                    <path
++                        fill="currentColor"
++                        d="M13.545 2.907a13.2 13.2 0 0 0-3.257-1.011a.05.05 0 0 0-.052.025c-.141.25-.297.577-.406.833a12.2 12.2 0 0 0-3.658 0a8 8 0 0 0-.412-.833a.05.05 0 0 0-.052-.025c-1.125.194-2.22.534-3.257 1.011a.04.04 0 0 0-.021.018C.356 6.024-.213 9.047.066 12.032q.003.022.021.037a13.3 13.3 0 0 0 3.995 2.02a.05.05 0 0 0 .056-.019q.463-.63.818-1.329a.05.05 0 0 0-.01-.059l-.018-.011a9 9 0 0 1-1.248-.595a.05.05 0 0 1-.02-.066l.015-.019q.127-.095.248-.195a.05.05 0 0 1 .051-.007c2.619 1.196 5.454 1.196 8.041 0a.05.05 0 0 1 .053.007q.121.1.248.195a.05.05 0 0 1-.004.085a8 8 0 0 1-1.249.594a.05.05 0 0 0-.03.03a.05.05 0 0 0 .003.041c.24.465.515.909.817 1.329a.05.05 0 0 0 .056.019a13.2 13.2 0 0 0 4.001-2.02a.05.05 0 0 0 .021-.037c.334-3.451-.559-6.449-2.366-9.106a.03.03 0 0 0-.02-.019m-8.198 7.307c-.789 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.45.73 1.438 1.613c0 .888-.637 1.612-1.438 1.612m5.316 0c-.788 0-1.438-.724-1.438-1.612s.637-1.613 1.438-1.613c.807 0 1.451.73 1.438 1.613c0 .888-.631 1.612-1.438 1.612"
++                    /></svg
++                >Discord (feedback+art)</a
+             >
+         </li>
+         <li>
+             <a :href="KOFI_LINK" target="_blank"
+-                ><IconCash class="bi" />Ko-fi (donate)</a
++                ><md-gb-icon class="ui-icon" aria-hidden="true"
++                    >payments</md-gb-icon
++                >Ko-fi (donate)</a
+             >
+         </li>
+     </ul>
+@@ -136,7 +150,7 @@ import ChangeLog from "./ChangeLog.vue";
+     text-align: right;
+ }
+ 
+-.links .bi,
++.links .ui-icon,
+ .codeberg {
+     margin-right: 0.4rem;
+     vertical-align: middle;
+-- 
+2.47.3
+

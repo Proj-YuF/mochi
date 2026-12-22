@@ -1,71 +1,52 @@
-From 92bb080173cdbc4c118c0a8b39c83e24906e0d21 Mon Sep 17 00:00:00 2001
-From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:30:56 -0500
-Subject: [PATCH] [M3] Restyle the favorites controls
+From 34cbd51e73dc6654e28d973227cf1ce2c486c58b Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:05:42 -0500
+Subject: [PATCH] [Upstream] Keep favorites import dismissal accessible
 
-Apply Material styles to favorites navigation and import.
-
-Assisted-By: OpenAI
 ---
- .../components/favorites/FavoritesHeader.vue  |  19 +-
- .../favorites/ImportGelbooruFavs.vue          | 165 +++++++++---------
- 2 files changed, 94 insertions(+), 90 deletions(-)
+ .../favorites/ImportGelbooruFavs.test.ts      |  21 +++
+ .../favorites/ImportGelbooruFavs.vue          | 166 +++++++++---------
+ 2 files changed, 104 insertions(+), 83 deletions(-)
 
-diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
-index c4b6e0b..177cfc6 100644
---- a/client/src/components/favorites/FavoritesHeader.vue
-+++ b/client/src/components/favorites/FavoritesHeader.vue
-@@ -1,8 +1,6 @@
- <script setup lang="ts">
- import { onMounted, onUnmounted, ref } from "vue";
- import store from "@/store";
--import IconChevronDown from "~icons/bi/chevron-down";
--import IconChevronUp from "~icons/bi/chevron-up";
- import ImportGelbooruFavs from "./ImportGelbooruFavs.vue";
- 
- const showFavsModal = ref(false);
-@@ -37,8 +35,15 @@ onUnmounted(() =>
-         </button>
-     </div>
-     <button class="header-toggle-btn" @click="onToggle">
--        <IconChevronUp v-if="store.settings.favHeaderOpen" class="bi" />
--        <IconChevronDown v-else class="bi" />
-+        <md-gb-icon
-+            v-if="store.settings.favHeaderOpen"
-+            class="ui-icon"
-+            aria-hidden="true"
-+            >expand_less</md-gb-icon
-+        >
-+        <md-gb-icon v-else class="ui-icon" aria-hidden="true"
-+            >expand_more</md-gb-icon
-+        >
-     </button>
- 
-     <Teleport to="body">
-@@ -61,12 +66,12 @@ onUnmounted(() =>
- }
- 
- .header-toggle-btn {
--    border: 1px solid #666;
-+    border: 1px solid var(--md-sys-color-outline);
-     border-top: none;
-     padding: 0.6rem 1.6rem;
-     border-radius: 0 0 6px 6px;
--    background-color: #1e1e1e;
--    color: #aaa;
-+    background-color: var(--md-sys-color-surface-container-low);
-+    color: var(--md-sys-color-on-surface-variant);
-     cursor: pointer;
-     display: block;
-     margin: auto;
+diff --git a/client/src/components/favorites/ImportGelbooruFavs.test.ts b/client/src/components/favorites/ImportGelbooruFavs.test.ts
+index 990af20..2585602 100644
+--- a/client/src/components/favorites/ImportGelbooruFavs.test.ts
++++ b/client/src/components/favorites/ImportGelbooruFavs.test.ts
+@@ -334,4 +334,25 @@ describe("ImportGelbooruFavs", () => {
+             expect(store.toast.msg).toContain("Imported 250 favorites"),
+         );
+     });
++
++    it("closes when the dialog backdrop is clicked", async () => {
++        wrapper = mountImport();
++        const dialog = wrapper.get("dialog");
++
++        expect((dialog.element as HTMLDialogElement).open).toBe(true);
++        await dialog.trigger("click");
++
++        expect(wrapper.emitted("close")).toHaveLength(1);
++        expect((dialog.element as HTMLDialogElement).open).toBe(false);
++    });
++
++    it("closes accessibly when Escape dispatches the dialog cancel event", async () => {
++        wrapper = mountImport();
++        const dialog = wrapper.get("dialog");
++
++        await dialog.trigger("cancel");
++
++        expect(wrapper.emitted("close")).toHaveLength(1);
++        expect((dialog.element as HTMLDialogElement).open).toBe(false);
++    });
+ });
 diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
-index b9cbd2c..76b72b0 100644
+index b9cbd2c..1b0d8b2 100644
 --- a/client/src/components/favorites/ImportGelbooruFavs.vue
 +++ b/client/src/components/favorites/ImportGelbooruFavs.vue
-@@ -1,11 +1,21 @@
+@@ -1,11 +1,22 @@
  <script setup lang="ts">
 -import { computed, onUnmounted, ref } from "vue";
 +import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
  import { delay } from "@/fetch";
  import store from "@/store";
 -import IconXLg from "~icons/bi/x-lg";
@@ -87,7 +68,7 @@ index b9cbd2c..76b72b0 100644
  const input = ref("");
  const importing = ref(false);
  const importPageMax = ref(0);
-@@ -99,6 +109,7 @@ async function onSubmit() {
+@@ -99,6 +110,7 @@ async function onSubmit() {
  }
  
  function onClose() {
@@ -95,7 +76,7 @@ index b9cbd2c..76b72b0 100644
      importing.value = false;
      emit("close");
  }
-@@ -109,120 +120,108 @@ onUnmounted(() => {
+@@ -109,120 +121,108 @@ onUnmounted(() => {
  </script>
  
  <template>

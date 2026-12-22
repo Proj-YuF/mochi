@@ -1,0 +1,375 @@
+From df7659e2f815ff71c489f6bb99b0eefa15748790 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:11:08 -0500
+Subject: [PATCH] [Mochi] Show safe server errors in account forms
+
+---
+ .../footer/account/AccountForms.test.ts       | 121 ++++++++++++++++++
+ .../sidebar/footer/account/ChangePassword.vue |  46 +++----
+ .../sidebar/footer/account/DeleteAccount.vue  |  20 ++-
+ .../sidebar/footer/account/Register.vue       |  78 ++++++-----
+ 4 files changed, 196 insertions(+), 69 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/account/AccountForms.test.ts
+
+diff --git a/client/src/components/sidebar/footer/account/AccountForms.test.ts b/client/src/components/sidebar/footer/account/AccountForms.test.ts
+new file mode 100644
+index 0000000..2a40e95
+--- /dev/null
++++ b/client/src/components/sidebar/footer/account/AccountForms.test.ts
+@@ -0,0 +1,121 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import ChangePassword from "@/components/sidebar/footer/account/ChangePassword.vue";
++import DeleteAccount from "@/components/sidebar/footer/account/DeleteAccount.vue";
++import Register from "@/components/sidebar/footer/account/Register.vue";
++import store from "@/store";
++import { errJson, resetStore } from "@/test-helpers";
++
++describe("account form errors", () => {
++    beforeEach(() => resetStore());
++
++    afterEach(() => vi.unstubAllGlobals());
++
++    it("shows only status and readable API error for registration", async () => {
++        vi.stubGlobal(
++            "fetch",
++            vi.fn().mockResolvedValue(
++                errJson(400, {
++                    error: "username is already taken",
++                    extra: "internal server detail",
++                }),
++            ),
++        );
++        const wrapper = mount(Register);
++        await wrapper.get("input[placeholder=username]").setValue("alice");
++        await wrapper.get("input[placeholder=password]").setValue("password");
++        await wrapper
++            .get("input[placeholder='confirm password']")
++            .setValue("password");
++        vi.spyOn(HTMLFormElement.prototype, "reportValidity").mockReturnValue(
++            true,
++        );
++
++        await wrapper.get("form").trigger("submit");
++
++        expect(store.toast).toEqual({
++            msg: "Failed to register (code 400): username is already taken",
++            type: "error",
++        });
++        expect(store.toast.msg).not.toContain("internal server detail");
++        wrapper.unmount();
++    });
++
++    it("uses the approved connection message for registration network failures", async () => {
++        vi.stubGlobal(
++            "fetch",
++            vi.fn().mockRejectedValue(new TypeError("Failed to fetch")),
++        );
++        const wrapper = mount(Register);
++        await wrapper.get("input[placeholder=username]").setValue("alice");
++        await wrapper.get("input[placeholder=password]").setValue("password");
++        await wrapper
++            .get("input[placeholder='confirm password']")
++            .setValue("password");
++        vi.spyOn(HTMLFormElement.prototype, "reportValidity").mockReturnValue(
++            true,
++        );
++
++        await wrapper.get("form").trigger("submit");
++
++        expect(store.toast.msg).toBe("Couldn’t connect. Try again.");
++        expect(store.toast.msg).not.toContain("Failed to fetch");
++        wrapper.unmount();
++    });
++
++    it("shows status and readable API error for password changes", async () => {
++        store.account = { username: "alice" };
++        vi.stubGlobal(
++            "fetch",
++            vi
++                .fn()
++                .mockResolvedValue(
++                    errJson(400, { error: "password is incorrect" }),
++                ),
++        );
++        const wrapper = mount(ChangePassword);
++        await wrapper.get("button").trigger("click");
++        await wrapper
++            .get("input[placeholder='current password']")
++            .setValue("wrong");
++        await wrapper
++            .get("input[placeholder='new password']")
++            .setValue("new-password");
++        await wrapper
++            .get("input[placeholder='confirm password']")
++            .setValue("new-password");
++
++        await wrapper.get("button[type=submit]").trigger("click");
++
++        expect(store.toast).toEqual({
++            msg: "Failed to change password (code 400): password is incorrect",
++            type: "error",
++        });
++        wrapper.unmount();
++    });
++
++    it("shows status and readable API error for account deletion", async () => {
++        store.account = { username: "alice" };
++        vi.stubGlobal(
++            "fetch",
++            vi
++                .fn()
++                .mockResolvedValue(
++                    errJson(500, { error: "please retry later" }),
++                ),
++        );
++        const wrapper = mount(DeleteAccount);
++        await wrapper.get("button").trigger("click");
++        await wrapper
++            .get("input[placeholder='confirm username']")
++            .setValue("alice");
++
++        await wrapper.get("button[type=submit]").trigger("click");
++
++        expect(store.toast).toEqual({
++            msg: "Failed to delete account (code 500): please retry later",
++            type: "error",
++        });
++        wrapper.unmount();
++    });
++});
+diff --git a/client/src/components/sidebar/footer/account/ChangePassword.vue b/client/src/components/sidebar/footer/account/ChangePassword.vue
+index 0dfd876..fb32ada 100644
+--- a/client/src/components/sidebar/footer/account/ChangePassword.vue
++++ b/client/src/components/sidebar/footer/account/ChangePassword.vue
+@@ -1,6 +1,7 @@
+ <script lang="ts" setup>
+ import { computed, ref, watch } from "vue";
+ import store from "@/store";
++import { CONNECTION_ERROR_MESSAGE, responseErrorMessage } from "@/api-errors";
+ 
+ const showForm = ref(false);
+ const currentPassword = ref("");
+@@ -29,43 +30,38 @@ async function submit() {
+         return;
+     }
+ 
+-    try {
+-        const body = {
+-            current_password: currentPassword.value,
+-            new_password: newPassword.value,
+-        };
++    const body = {
++        current_password: currentPassword.value,
++        new_password: newPassword.value,
++    };
+ 
+-        const resp = await fetch("/api/account/password", {
++    let resp: Response;
++    try {
++        resp = await fetch("/api/account/password", {
+             method: "POST",
+             body: JSON.stringify(body),
+             headers: {
+                 "Content-Type": "application/json",
+             },
+         });
++    } catch {
++        store.toast = { msg: CONNECTION_ERROR_MESSAGE, type: "error" };
++        return;
++    }
+ 
+-        if (!resp.ok) {
+-            const data = await resp.json();
+-            if (data.error) {
+-                store.toast = {
+-                    msg: data.error,
+-                    type: "error",
+-                };
+-            }
+-            return;
+-        }
+-
+-        store.toast = {
+-            msg: "Password changed",
+-            type: "info",
+-        };
+-        showForm.value = false;
+-    } catch (e) {
+-        console.error(e);
++    if (!resp.ok) {
+         store.toast = {
+-            msg: `Error: ${e}`,
++            msg: await responseErrorMessage(resp, "Failed to change password"),
+             type: "error",
+         };
++        return;
+     }
++
++    store.toast = {
++        msg: "Password changed",
++        type: "info",
++    };
++    showForm.value = false;
+ }
+ </script>
+ 
+diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+index d1ea7ab..f60820b 100644
+--- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
++++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+@@ -1,6 +1,7 @@
+ <script lang="ts" setup>
+ import { computed, ref, watch } from "vue";
+ import store from "@/store";
++import { CONNECTION_ERROR_MESSAGE, responseErrorMessage } from "@/api-errors";
+ 
+ const showDeleteConfirm = ref(false);
+ const usernameConfirm = ref("");
+@@ -21,8 +22,9 @@ async function doDelete() {
+         return;
+     }
+ 
++    let resp: Response;
+     try {
+-        const resp = await fetch("/api/account", {
++        resp = await fetch("/api/account", {
+             method: "DELETE",
+             body: JSON.stringify({ permanently_delete_account: true }),
+             headers: {
+@@ -40,17 +42,13 @@ async function doDelete() {
+             return;
+         }
+ 
+-        const data = await resp.json();
+-        if (data.error) {
+-            store.toast = {
+-                msg: data.error,
+-                type: "error",
+-            };
+-        }
+-    } catch (e) {
+-        console.error(e);
+         store.toast = {
+-            msg: `Error: ${e}`,
++            msg: await responseErrorMessage(resp, "Failed to delete account"),
++            type: "error",
++        };
++    } catch {
++        store.toast = {
++            msg: CONNECTION_ERROR_MESSAGE,
+             type: "error",
+         };
+     }
+diff --git a/client/src/components/sidebar/footer/account/Register.vue b/client/src/components/sidebar/footer/account/Register.vue
+index 150b25b..1b03190 100644
+--- a/client/src/components/sidebar/footer/account/Register.vue
++++ b/client/src/components/sidebar/footer/account/Register.vue
+@@ -1,6 +1,12 @@
+ <script setup lang="ts">
+ import { ref } from "vue";
+ import store from "@/store";
++import {
++    apiErrorMessage,
++    CONNECTION_ERROR_MESSAGE,
++    formatHttpError,
++    responseErrorMessage,
++} from "@/api-errors";
+ 
+ // Initially null to know when the field has been touched
+ const username = ref<string | null>(null);
+@@ -29,10 +35,10 @@ async function onSubmit(e: Event) {
+         return;
+     }
+ 
++    submitting.value = true;
++    let resp: Response;
+     try {
+-        submitting.value = true;
+-
+-        const resp = await fetch("/api/register", {
++        resp = await fetch("/api/register", {
+             method: "POST",
+             body: JSON.stringify({
+                 username: username.value,
+@@ -42,41 +48,47 @@ async function onSubmit(e: Event) {
+                 "Content-Type": "application/json",
+             },
+         });
+-
+-        submitting.value = false;
+-
+-        const data = await resp.json();
+-        if (data.error) {
+-            toastError(data.error);
+-            return;
+-        } else if (!resp.ok) {
+-            toastError(
+-                `Unexpected error (${resp.status}): ${await resp.text()}`,
+-            );
+-            return;
+-        }
+-
+-        store.account = {
+-            username: username.value!,
+-            data: {
+-                // These are populated by `addToAccountDataBulk`
+-                favorite_posts: [],
+-                favorite_tags: [],
+-                blacklist: [],
+-                search_history: [],
+-                saved_searches: [],
+-            },
+-        };
+-        store.saveAccountStateToLocalStorage();
+-    } catch (e) {
+-        console.error(e);
+-        toastError(`Error: ${e}`);
+-        submitting.value = false;
++    } catch {
++        toastError(CONNECTION_ERROR_MESSAGE);
+         return;
+     } finally {
+         submitting.value = false;
+     }
+ 
++    if (!resp.ok) {
++        toastError(await responseErrorMessage(resp, "Failed to register"));
++        return;
++    }
++
++    let data: unknown;
++    try {
++        data = await resp.json();
++    } catch {
++        toastError(formatHttpError("Failed to register", resp.status));
++        return;
++    }
++
++    const serverMessage = apiErrorMessage(data);
++    if (serverMessage) {
++        toastError(
++            formatHttpError("Failed to register", resp.status, serverMessage),
++        );
++        return;
++    }
++
++    store.account = {
++        username: username.value!,
++        data: {
++            // These are populated by `addToAccountDataBulk`
++            favorite_posts: [],
++            favorite_tags: [],
++            blacklist: [],
++            search_history: [],
++            saved_searches: [],
++        },
++    };
++    store.saveAccountStateToLocalStorage();
++
+     store.toast = {
+         msg: "You are now logged in.",
+         type: "info",
+-- 
+2.47.3
+

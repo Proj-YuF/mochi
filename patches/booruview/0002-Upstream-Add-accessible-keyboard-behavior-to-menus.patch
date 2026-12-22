@@ -1,0 +1,384 @@
+From 68c1f77dea110148641b84db5b29f0fff6b292d8 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:03:38 -0500
+Subject: [PATCH] [Upstream] Add accessible keyboard behavior to menus
+
+---
+ client/src/components/DropdownMenu.test.ts | 123 +++++++++++++-
+ client/src/components/DropdownMenu.vue     | 179 ++++++++++++++++++---
+ 2 files changed, 271 insertions(+), 31 deletions(-)
+
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index 9d932ba..1ab1aeb 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -35,6 +35,7 @@ beforeEach(() => {
+     );
+     anchorEl = document.createElement("div");
+     anchorEl.className = "anchor";
++    anchorEl.tabIndex = 0;
+ 
+     vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
+         function (this: Element) {
+@@ -78,16 +79,28 @@ function setAnchor(rect: DOMRect) {
+ function mountDropdown({
+     show = true,
+     el,
+-}: { show?: boolean; el?: HTMLElement | null } = {}) {
++    menuLabel,
++    slot = SLOT,
++}: {
++    show?: boolean;
++    el?: HTMLElement | null;
++    menuLabel?: string;
++    slot?: string;
++} = {}) {
+     return mount(DropdownMenu, {
+-        props: { el: el !== undefined ? () => el : () => anchorEl, show },
+-        slots: { default: SLOT },
++        props: {
++            el: el !== undefined ? () => el : () => anchorEl,
++            menuLabel,
++            show,
++        },
++        slots: { default: slot },
+     });
+ }
+ 
+-async function opened() {
++async function opened(options?: Parameters<typeof mountDropdown>[0]) {
+     document.body.appendChild(anchorEl!);
+-    wrapper = mountDropdown();
++    wrapper = mountDropdown(options);
++    await nextTick();
+     await nextTick();
+ }
+ 
+@@ -216,5 +229,105 @@ describe("DropdownMenu", () => {
+             await click(document.body);
+             expect(dropdown()).toBeNull();
+         });
++
++        it("uses menu semantics and supports arrow, Home, End, and Escape", async () => {
++            const menuSlot = `
++                <button role="menuitem" tabindex="-1">one</button>
++                <a role="menuitem" tabindex="-1" href="/two">two</a>
++                <button role="menuitem" tabindex="-1">three</button>
++            `;
++            await opened({ menuLabel: "Tag actions", slot: menuSlot });
++
++            const root = dropdown()!;
++            const items = [
++                ...root.querySelectorAll<HTMLElement>("[role=menuitem]"),
++            ];
++            expect(root.getAttribute("role")).toBe("menu");
++            expect(root.getAttribute("aria-label")).toBe("Tag actions");
++            expect(document.activeElement).toBe(items[0]);
++
++            root.dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "ArrowDown",
++                }),
++            );
++            expect(document.activeElement).toBe(items[1]);
++
++            root.dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "End",
++                }),
++            );
++            expect(document.activeElement).toBe(items[2]);
++
++            root.dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "Home",
++                }),
++            );
++            expect(document.activeElement).toBe(items[0]);
++
++            root.dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "Escape",
++                }),
++            );
++            await nextTick();
++            expect(dropdown()).toBeNull();
++            expect(document.activeElement).toBe(anchorEl);
++        });
++
++        it("closes with Tab and excludes hidden menu items from arrow navigation", async () => {
++            const menuSlot = `
++                <button role="menuitem" tabindex="-1">one</button>
++                <button role="menuitem" tabindex="-1" style="display:none">hidden</button>
++                <button role="menuitem" tabindex="-1">two</button>
++            `;
++            await opened({ menuLabel: "Tag actions", slot: menuSlot });
++
++            const root = dropdown()!;
++            const items = [
++                ...root.querySelectorAll<HTMLElement>("[role=menuitem]"),
++            ];
++            root.dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "ArrowDown",
++                }),
++            );
++            expect(document.activeElement).toBe(items[2]);
++
++            items[2].dispatchEvent(
++                new KeyboardEvent("keydown", {
++                    bubbles: true,
++                    key: "Tab",
++                }),
++            );
++            await nextTick();
++            expect(dropdown()).toBeNull();
++            expect(document.activeElement).toBe(anchorEl);
++        });
++
++        it("keeps a confirmation menu item open and closes other choices", async () => {
++            const menuSlot = `
++                <button role="menuitem" tabindex="-1" data-keep-open>keep open</button>
++                <button role="menuitem" tabindex="-1">choose</button>
++            `;
++            await opened({ menuLabel: "Tag actions", slot: menuSlot });
++
++            const root = dropdown()!;
++            const items = root.querySelectorAll<HTMLElement>("[role=menuitem]");
++            await click(items[0]);
++            expect(dropdown()).not.toBeNull();
++
++            await click(items[1]);
++            await nextTick();
++            expect(dropdown()).toBeNull();
++            expect(document.activeElement).toBe(anchorEl);
++        });
+     });
+ });
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 1224ed8..d31be18 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -1,11 +1,22 @@
+ <script setup lang="ts">
+-import { computed, toValue, useTemplateRef } from "vue";
++import { computed, nextTick, toValue, useTemplateRef, watch } from "vue";
+ import { useDismiss, useViewportSize } from "@/composable";
+ import type { RefOrGetter } from "@/types";
+ 
+ const container = useTemplateRef("container");
+-const props = defineProps<{ el: RefOrGetter<HTMLElement | null> }>();
++const props = defineProps<{
++    el: RefOrGetter<HTMLElement | null>;
++    teleportTarget?: RefOrGetter<HTMLElement | null>;
++    menuLabel?: string;
++}>();
+ const show = defineModel("show", { required: true });
++const teleportTarget = computed<HTMLElement | "body">(() => {
++    if (props.teleportTarget === undefined) {
++        return "body";
++    }
++
++    return toValue(props.teleportTarget) ?? "body";
++});
+ 
+ const viewport = useViewportSize();
+ useDismiss(
+@@ -15,6 +26,85 @@ useDismiss(
+     },
+ );
+ 
++function menuItems() {
++    return [
++        ...(container.value?.querySelectorAll<HTMLElement>(
++            '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])',
++        ) ?? []),
++    ].filter(
++        (item) => !item.hidden && getComputedStyle(item).display !== "none",
++    );
++}
++
++watch(
++    show,
++    async (open) => {
++        if (!open || !props.menuLabel) return;
++        await nextTick();
++        menuItems()[0]?.focus();
++    },
++    { immediate: true },
++);
++
++function closeAndRestoreTriggerFocus() {
++    const trigger = toValue(props.el);
++    show.value = false;
++    trigger?.focus();
++}
++
++function onKeydown(event: KeyboardEvent) {
++    if (props.menuLabel && event.key === "Escape") {
++        event.preventDefault();
++        event.stopPropagation();
++        closeAndRestoreTriggerFocus();
++        return;
++    }
++
++    if (props.menuLabel && event.key === "Tab") {
++        closeAndRestoreTriggerFocus();
++        return;
++    }
++
++    if (!props.menuLabel) return;
++
++    const items = menuItems();
++    if (items.length === 0) return;
++
++    const current = items.indexOf(document.activeElement as HTMLElement);
++    let next: number;
++    switch (event.key) {
++        case "ArrowDown":
++            next = (current + 1) % items.length;
++            break;
++        case "ArrowUp":
++            next = current <= 0 ? items.length - 1 : current - 1;
++            break;
++        case "Home":
++            next = 0;
++            break;
++        case "End":
++            next = items.length - 1;
++            break;
++        default:
++            return;
++    }
++
++    event.preventDefault();
++    items[next]?.focus();
++}
++
++function onChoose(event: MouseEvent) {
++    if (!props.menuLabel || !(event.target instanceof Element)) return;
++    const item = event.target.closest<HTMLElement>('[role="menuitem"]');
++    if (!item || item.hasAttribute("data-keep-open")) return;
++
++    const trigger = toValue(props.el);
++    queueMicrotask(() => {
++        show.value = false;
++        trigger?.focus();
++    });
++}
++
+ const menuPosition = computed(() => {
+     const el = toValue(props.el);
+ 
+@@ -53,8 +143,17 @@ const menuPosition = computed(() => {
+ </script>
+ 
+ <template>
+-    <Teleport to="body">
+-        <div v-if="show" ref="container" class="dropdown" :style="menuPosition">
++    <Teleport :to="teleportTarget">
++        <div
++            v-if="show"
++            ref="container"
++            class="dropdown"
++            :role="menuLabel ? 'menu' : undefined"
++            :aria-label="menuLabel"
++            :style="menuPosition"
++            v-on="menuLabel ? { keydown: onKeydown } : {}"
++            @click.capture="onChoose"
++        >
+             <slot>
+                 <!-- The .dropdown-option class is available for slotted content -->
+             </slot>
+@@ -73,33 +172,61 @@ const menuPosition = computed(() => {
+     padding: 4px 0;
+ }
+ 
+-.dropdown :deep(.dropdown-option) {
+-    .bi {
+-        margin-right: 0.4rem;
+-    }
++.dropdown:has(> .menu-group) {
++    gap: 4px;
++    padding: 0;
++    background: transparent;
++    box-shadow: none;
++}
+ 
+-    &:is(button),
+-    button {
++.dropdown :deep(.menu-group) {
++    display: flex;
++    flex-direction: column;
++    gap: 2px;
++    padding: 4px;
++    border-radius: var(--md-sys-shape-corner-lg, 16px);
++    background: var(--md-sys-color-surface-container-low, #242327);
++    box-shadow: 0 2px 8px color-mix(in srgb, black 20%, transparent);
++}
++
++.dropdown :deep(.dropdown-option) {
++    &:is(button, a) {
++        display: flex;
++        align-items: center;
++        gap: 12px;
+         width: 100%;
+-        padding: 12px;
++        min-height: 44px;
++        padding: 8px 12px;
++        border: 0;
++        border-radius: var(--md-sys-shape-corner-xs, 8px);
++        background: transparent;
++        color: var(--md-sys-color-on-surface, inherit);
++        font: inherit;
+         text-align: left;
++        text-decoration: none;
++        cursor: pointer;
++        box-sizing: border-box;
++
++        &:hover,
++        &:focus-visible {
++            background: color-mix(
++                in srgb,
++                var(--md-sys-color-on-surface, currentColor) 8%,
++                transparent
++            );
++        }
++
++        &:focus-visible {
++            outline: 2px solid var(--md-sys-color-primary, currentColor);
++            outline-offset: -2px;
++        }
+     }
+ 
+-    &:first-of-type,
+-    &:first-of-type button {
+-        border-top-left-radius: 4px;
+-        border-top-right-radius: 4px;
+-    }
+-
+-    &:last-of-type,
+-    &:last-of-type button {
+-        border-bottom-left-radius: 4px;
+-        border-bottom-right-radius: 4px;
+-    }
+-
+-    &:not(:last-of-type),
+-    &:not(:last-of-type) button {
+-        border-bottom: 0;
++    .ui-icon {
++        flex: none;
++        color: var(--md-sys-color-on-surface-variant, currentColor);
++        --md-icon-color: var(--md-sys-color-on-surface-variant, currentColor);
++        --md-icon-size: 20px;
+     }
+ }
+ </style>
+-- 
+2.47.3
+

@@ -1,0 +1,150 @@
+From f52c665c3b5b8fa89e579e99aa3b31cce548550a Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:13:12 -0500
+Subject: [PATCH] [Mochi] Make post thumbnails accessible actions
+
+---
+ client/src/components/PostContent.test.ts | 18 +++++++
+ client/src/components/PostContent.vue     | 61 ++++++++++++++++++-----
+ 2 files changed, 66 insertions(+), 13 deletions(-)
+
+diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
+index 83d6406..e0026d4 100644
+--- a/client/src/components/PostContent.test.ts
++++ b/client/src/components/PostContent.test.ts
+@@ -192,4 +192,22 @@ describe("PostContent", () => {
+         await wrapper.find(".post").trigger("click");
+         expect(store.fullscreenPostIndex).toBe(7);
+     });
++
++    it("exposes the search and favorites thumbnail as an accessible button", () => {
++        const wrapper = mountPost({ id: 42 });
++        const thumbnail = wrapper.find("button.post");
++
++        expect(thumbnail.exists()).toBe(true);
++        expect(thumbnail.attributes("type")).toBe("button");
++        expect(thumbnail.attributes("aria-label")).toBe("Open post 42");
++        expect(
++            thumbnail.find("[data-ripple-surface]").attributes("aria-hidden"),
++        ).toBe("true");
++    });
++
++    it("exposes its post id so the viewer can match the originating thumbnail", () => {
++        const wrapper = mountPost({ id: 42 });
++
++        expect(wrapper.find(".post").attributes("data-post-id")).toBe("42");
++    });
+ });
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 584571a..ec6b2f6 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -3,9 +3,7 @@ import { computed, onUnmounted, ref, useTemplateRef, watch } from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
+-import IconCrop from "~icons/bi/crop";
+-import IconHeartFill from "~icons/bi/heart-fill";
+-import IconPlayCircle from "~icons/bi/play-circle";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
+     defineProps<{
+@@ -79,8 +77,11 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div
++    <button
++        type="button"
+         class="post"
++        :data-post-id="post.id"
++        :aria-label="`Open post ${post.id}`"
+         :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
+         @click="store.fullscreenPostIndex = index"
+         ref="container"
+@@ -88,30 +89,64 @@ onUnmounted(() => {
+         <FallbackImage v-if="showImage" class="content" :media="media" />
+ 
+         <div class="icons" v-if="favorited || cropped || isGif">
+-            <IconHeartFill
++            <md-gb-icon
+                 v-if="favorited"
+-                class="bi fav-icon"
++                class="icon-filled ui-icon fav-icon"
+                 title="favorited"
+-            />
+-            <IconCrop
++                aria-hidden="true"
++                >favorite</md-gb-icon
++            >
++            <md-gb-icon
+                 v-if="cropped"
+-                class="bi crop-icon"
++                class="ui-icon crop-icon"
+                 title="post is cropped (too tall)"
+-            />
++                aria-hidden="true"
++                >crop</md-gb-icon
++            >
+             <span v-if="isGif" class="gif-text">GIF</span>
+         </div>
+-        <IconPlayCircle v-if="isVideo || isGif" class="bi play-icon" />
+-    </div>
++        <md-gb-icon
++            v-if="isVideo || isGif"
++            class="ui-icon play-icon"
++            aria-hidden="true"
++            >play_circle</md-gb-icon
++        >
++        <span
++            class="post-ripple-surface"
++            data-ripple-surface
++            aria-hidden="true"
++        />
++    </button>
+ </template>
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
+ 
+ .post {
++    appearance: none;
++    background: transparent;
++    border: 0;
+     break-inside: avoid;
++    color: inherit;
++    display: block;
+     font-size: 0;
++    margin: 0;
++    padding: 0;
+     position: relative;
++    text-align: inherit;
+     cursor: pointer;
++    width: 100%;
++
++    &.shared-element-hidden {
++        opacity: 0;
++        pointer-events: none;
++    }
++}
++
++.post-ripple-surface {
++    position: absolute;
++    inset: 0;
++    pointer-events: none;
+ }
+ 
+ .content {
+@@ -134,7 +169,7 @@ onUnmounted(() => {
+     flex-direction: column;
+     gap: 0.4em;
+ 
+-    .bi {
++    .ui-icon {
+         width: 26px;
+         height: 26px;
+         filter: drop-shadow(0 0 3px black);
+-- 
+2.47.3
+

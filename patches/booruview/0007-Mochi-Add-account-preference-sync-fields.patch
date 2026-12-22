@@ -1,0 +1,257 @@
+From 6308ac408bf2355793842cc1390898dc927e8976 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Mon, 21 Dec 2026 23:55:26 -0500
+Subject: [PATCH] [Mochi] Add account preference sync fields
+
+---
+ api/models/content_settings_test.go | 26 +++++++++++
+ api/models/search_settings_test.go  | 45 +++++++++++++++++++
+ api/models/theme_settings_test.go   | 70 +++++++++++++++++++++++++++++
+ api/models/user_data.go             | 39 +++++++++++-----
+ api/routes/account_data_test.go     |  3 ++
+ 5 files changed, 173 insertions(+), 10 deletions(-)
+ create mode 100644 api/models/content_settings_test.go
+ create mode 100644 api/models/search_settings_test.go
+ create mode 100644 api/models/theme_settings_test.go
+
+diff --git a/api/models/content_settings_test.go b/api/models/content_settings_test.go
+new file mode 100644
+index 0000000..bd70c97
+--- /dev/null
++++ b/api/models/content_settings_test.go
+@@ -0,0 +1,26 @@
++package models_test
++
++import (
++	"encoding/json"
++	"testing"
++
++	"codeberg.org/jessienyan/booruview/models"
++	"github.com/stretchr/testify/require"
++)
++
++func TestContentSettingsRoundTripDistinguishesMissingFromFalse(t *testing.T) {
++	for _, input := range []string{
++		`{}`,
++		`{"contentPolicy":{"rating":"explicit","controversial":false}}`,
++		`{"contentPolicy":{"rating":"general","controversial":true}}`,
++	} {
++		var settings models.UserSettings
++		require.NoError(t, json.Unmarshal([]byte(input), &settings))
++		output, err := json.Marshal(settings)
++		require.NoError(t, err)
++		var got, want map[string]json.RawMessage
++		require.NoError(t, json.Unmarshal(output, &got))
++		require.NoError(t, json.Unmarshal([]byte(input), &want))
++		require.Equal(t, string(want["contentPolicy"]), string(got["contentPolicy"]))
++	}
++}
+diff --git a/api/models/search_settings_test.go b/api/models/search_settings_test.go
+new file mode 100644
+index 0000000..b44a66e
+--- /dev/null
++++ b/api/models/search_settings_test.go
+@@ -0,0 +1,45 @@
++package models_test
++
++import (
++	"encoding/json"
++	"testing"
++
++	"codeberg.org/jessienyan/booruview/models"
++	"github.com/stretchr/testify/require"
++)
++
++func TestFullscreenMobileSearchDistinguishesMissingFromFalse(t *testing.T) {
++	tests := []struct {
++		name  string
++		input string
++		want  *bool
++	}{
++		{name: "missing", input: `{}`},
++		{name: "disabled", input: `{"fullscreenMobileSearch":false}`, want: boolPointer(false)},
++		{name: "enabled", input: `{"fullscreenMobileSearch":true}`, want: boolPointer(true)},
++	}
++
++	for _, tt := range tests {
++		t.Run(tt.name, func(t *testing.T) {
++			var settings models.UserSettings
++			require.NoError(t, json.Unmarshal([]byte(tt.input), &settings))
++			require.Equal(t, tt.want, settings.FullscreenMobileSearch)
++
++			encoded, err := json.Marshal(settings)
++			require.NoError(t, err)
++			var got map[string]json.RawMessage
++			require.NoError(t, json.Unmarshal(encoded, &got))
++			if tt.want == nil {
++				require.NotContains(t, got, "fullscreenMobileSearch")
++				return
++			}
++			var actual bool
++			require.NoError(t, json.Unmarshal(got["fullscreenMobileSearch"], &actual))
++			require.Equal(t, *tt.want, actual)
++		})
++	}
++}
++
++func boolPointer(value bool) *bool {
++	return &value
++}
+diff --git a/api/models/theme_settings_test.go b/api/models/theme_settings_test.go
+new file mode 100644
+index 0000000..84d19c4
+--- /dev/null
++++ b/api/models/theme_settings_test.go
+@@ -0,0 +1,70 @@
++package models_test
++
++import (
++	"encoding/json"
++	"testing"
++
++	api "codeberg.org/jessienyan/booruview"
++	"codeberg.org/jessienyan/booruview/models"
++	"github.com/stretchr/testify/require"
++)
++
++func TestThemeSettingsRoundTripPreservesMissingAndFreeformValues(t *testing.T) {
++	var missing models.UserSettings
++	require.NoError(t, json.Unmarshal([]byte(`{}`), &missing))
++	require.Nil(t, missing.Theme)
++
++	input := `{"theme":{"seed":"custom","style":"bright","mode":"dark","freeformHue":330}}`
++	var settings models.UserSettings
++	require.NoError(t, json.Unmarshal([]byte(input), &settings))
++	require.NotNil(t, settings.Theme)
++	require.Equal(t, "custom", settings.Theme.Seed)
++	require.Equal(t, "bright", settings.Theme.Style)
++	require.Equal(t, "dark", settings.Theme.Mode)
++	require.NotNil(t, settings.Theme.FreeformHue)
++	require.Equal(t, 330.0, *settings.Theme.FreeformHue)
++
++	output, err := json.Marshal(settings)
++	require.NoError(t, err)
++	var got, want map[string]json.RawMessage
++	require.NoError(t, json.Unmarshal(output, &got))
++	require.NoError(t, json.Unmarshal([]byte(input), &want))
++	require.JSONEq(t, string(want["theme"]), string(got["theme"]))
++}
++
++func TestThemeSettingsValidation(t *testing.T) {
++	valid := models.UserSettings{
++		ColumnCount:              3,
++		ColumnSizing:             "dynamic",
++		ColumnWidth:              400,
++		FullscreenViewMenuAnchor: "bottomcenter",
++		Theme: &models.ThemeSettings{
++			Seed:        "paper",
++			Style:       "soft",
++			Mode:        "system",
++			FreeformHue: nil,
++		},
++	}
++	require.NoError(t, api.V.Struct(valid))
++
++	invalid := valid
++	invalid.Theme = &models.ThemeSettings{
++		Seed:        "not-a-preset",
++		Style:       "soft",
++		Mode:        "system",
++		FreeformHue: nil,
++	}
++	require.Error(t, api.V.Struct(invalid))
++
++	invalid.Theme = &models.ThemeSettings{
++		Seed:        "custom",
++		Style:       "soft",
++		Mode:        "system",
++		FreeformHue: pointer(361.0),
++	}
++	require.Error(t, api.V.Struct(invalid))
++}
++
++func pointer[T any](value T) *T {
++	return &value
++}
+diff --git a/api/models/user_data.go b/api/models/user_data.go
+index 804b881..f0167f5 100644
+--- a/api/models/user_data.go
++++ b/api/models/user_data.go
+@@ -160,19 +160,38 @@ func (lst *SearchHistoryList) Truncate() {
+ // The schema version of stored user data. Data without a version marker is v1.
+ const CurrentUserDataVersion = 1
+ 
++type ContentPolicy struct {
++	Rating        string `json:"rating" validate:"oneof=general sensitive questionable explicit"`
++	Controversial bool   `json:"controversial"`
++}
++
++// ThemeSettings are the device theme choices synced when that device has
++// account sync enabled. A missing Theme value marks an older account; the
++// client applies its theme defaults using the normal settings behavior.
++type ThemeSettings struct {
++	Seed        string   `json:"seed" validate:"oneof=monochromatic red orange sun yellow green carbon blue classic indigo paper violet yellow-and-red-two-color-palette green-and-orange-two-color-palette blue-and-green-two-color-palette light-purple-and-blue-two-color-palette pink-and-indigo-two-color-palette custom"`
++	Style       string   `json:"style" validate:"oneof=neutral soft bright bold"`
++	Mode        string   `json:"mode" validate:"oneof=system light dark"`
++	FreeformHue *float64 `json:"freeformHue" validate:"omitempty,gte=0,lte=360"`
++}
++
+ // UserSettings are UI settings synced from the client. Keys are camelCase to
+ // match the client store keys exactly, unlike the snake_case used elsewhere.
+ type UserSettings struct {
+-	AutoplayVideo               bool   `json:"autoplayVideo"`
+-	CheckForUpdates             bool   `json:"checkForUpdates"`
+-	CloseSidebarOnSearch        bool   `json:"closeSidebarOnSearch"`
+-	ColumnCount                 int    `json:"columnCount" validate:"gte=1,lte=20"`
+-	ColumnSizing                string `json:"columnSizing" validate:"oneof=fixed dynamic"`
+-	ColumnWidth                 int    `json:"columnWidth" validate:"gte=100,lte=1000"`
+-	EnableClickImageToChange    bool   `json:"enableClickImageToChange"`
+-	EnablePanZoom               bool   `json:"enablePanZoom"`
+-	EnableWebp                  bool   `json:"enableWebp"`
+-	ExperimentalPostApi         bool   `json:"experimentalPostApi"`
++	ContentPolicy            *ContentPolicy `json:"contentPolicy,omitempty" validate:"omitempty"`
++	Theme                    *ThemeSettings `json:"theme,omitempty" validate:"omitempty"`
++	AutoplayVideo            bool           `json:"autoplayVideo"`
++	CheckForUpdates          bool           `json:"checkForUpdates"`
++	CloseSidebarOnSearch     bool           `json:"closeSidebarOnSearch"`
++	ColumnCount              int            `json:"columnCount" validate:"gte=1,lte=20"`
++	ColumnSizing             string         `json:"columnSizing" validate:"oneof=fixed dynamic"`
++	ColumnWidth              int            `json:"columnWidth" validate:"gte=100,lte=1000"`
++	EnableClickImageToChange bool           `json:"enableClickImageToChange"`
++	EnablePanZoom            bool           `json:"enablePanZoom"`
++	EnableWebp               bool           `json:"enableWebp"`
++	ExperimentalPostApi      bool           `json:"experimentalPostApi"`
++	// Optional so clients keep device choices when older accounts lack the field.
++	FullscreenMobileSearch      *bool  `json:"fullscreenMobileSearch,omitempty" validate:"omitempty"`
+ 	FullscreenViewMenuAnchor    string `json:"fullscreenViewMenuAnchor" validate:"oneof=topleft topcenter topright right bottomright bottomcenter bottomleft left"`
+ 	FullscreenViewMenuRotate    bool   `json:"fullscreenViewMenuRotate"`
+ 	HighResImages               bool   `json:"highResImages"`
+diff --git a/api/routes/account_data_test.go b/api/routes/account_data_test.go
+index 200463e..154296e 100644
+--- a/api/routes/account_data_test.go
++++ b/api/routes/account_data_test.go
+@@ -727,11 +727,13 @@ func TestAccountDataPatchHandler_Settings(t *testing.T) {
+ 	accountDataTestUserData.Set(existing)
+ 	testutil.UpdateUserData(accountDataTestUser.ID, accountDataTestUserData)
+ 
++	fullscreenMobileSearch := true
+ 	replacement := &models.UserSettings{
+ 		MuteVideo:                true,
+ 		ColumnCount:              5,
+ 		ColumnSizing:             "dynamic",
+ 		ColumnWidth:              250,
++		FullscreenMobileSearch:   &fullscreenMobileSearch,
+ 		FullscreenViewMenuAnchor: "bottomleft",
+ 	}
+ 	params := routes.AccountDataPatchParams{
+@@ -754,6 +756,7 @@ func TestAccountDataPatchHandler_Settings(t *testing.T) {
+ 	decompressed, err := api.DecompressData([]byte(stored.Data))
+ 	require.NoError(t, err)
+ 	require.Contains(t, string(decompressed), `"columnSizing":"dynamic"`)
++	require.Contains(t, string(decompressed), `"fullscreenMobileSearch":true`)
+ 
+ 	parsed, err := stored.ParseJSON()
+ 	require.NoError(t, err)
+-- 
+2.47.3
+

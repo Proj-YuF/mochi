@@ -1,0 +1,1836 @@
+From a093d535aa8dd10dd9f146dd651ec07d1ebfef3e Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:39:16 -0500
+Subject: [PATCH] [M3] Add gallery transitions and Material viewer controls
+
+---
+ client/src/changelog.ts                       |   8 +
+ .../fullscreen-view/FullscreenView.test.ts    | 614 ++++++++++++-
+ .../fullscreen-view/FullscreenView.vue        | 832 +++++++++++++++++-
+ .../components/fullscreen-view/InfoTab.vue    |   7 +-
+ .../fullscreen-view/ViewSourceButton.vue      |  38 +-
+ 5 files changed, 1441 insertions(+), 58 deletions(-)
+
+diff --git a/client/src/changelog.ts b/client/src/changelog.ts
+index 56cffb7..8c8401e 100644
+--- a/client/src/changelog.ts
++++ b/client/src/changelog.ts
+@@ -4,6 +4,14 @@ export type ChangeLogEntry = {
+ };
+ 
+ export const changeLog: ChangeLogEntry[] = [
++    {
++        date: "2026-12-21",
++        changes: [
++            "keep tag actions and keyboard focus inside full-screen search",
++            "fullscreen viewer now slides through adjacent posts during touch swipes",
++            "show ripple feedback on interactive controls and post thumbnails",
++        ],
++    },
+     {
+         date: "2026-12-19",
+         changes: [
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 67b84cb..a6d73b1 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -1,6 +1,7 @@
+ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick, readonly, ref } from "vue";
++import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
+ import FullscreenView from "@/components/fullscreen-view/FullscreenView.vue";
+ import { useDownloadURL } from "@/composable";
+ import { SearchQuery } from "@/search";
+@@ -52,13 +53,19 @@ async function setupPosts(count: number) {
+     return posts;
+ }
+ 
+-function mountView(postIndex: number, pushExtraRoute = true) {
++function mountView(
++    postIndex: number,
++    pushExtraRoute = true,
++    mainElement = document.createElement("div"),
++    attachTo?: Element,
++) {
+     store.fullscreenPostIndex = postIndex;
+     const w = mount(FullscreenView, {
+         props: { postIndex, pushExtraRoute },
++        attachTo,
+         global: {
+             provide: {
+-                mainContainer: readonly(ref(document.createElement("div"))),
++                mainContainer: readonly(ref(mainElement)),
+             },
+             stubs: {
+                 TagList: {
+@@ -82,6 +89,88 @@ function pressKey(key: string) {
+     );
+ }
+ 
++type TouchPoint = { clientX: number; clientY: number };
++
++function setRect(
++    element: Element,
++    rect: { left: number; top: number; width: number; height: number },
++) {
++    Object.defineProperty(element, "getBoundingClientRect", {
++        configurable: true,
++        value: () =>
++            ({
++                x: rect.left,
++                y: rect.top,
++                left: rect.left,
++                top: rect.top,
++                right: rect.left + rect.width,
++                bottom: rect.top + rect.height,
++                width: rect.width,
++                height: rect.height,
++                toJSON: () => ({}),
++            }) as DOMRect,
++    });
++}
++
++function makeGridThumbnail(postId: number, top: number) {
++    const tile = document.createElement("div");
++    tile.className = "post";
++    tile.dataset.postId = String(postId);
++    const image = document.createElement("img");
++    image.className = "content";
++    image.src = `https://example.com/${postId}-thumbnail.jpg`;
++    tile.append(image);
++    setRect(tile, { left: 30, top, width: 180, height: 120 });
++    setRect(image, { left: 30, top, width: 180, height: 120 });
++    return { tile, image };
++}
++
++const originalAnimateDescriptor = Object.getOwnPropertyDescriptor(
++    Element.prototype,
++    "animate",
++);
++
++function mockElementAnimations(deferred = false) {
++    const finishers: Array<() => void> = [];
++    const animate = vi.fn(function (
++        this: Element,
++        keyframes: Keyframe[] | PropertyIndexedKeyframes | null,
++        _options?: number | KeyframeAnimationOptions,
++    ) {
++        const finished = deferred
++            ? new Promise<void>((resolve) => finishers.push(resolve))
++            : Promise.resolve();
++        return {
++            finished,
++            cancel: vi.fn(),
++        } as unknown as Animation;
++    });
++    Object.defineProperty(Element.prototype, "animate", {
++        configurable: true,
++        value: animate,
++    });
++    return {
++        animate,
++        finish(index: number) {
++            finishers[index]?.();
++        },
++    };
++}
++
++function dispatchTouch(
++    target: Element,
++    type: "touchstart" | "touchmove" | "touchend",
++    touches: TouchPoint[],
++    changedTouches = touches,
++) {
++    const event = new Event(type, { bubbles: true, cancelable: true });
++    Object.defineProperties(event, {
++        touches: { value: touches },
++        changedTouches: { value: changedTouches },
++    });
++    target.dispatchEvent(event);
++}
++
+ let wrapper: ReturnType<typeof mount> | null = null;
+ 
+ describe("FullscreenView", () => {
+@@ -113,6 +202,15 @@ describe("FullscreenView", () => {
+         wrapper?.unmount();
+         wrapper = null;
+         vi.restoreAllMocks();
++        if (originalAnimateDescriptor) {
++            Object.defineProperty(
++                Element.prototype,
++                "animate",
++                originalAnimateDescriptor,
++            );
++        } else {
++            Reflect.deleteProperty(Element.prototype, "animate");
++        }
+         vi.useRealTimers();
+     });
+ 
+@@ -130,6 +228,486 @@ describe("FullscreenView", () => {
+         expect(contentBtn.classes()).not.toContain("active");
+     });
+ 
++    it("opens as a modal viewer and contains keyboard focus", async () => {
++        await setupPosts(1);
++        const wrapper = mountView(
++            0,
++            true,
++            document.createElement("div"),
++            document.body,
++        );
++        const dialog = wrapper.element as HTMLDialogElement;
++        const outsideButton = document.createElement("button");
++        document.body.append(outsideButton);
++
++        expect(dialog.tagName).toBe("DIALOG");
++        expect(dialog.hasAttribute("open")).toBe(true);
++        expect(dialog.getAttribute("aria-modal")).toBe("true");
++        expect(document.activeElement).toBe(dialog);
++
++        const first = dialog.querySelector<HTMLElement>(
++            'button[title="view content"]',
++        );
++        const last = dialog.querySelector<HTMLElement>('button[title="close"]');
++        first?.focus();
++        document.dispatchEvent(
++            new KeyboardEvent("keydown", {
++                key: "Tab",
++                shiftKey: true,
++                bubbles: true,
++            }),
++        );
++        expect(document.activeElement).toBe(last);
++
++        last?.focus();
++        document.dispatchEvent(
++            new KeyboardEvent("keydown", { key: "Tab", bubbles: true }),
++        );
++        expect(document.activeElement).toBe(first);
++
++        outsideButton.focus();
++
++        expect(document.activeElement).toBe(dialog);
++        outsideButton.remove();
++        wrapper.unmount();
++    });
++
++    it("hides the source thumbnail and animates it into the viewer", async () => {
++        await setupPosts(1);
++        const main = document.createElement("div");
++        const source = makeGridThumbnail(0, 30);
++        main.append(source.tile);
++        const animations = mockElementAnimations();
++
++        const wrapper = mountView(0, true, main);
++        const viewerImage = wrapper.find(".fullscreen-content").element;
++        setRect(viewerImage, { left: 340, top: 120, width: 340, height: 480 });
++        await nextTick();
++        await nextTick();
++
++        expect(source.tile.classList).toContain("shared-element-hidden");
++        expect(animations.animate).toHaveBeenCalledTimes(1);
++        expect(animations.animate.mock.calls[0][0]).toMatchObject([
++            { left: "30px", top: "30px", width: "180px", height: "120px" },
++            { left: "340px", top: "120px", width: "340px", height: "480px" },
++        ]);
++    });
++
++    it("dismisses to the currently displayed thumbnail after paging", async () => {
++        await setupPosts(2);
++        const main = document.createElement("div");
++        const origin = makeGridThumbnail(0, 30);
++        const current = makeGridThumbnail(1, 300);
++        main.append(origin.tile, current.tile);
++        const animations = mockElementAnimations(true);
++
++        const wrapper = mountView(0, true, main);
++        const initialMedia = wrapper.find(".fullscreen-content").element;
++        setRect(initialMedia, { left: 330, top: 100, width: 360, height: 500 });
++        await nextTick();
++        await nextTick();
++        expect(animations.animate).toHaveBeenCalledTimes(1);
++        animations.finish(0);
++        await nextTick();
++        await nextTick();
++
++        pressKey("ArrowRight");
++        await nextTick();
++        await wrapper.setProps({ postIndex: 1 });
++        const currentMedia = wrapper.find(
++            '.viewer-gallery-page[data-post-id="1"] .fullscreen-content',
++        ).element;
++        setRect(currentMedia, {
++            left: 300,
++            top: 110,
++            width: 400,
++            height: 460,
++        });
++
++        await wrapper.find('button[title="close"]').trigger("click");
++
++        expect(store.fullscreenPostIndex).toBe(1);
++        expect(origin.tile.classList).toContain("shared-element-hidden");
++        expect(current.tile.classList).toContain("shared-element-hidden");
++        expect(animations.animate).toHaveBeenCalledTimes(2);
++        expect(animations.animate.mock.calls[1][0]).toMatchObject([
++            { left: "300px", top: "110px", width: "400px", height: "460px" },
++            { left: "30px", top: "300px", width: "180px", height: "120px" },
++        ]);
++
++        animations.finish(1);
++        await nextTick();
++        await nextTick();
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
++    it("dismisses into the void when the displayed thumbnail is offscreen", async () => {
++        await setupPosts(2);
++        const main = document.createElement("div");
++        const origin = makeGridThumbnail(0, 30);
++        const offscreen = makeGridThumbnail(1, window.innerHeight + 100);
++        main.append(origin.tile, offscreen.tile);
++        const animations = mockElementAnimations(true);
++
++        const wrapper = mountView(0, true, main);
++        const initialMedia = wrapper.find(".fullscreen-content").element;
++        setRect(initialMedia, { left: 330, top: 100, width: 360, height: 500 });
++        await nextTick();
++        await nextTick();
++        animations.finish(0);
++        await nextTick();
++        await nextTick();
++
++        pressKey("ArrowRight");
++        await nextTick();
++        await wrapper.setProps({ postIndex: 1 });
++        const currentMedia = wrapper.find(
++            '.viewer-gallery-page[data-post-id="1"] .fullscreen-content',
++        ).element;
++        setRect(currentMedia, {
++            left: 300,
++            top: 110,
++            width: 400,
++            height: 460,
++        });
++
++        await wrapper.find('button[title="close"]').trigger("click");
++
++        expect(animations.animate).toHaveBeenCalledTimes(2);
++        expect(animations.animate.mock.calls[1][0]).toMatchObject([
++            {},
++            { width: "0px", height: "0px", opacity: 0, borderRadius: "50%" },
++        ]);
++        expect(store.fullscreenPostIndex).toBe(1);
++
++        animations.finish(1);
++        await nextTick();
++        await nextTick();
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
++    it("keeps a valid shared-element source when closing from the info tab", async () => {
++        await setupPosts(1);
++        const main = document.createElement("div");
++        const source = makeGridThumbnail(0, 30);
++        main.append(source.tile);
++        const animations = mockElementAnimations();
++        const originalGetRect = Element.prototype.getBoundingClientRect;
++        vi.spyOn(Element.prototype, "getBoundingClientRect").mockImplementation(
++            function (this: Element) {
++                if (this.classList.contains("fullscreen-content")) {
++                    return {
++                        x: 340,
++                        y: 120,
++                        left: 340,
++                        top: 120,
++                        right: 680,
++                        bottom: 600,
++                        width: 340,
++                        height: 480,
++                        toJSON: () => ({}),
++                    } as DOMRect;
++                }
++                return originalGetRect.call(this);
++            },
++        );
++
++        const wrapper = mountView(0, true, main);
++        await nextTick();
++        await nextTick();
++        expect(animations.animate).toHaveBeenCalledTimes(1);
++
++        await wrapper.find('button[title="view tags"]').trigger("click");
++        await wrapper.find('button[title="close"]').trigger("click");
++        await nextTick();
++        await nextTick();
++
++        expect(animations.animate).toHaveBeenCalledTimes(2);
++        expect(animations.animate.mock.calls[1][0]).toMatchObject([
++            { left: "340px", top: "120px", width: "340px", height: "480px" },
++            { left: "30px", top: "30px", width: "180px", height: "120px" },
++        ]);
++    });
++
++    it("starts the shared-element transition from nonzero media bounds after a swipe dismissal", async () => {
++        await setupPosts(1);
++        const animations = mockElementAnimations();
++        const callbacks: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                callbacks.push(callback);
++                return callbacks.length;
++            },
++        );
++        const times = [0, 13, 13, 13];
++        vi.spyOn(performance, "now").mockImplementation(
++            () => times.shift() ?? 13,
++        );
++        const wrapper = mountView(0);
++        const media = wrapper.find(".fullscreen-content").element;
++        const surface = wrapper.find(".viewer-gesture-surface").element;
++        setRect(surface, { left: 0, top: 0, width: 400, height: 600 });
++        vi.spyOn(media, "getBoundingClientRect").mockImplementation(() => {
++            const style =
++                wrapper.find(".viewer-gesture-media").attributes("style") ?? "";
++            const values =
++                /translate3d\(([-\d.]+)px, ([-\d.]+)px, 0px\) scale\(([-\d.]+)\)/.exec(
++                    style,
++                );
++            const x = Number(values?.[1] ?? 0);
++            const y = Number(values?.[2] ?? 0);
++            const scale = Number(values?.[3] ?? 1);
++            const width = scale < 0.002 ? 0 : 100 * scale;
++            const height = scale < 0.002 ? 0 : 100 * scale;
++            return {
++                x: 150 + x + (100 - width) / 2,
++                y: 150 + y + (100 - height) / 2,
++                left: 150 + x + (100 - width) / 2,
++                top: 150 + y + (100 - height) / 2,
++                right: 150 + x + (100 + width) / 2,
++                bottom: 150 + y + (100 + height) / 2,
++                width,
++                height,
++                toJSON: () => ({}),
++            } as DOMRect;
++        });
++
++        dispatchTouch(surface, "touchstart", [{ clientX: 200, clientY: 200 }]);
++        dispatchTouch(surface, "touchmove", [{ clientX: 200, clientY: 208 }]);
++        dispatchTouch(
++            surface,
++            "touchend",
++            [],
++            [{ clientX: 200, clientY: 208 }],
++        );
++
++        let timestamp = 13;
++        let frames = 0;
++        while (callbacks.length && frames < 100) {
++            timestamp += 16;
++            callbacks.shift()?.(timestamp);
++            await nextTick();
++            frames++;
++        }
++
++        expect(animations.animate).toHaveBeenCalledOnce();
++        const keyframes = animations.animate.mock
++            .calls[0][0] as unknown as Keyframe[];
++        const from = keyframes[0];
++        expect(Number.parseFloat(String(from.width))).toBeGreaterThan(0);
++        expect(Number.parseFloat(String(from.height))).toBeGreaterThan(0);
++        expect(keyframes[1]).toMatchObject({
++            width: "0px",
++            height: "0px",
++            opacity: 0,
++            borderRadius: "50%",
++        });
++    });
++
++    it("keeps the current post and its adjacent posts on the gallery track", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(1);
++
++        const pages = wrapper.findAll(".viewer-gallery-page");
++        expect(pages.map((page) => page.attributes("data-post-id"))).toEqual([
++            "0",
++            "1",
++            "2",
++        ]);
++        expect(
++            wrapper
++                .find('.viewer-gallery-page[data-current="true"]')
++                .attributes("data-post-id"),
++        ).toBe("1");
++    });
++
++    it("moves focus to the new page when paging away from focused page content", async () => {
++        await setupPosts(2);
++        const wrapper = mountView(0);
++        document.body.append(wrapper.element);
++        const firstSurface = wrapper.find(
++            '.viewer-gallery-page[data-current="true"] .viewer-gesture-surface',
++        ).element as HTMLElement;
++        firstSurface.setAttribute("tabindex", "0");
++        firstSurface.focus();
++        expect(document.activeElement).toBe(firstSurface);
++
++        await wrapper.setProps({ postIndex: 1 });
++        await nextTick();
++        const currentPage = wrapper.find(
++            '.viewer-gallery-page[data-current="true"]',
++        ).element;
++
++        expect(document.activeElement).toBe(currentPage);
++        wrapper.element.remove();
++    });
++
++    it("fades the backdrop and viewer controls during a downward dismissal", async () => {
++        await setupPosts(1);
++        const wrapper = mountView(0);
++
++        wrapper.findComponent(ContentTab).vm.$emit("dismiss-progress", 100);
++        await nextTick();
++
++        expect(
++            Number(
++                (wrapper.find(".screen-cover").element as HTMLElement).style
++                    .opacity,
++            ),
++        ).toBeCloseTo(0.7785, 4);
++        expect(
++            Number(
++                (wrapper.find(".tab-menu").element as HTMLElement).style
++                    .opacity,
++            ),
++        ).toBeCloseTo(0.561874, 4);
++    });
++
++    it("keeps an adjacent video inactive until it becomes the current page", async () => {
++        const posts = await setupPosts(2);
++        posts[1].image_url = "https://example.com/movie.mp4";
++        posts[1].image_url_optimized = "https://example.com/movie.mp4";
++        const wrapper = mountView(0);
++
++        const video = wrapper.find("video");
++        expect(video.exists()).toBe(true);
++        expect(video.attributes("controls")).toBeUndefined();
++        expect((video.element as HTMLVideoElement).autoplay).toBe(false);
++    });
++
++    it("moves the adjacent-page track with a horizontal touch drag", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(1);
++        const surface = wrapper.find(
++            '.viewer-gallery-page[data-current="true"] .viewer-gesture-surface',
++        ).element;
++
++        dispatchTouch(surface, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(surface, "touchmove", [{ clientX: 100, clientY: 100 }]);
++        await nextTick();
++
++        expect(
++            wrapper
++                .find('.viewer-gallery-page[data-current="true"]')
++                .findComponent(ContentTab)
++                .emitted("gallery-drag"),
++        ).toHaveLength(1);
++        expect(
++            wrapper.find("[data-gallery-track]").attributes("style"),
++        ).toContain(`-${window.innerWidth + 140}px`);
++
++        dispatchTouch(
++            surface,
++            "touchend",
++            [],
++            [{ clientX: 100, clientY: 100 }],
++        );
++    });
++
++    it("allows a gallery swipe to start on the exposed track gap", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(1);
++        const track = wrapper.find("[data-gallery-track]").element;
++
++        dispatchTouch(track, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(track, "touchmove", [{ clientX: 100, clientY: 100 }]);
++        await nextTick();
++
++        expect(
++            wrapper.find("[data-gallery-track]").attributes("style"),
++        ).toContain(`-${window.innerWidth + 140}px`);
++    });
++
++    it("settles on the next post after a fast swipe", async () => {
++        const nextFrames: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                nextFrames.push(callback);
++                return nextFrames.length;
++            },
++        );
++        await setupPosts(3);
++        const wrapper = mountView(1);
++        const surface = wrapper.find(
++            '.viewer-gallery-page[data-current="true"] .viewer-gesture-surface',
++        ).element;
++
++        dispatchTouch(surface, "touchstart", [{ clientX: 200, clientY: 100 }]);
++        dispatchTouch(surface, "touchmove", [{ clientX: 100, clientY: 100 }]);
++        dispatchTouch(
++            surface,
++            "touchend",
++            [],
++            [{ clientX: 100, clientY: 100 }],
++        );
++        await nextTick();
++        await wrapper.setProps({ postIndex: 2 });
++        nextFrames[0]?.(performance.now() + 2000);
++        await nextTick();
++
++        expect(store.fullscreenPostIndex).toBe(2);
++        expect(
++            wrapper.find("[data-gallery-track]").attributes("style"),
++        ).toContain(`-${2 * (window.innerWidth + 40)}px`);
++    });
++
++    it("lets a new swipe catch the moving gallery track without jumping", async () => {
++        const nextFrames: FrameRequestCallback[] = [];
++        vi.spyOn(window, "requestAnimationFrame").mockImplementation(
++            (callback) => {
++                nextFrames.push(callback);
++                return nextFrames.length;
++            },
++        );
++        await setupPosts(3);
++        const wrapper = mountView(1);
++        const firstSurface = wrapper.find(
++            '.viewer-gallery-page[data-current="true"] .viewer-gesture-surface',
++        ).element;
++
++        dispatchTouch(firstSurface, "touchstart", [
++            { clientX: 200, clientY: 100 },
++        ]);
++        dispatchTouch(firstSurface, "touchmove", [
++            { clientX: 100, clientY: 100 },
++        ]);
++        dispatchTouch(
++            firstSurface,
++            "touchend",
++            [],
++            [{ clientX: 100, clientY: 100 }],
++        );
++        await nextTick();
++        await wrapper.setProps({ postIndex: 2 });
++        nextFrames[0]?.(performance.now() + 50);
++        await nextTick();
++
++        const before = Number(
++            wrapper
++                .find("[data-gallery-track]")
++                .attributes("style")
++                ?.match(/translate3d\(-([\d.]+)px/)?.[1],
++        );
++        const nextSurface = wrapper.find(
++            '.viewer-gallery-page[data-current="true"] .viewer-gesture-surface',
++        ).element;
++        dispatchTouch(nextSurface, "touchstart", [
++            { clientX: 200, clientY: 100 },
++        ]);
++        dispatchTouch(nextSurface, "touchmove", [
++            { clientX: 190, clientY: 100 },
++        ]);
++        await nextTick();
++
++        const after = Number(
++            wrapper
++                .find("[data-gallery-track]")
++                .attributes("style")
++                ?.match(/translate3d\(-([\d.]+)px/)?.[1],
++        );
++        expect(after).toBeCloseTo(before + 10, 2);
++    });
++
+     it("escape closes the viewer by resetting fullscreenPostIndex", async () => {
+         await setupPosts(3);
+         store.fullscreenPostIndex = 1;
+@@ -137,6 +715,37 @@ describe("FullscreenView", () => {
+         expect(store.fullscreenPostIndex).toBe(1);
+ 
+         pressKey("Escape");
++        await nextTick();
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
++    it("closes the viewer when the content gesture requests dismissal", async () => {
++        await setupPosts(1);
++        mountView(0);
++
++        wrapper?.findComponent(ContentTab).vm.$emit("close");
++        await nextTick();
++
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
++    it("closes when a tap lands on the viewer backdrop while the info tab is open", async () => {
++        await setupPosts(1);
++        const wrapper = mountView(0);
++
++        await wrapper.find('button[title="view tags"]').trigger("click");
++        await wrapper.find(".tab").trigger("click");
++
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
++    it("closes the viewer when the displayed post becomes excluded", async () => {
++        const posts = await setupPosts(1);
++        posts[0].tags = ["cat"];
++        mountView(0);
++        expect(store.fullscreenPostIndex).toBe(0);
++        store.settings.blacklist = [{ name: "cat", type: "tag", count: 0 }];
++        await nextTick();
+         expect(store.fullscreenPostIndex).toBeNull();
+     });
+ 
+@@ -280,6 +889,7 @@ describe("FullscreenView", () => {
+         mountView(1);
+ 
+         window.dispatchEvent(new PopStateEvent("popstate"));
++        await nextTick();
+         expect(store.fullscreenPostIndex).toBeNull();
+     });
+ 
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index dbea9a5..26bdc82 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -1,5 +1,14 @@
+ <script setup lang="ts">
+-import { type CSSProperties, computed, onMounted, onUnmounted, ref } from "vue";
++import {
++    type CSSProperties,
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import { useRouter } from "vue-router";
+ import {
+     useDownloadURL,
+@@ -8,20 +17,29 @@ import {
+     usePostList,
+     useStationaryClick,
+ } from "@/composable";
++import { postAllowed } from "@/content-policy";
+ import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
+-import IconArrowLeft from "~icons/bi/arrow-left";
+-import IconArrowRight from "~icons/bi/arrow-right";
+-import IconDownload from "~icons/bi/download";
+-import IconHeart from "~icons/bi/heart";
+-import IconHeartFill from "~icons/bi/heart-fill";
+-import IconImage from "~icons/bi/image";
+-import IconInfoCircle from "~icons/bi/info-circle";
+-import IconXLg from "~icons/bi/x-lg";
++import {
++    applyTouchPanDelta,
++    createTouchSpringSimulation,
++    dismissBackdropAlpha,
++    dismissChromeAlpha,
++} from "@/viewer-physics";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import ScreenCover from "../ScreenCover.vue";
+ import ContentTab from "./ContentTab.vue";
+ import InfoTab from "./InfoTab.vue";
+ 
+ type Tab = "content" | "info";
++type TrackTouchSession = {
++    startX: number;
++    startY: number;
++    lastX: number;
++    lastTime: number;
++    velocityX: number;
++    mode: "pending" | "gallery";
++};
++type SharedElementRect = Pick<DOMRect, "left" | "top" | "width" | "height">;
+ 
+ const { postIndex, pushExtraRoute } = defineProps<{
+     postIndex: number;
+@@ -35,6 +53,295 @@ const { posts, page, nextPost, prevPost } = usePostList();
+ // This gives the user a chance to refavorite something if they misclick.
+ const viewPosts = ref<Post[]>(posts.value);
+ const post = computed(() => viewPosts.value[postIndex]);
++const galleryGap = 40;
++const galleryWidth = ref(window.innerWidth);
++const galleryPosition = ref<number | null>(null);
++const galleryDragging = ref(false);
++const galleryAnimating = ref(false);
++const dismissTravel = ref(0);
++const dismissBackdropOpacity = computed(
++    () => 0.9 * dismissBackdropAlpha(dismissTravel.value),
++);
++const dismissChromeOpacity = computed(() =>
++    dismissChromeAlpha(dismissTravel.value),
++);
++const galleryTrackElement = useTemplateRef<HTMLDivElement>("galleryTrack");
++const viewerDialog = useTemplateRef<HTMLDialogElement>("viewerDialog");
++const galleryStride = computed(() => galleryWidth.value + galleryGap);
++const galleryIndices = computed(() => {
++    const first = Math.max(0, postIndex - 1);
++    const last = Math.min(viewPosts.value.length - 1, postIndex + 1);
++    return Array.from({ length: last - first + 1 }, (_, i) => first + i);
++});
++const galleryTrackStyle = computed(() => ({
++    transform: `translate3d(-${galleryPosition.value ?? postIndex * galleryStride.value}px, 0, 0)`,
++    transition:
++        galleryDragging.value || galleryAnimating.value ? "none" : undefined,
++}));
++let galleryDragStartIndex: number | null = null;
++let galleryDragOriginPosition: number | null = null;
++let gallerySettleFrame: number | null = null;
++let trackTouchSession: TrackTouchSession | null = null;
++
++function galleryPageStyle(index: number): CSSProperties {
++    return {
++        left: `${index * galleryStride.value}px`,
++        width: `${galleryWidth.value}px`,
++        opacity: index === postIndex ? undefined : dismissChromeOpacity.value,
++    };
++}
++
++function onDismissProgress(travel: number) {
++    dismissTravel.value = travel;
++    if (travel <= 0) {
++        lastDismissMediaRect = null;
++        return;
++    }
++    const rect = viewerMediaFor(post.value.id)?.getBoundingClientRect();
++    if (rect && validRect(rect)) {
++        lastDismissMediaRect = {
++            left: rect.left,
++            top: rect.top,
++            width: rect.width,
++            height: rect.height,
++        };
++    }
++}
++
++function stopGallerySettle() {
++    if (gallerySettleFrame !== null) {
++        cancelAnimationFrame(gallerySettleFrame);
++        gallerySettleFrame = null;
++    }
++    galleryAnimating.value = false;
++}
++
++function settleGalleryTrack(from: number, target: number, velocity: number) {
++    stopGallerySettle();
++    const reduceMotion = window.matchMedia?.(
++        "(prefers-reduced-motion: reduce)",
++    ).matches;
++    if (reduceMotion || typeof requestAnimationFrame !== "function") {
++        galleryPosition.value = target;
++        if (Math.abs(postIndex * galleryStride.value - target) < 0.5) {
++            galleryPosition.value = null;
++        }
++        return;
++    }
++
++    const simulation = createTouchSpringSimulation(
++        { x: from, y: 0 },
++        { x: target, y: 0 },
++        { x: velocity, y: 0 },
++    );
++    galleryAnimating.value = true;
++    const startTime = performance.now();
++    const tick = (now: number) => {
++        const sample = simulation.sample((now - startTime) / 1000);
++        galleryPosition.value = sample.position.x;
++        if (sample.done) {
++            gallerySettleFrame = null;
++            galleryAnimating.value = false;
++            if (Math.abs(postIndex * galleryStride.value - target) < 0.5) {
++                galleryPosition.value = null;
++            }
++        } else {
++            gallerySettleFrame = requestAnimationFrame(tick);
++        }
++    };
++    gallerySettleFrame = requestAnimationFrame(tick);
++}
++
++function currentGalleryPosition() {
++    if (galleryPosition.value !== null) return galleryPosition.value;
++
++    const transform = galleryTrackElement.value
++        ? getComputedStyle(galleryTrackElement.value).transform
++        : "none";
++    const match = /^matrix(3d)?\(([^)]+)\)$/.exec(transform);
++    if (match) {
++        const values = match[2].split(",").map(Number);
++        const translateX = match[1] ? values[12] : values[4];
++        if (Number.isFinite(translateX)) return -translateX;
++    }
++    return postIndex * galleryStride.value;
++}
++
++function onGalleryDrag(detail: { deltaX: number }) {
++    if (!galleryDragging.value) {
++        const currentPosition = currentGalleryPosition();
++        stopGallerySettle();
++        galleryDragging.value = true;
++        galleryDragStartIndex = postIndex;
++        galleryDragOriginPosition = currentPosition;
++        galleryPosition.value = currentPosition;
++    }
++
++    const maxPosition = Math.max(
++        0,
++        (viewPosts.value.length - 1) * galleryStride.value,
++    );
++    const position = galleryPosition.value ?? postIndex * galleryStride.value;
++    galleryPosition.value = applyTouchPanDelta(
++        { x: position, y: 0 },
++        { x: -detail.deltaX, y: 0 },
++        { x: { min: 0, max: maxPosition }, y: { min: 0, max: 0 } },
++        {
++            width: Math.max(1, galleryWidth.value),
++            height: Math.max(1, window.innerHeight),
++        },
++    ).x;
++}
++
++function onTrackTouchStart(event: TouchEvent) {
++    if (
++        event.target !== event.currentTarget ||
++        currentTab.value !== "content" ||
++        event.touches.length !== 1
++    ) {
++        return;
++    }
++    const now = performance.now();
++    const x = event.touches[0].clientX;
++    const y = event.touches[0].clientY;
++    trackTouchSession = {
++        startX: x,
++        startY: y,
++        lastX: x,
++        lastTime: now,
++        velocityX: 0,
++        mode: "pending",
++    };
++}
++
++function onTrackTouchMove(event: TouchEvent) {
++    const session = trackTouchSession;
++    if (!session || event.touches.length !== 1) return;
++    const touch = event.touches[0];
++    const current = touch.clientX;
++    const dy = touch.clientY - session.startY;
++    const dx = current - session.startX;
++    const stepX = current - session.lastX;
++    const now = performance.now();
++    const elapsed = Math.max(1, now - session.lastTime);
++    session.velocityX = (stepX / elapsed) * 1000;
++    session.lastX = current;
++    session.lastTime = now;
++
++    if (session.mode === "pending") {
++        if (Math.abs(dx) < 8 && Math.abs(dy) < 8) return;
++        if (Math.abs(dx) <= Math.abs(dy) * 1.15) {
++            trackTouchSession = null;
++            return;
++        }
++        session.mode = "gallery";
++    }
++
++    event.preventDefault();
++    event.stopPropagation();
++    onGalleryDrag({ deltaX: stepX });
++}
++
++function onTrackTouchEnd(event: TouchEvent) {
++    const session = trackTouchSession;
++    if (!session) return;
++    if (event.type === "touchcancel") {
++        if (session.mode === "gallery") {
++            onGalleryRelease({ velocityX: 0, cancelled: true });
++        }
++        trackTouchSession = null;
++        return;
++    }
++    if (event.touches.length) return;
++    if (session.mode === "gallery") {
++        onGalleryRelease({ velocityX: session.velocityX, cancelled: false });
++    }
++    trackTouchSession = null;
++}
++
++watch(
++    () => postIndex,
++    async (index) => {
++        const previousPage =
++            galleryTrackElement.value?.querySelector<HTMLElement>(
++                '.viewer-gallery-page[data-current="true"]',
++            );
++        const restorePageFocus =
++            previousPage?.contains(document.activeElement) ?? false;
++        dismissTravel.value = 0;
++        lastDismissMediaRect = null;
++        if (
++            !galleryDragging.value &&
++            !galleryAnimating.value &&
++            galleryPosition.value !== null &&
++            Math.abs(galleryPosition.value - index * galleryStride.value) < 0.5
++        ) {
++            galleryPosition.value = null;
++        }
++        if (restorePageFocus) {
++            await nextTick();
++            galleryTrackElement.value
++                ?.querySelector<HTMLElement>(
++                    '.viewer-gallery-page[data-current="true"]',
++                )
++                ?.focus({ preventScroll: true });
++        }
++    },
++);
++
++function onGalleryRelease(detail: { velocityX: number; cancelled: boolean }) {
++    const startIndex = galleryDragStartIndex ?? postIndex;
++    const startPosition = startIndex * galleryStride.value;
++    const originPosition = galleryDragOriginPosition ?? startPosition;
++    const moved = (galleryPosition.value ?? originPosition) - originPosition;
++    let direction = 0;
++
++    if (!detail.cancelled) {
++        if (Math.abs(detail.velocityX) >= 300) {
++            direction = detail.velocityX < 0 ? 1 : -1;
++        } else if (moved >= galleryStride.value * 0.5) {
++            direction = 1;
++        } else if (moved <= -galleryStride.value * 0.5) {
++            direction = -1;
++        }
++    }
++
++    const requestedIndex = startIndex + direction;
++    const nextIndex = Math.min(
++        Math.max(requestedIndex, 0),
++        viewPosts.value.length - 1,
++    );
++    galleryDragStartIndex = null;
++    galleryDragOriginPosition = null;
++    galleryDragging.value = false;
++
++    if (direction < 0 && requestedIndex < 0 && prevPost.value !== null) {
++        galleryPosition.value = null;
++        showPrevPostFromGallery();
++        return;
++    }
++    if (
++        direction > 0 &&
++        requestedIndex >= viewPosts.value.length &&
++        nextPost.value !== null
++    ) {
++        galleryPosition.value = null;
++        showNextPostFromGallery();
++        return;
++    }
++
++    if (direction < 0 && nextIndex < postIndex) showPrevPostFromGallery();
++    else if (direction > 0 && nextIndex > postIndex) showNextPostFromGallery();
++
++    const from = galleryPosition.value ?? startPosition;
++    const target = nextIndex * galleryStride.value;
++    const releaseVelocity =
++        direction !== 0 &&
++        Math.sign(target - from) === Math.sign(-detail.velocityX)
++            ? -detail.velocityX
++            : 0;
++    settleGalleryTrack(from, target, releaseVelocity);
++}
+ 
+ const currentTab = ref<Tab>("content");
+ const favAnimation = ref(false);
+@@ -88,12 +395,8 @@ const menuAnchorPoints: Record<FullscreenViewMenuAnchorPoint, CSSProperties> = {
+     },
+ };
+ 
+-function close() {
+-    store.chipMenu = null;
+-    store.fullscreenPostIndex = null;
+-}
+-
+ function onKeyDown(e: KeyboardEvent) {
++    if (closing.value) return;
+     let caught = false;
+ 
+     if (e.key === "Escape") {
+@@ -117,6 +420,238 @@ function onKeyDown(e: KeyboardEvent) {
+ }
+ 
+ const isVideo = useIsVideo(() => post.value);
++const mainContainer = useMainContainer();
++const sharedElementHiddenTiles = new Set<HTMLElement>();
++const closing = ref(false);
++let lastDismissMediaRect: SharedElementRect | null = null;
++let sharedTransitionOverlay: HTMLImageElement | null = null;
++let sharedTransitionAnimation: Animation | null = null;
++let sharedTransitionHiddenElement: HTMLElement | null = null;
++let sharedTransitionPriorVisibility = "";
++let sharedTransitionToken = 0;
++
++function findGridTile(postId: number) {
++    return (
++        mainContainer.value?.querySelector<HTMLElement>(
++            `.post[data-post-id="${postId}"]`,
++        ) ?? null
++    );
++}
++
++function rememberHiddenTile(tile: HTMLElement) {
++    tile.classList.add("shared-element-hidden");
++    sharedElementHiddenTiles.add(tile);
++}
++
++function viewerMediaFor(postId: number) {
++    return (
++        galleryTrackElement.value?.querySelector<HTMLElement>(
++            `.viewer-gallery-page[data-post-id="${postId}"] .fullscreen-content`,
++        ) ?? null
++    );
++}
++
++function clearSharedElementTransition() {
++    sharedTransitionToken++;
++    sharedTransitionAnimation?.cancel();
++    sharedTransitionAnimation = null;
++    sharedTransitionOverlay?.remove();
++    sharedTransitionOverlay = null;
++    if (sharedTransitionHiddenElement) {
++        sharedTransitionHiddenElement.style.visibility =
++            sharedTransitionPriorVisibility;
++    }
++    sharedTransitionHiddenElement = null;
++    sharedTransitionPriorVisibility = "";
++}
++
++function validRect(rect: Pick<DOMRect, "width" | "height">) {
++    return rect.width > 0 && rect.height > 0;
++}
++
++function isOnscreen(element: Element) {
++    const rect = element.getBoundingClientRect();
++    const width = document.documentElement.clientWidth || window.innerWidth;
++    const height = document.documentElement.clientHeight || window.innerHeight;
++    return (
++        validRect(rect) &&
++        rect.right > 0 &&
++        rect.bottom > 0 &&
++        rect.left < width &&
++        rect.top < height
++    );
++}
++
++function overlayRect(rect: SharedElementRect) {
++    return {
++        left: `${rect.left}px`,
++        top: `${rect.top}px`,
++        width: `${rect.width}px`,
++        height: `${rect.height}px`,
++    };
++}
++
++async function animateSharedElement(
++    image: HTMLImageElement,
++    fromElement: Element,
++    destinationElement: HTMLElement | null,
++    hiddenElement: HTMLElement | null,
++    fromRect?: SharedElementRect,
++) {
++    clearSharedElementTransition();
++
++    const from = fromRect ?? fromElement.getBoundingClientRect();
++    const to = destinationElement?.getBoundingClientRect() ?? null;
++    if (!validRect(from) || (to && !validRect(to))) return false;
++
++    const overlay = document.createElement("img");
++    overlay.className = "viewer-shared-element";
++    overlay.src = image.currentSrc || image.src;
++    overlay.alt = "";
++    overlay.draggable = false;
++    Object.assign(overlay.style, {
++        position: "fixed",
++        zIndex: "2147483647",
++        margin: "0",
++        objectFit: "cover",
++        pointerEvents: "none",
++        transformOrigin: "top left",
++        ...overlayRect(from),
++    });
++    document.body.append(overlay);
++    sharedTransitionOverlay = overlay;
++
++    if (hiddenElement) {
++        sharedTransitionPriorVisibility = hiddenElement.style.visibility;
++        hiddenElement.style.visibility = "hidden";
++        sharedTransitionHiddenElement = hiddenElement;
++    }
++
++    const reducedMotion = window.matchMedia?.(
++        "(prefers-reduced-motion: reduce)",
++    ).matches;
++    if (reducedMotion || typeof overlay.animate !== "function") {
++        clearSharedElementTransition();
++        return true;
++    }
++
++    const end = to
++        ? overlayRect(to)
++        : {
++              left: `${from.left + from.width / 2}px`,
++              top: `${from.top + from.height / 2}px`,
++              width: "0px",
++              height: "0px",
++          };
++    const token = sharedTransitionToken;
++    let animation: Animation;
++    try {
++        animation = overlay.animate(
++            [
++                { ...overlayRect(from), opacity: 1, borderRadius: "0%" },
++                {
++                    ...end,
++                    opacity: to ? 1 : 0,
++                    borderRadius: to ? "0%" : "50%",
++                },
++            ],
++            {
++                duration: 280,
++                easing: "cubic-bezier(0.2, 0, 0, 1)",
++                fill: "forwards",
++            },
++        );
++    } catch {
++        clearSharedElementTransition();
++        return true;
++    }
++    sharedTransitionAnimation = animation;
++
++    try {
++        await animation.finished;
++    } catch {
++        return false;
++    }
++
++    if (token !== sharedTransitionToken) return false;
++    sharedTransitionAnimation = null;
++    return true;
++}
++
++async function openSharedElementTransition(sourceTile: HTMLElement) {
++    const sourceImage = sourceTile.querySelector<HTMLImageElement>("img");
++    const media = viewerMediaFor(post.value.id);
++    if (!sourceImage || !media || !isOnscreen(sourceImage)) return;
++    await nextTick();
++    const finished = await animateSharedElement(
++        sourceImage,
++        sourceImage,
++        media,
++        media,
++    );
++    if (finished) clearSharedElementTransition();
++}
++
++async function close() {
++    if (closing.value) return;
++    closing.value = true;
++    store.chipMenu = null;
++    stopGallerySettle();
++
++    if (currentTab.value !== "content") {
++        currentTab.value = "content";
++        await nextTick();
++    }
++
++    const currentPost = post.value;
++    const currentTile = findGridTile(currentPost.id);
++    const currentImage =
++        currentTile?.querySelector<HTMLImageElement>("img") ?? null;
++    const viewerMedia = viewerMediaFor(currentPost.id);
++    const currentMediaRect = viewerMedia?.getBoundingClientRect();
++    const fromRect =
++        currentMediaRect && validRect(currentMediaRect)
++            ? undefined
++            : (lastDismissMediaRect ?? undefined);
++    const targetImage =
++        currentTile && currentImage && isOnscreen(currentImage)
++            ? currentImage
++            : null;
++
++    if (targetImage && currentTile) rememberHiddenTile(currentTile);
++
++    let transitionImage: HTMLImageElement | null = null;
++    if (viewerMedia instanceof HTMLImageElement) {
++        transitionImage = viewerMedia;
++    } else if (currentImage) {
++        transitionImage = currentImage;
++    } else if (currentPost.lowres_url_optimized) {
++        transitionImage = document.createElement("img");
++        transitionImage.src = currentPost.lowres_url_optimized;
++    }
++
++    if (viewerMedia && transitionImage) {
++        await animateSharedElement(
++            transitionImage,
++            viewerMedia,
++            targetImage,
++            viewerMedia,
++            fromRect,
++        );
++    }
++
++    store.fullscreenPostIndex = null;
++    await nextTick();
++    clearSharedElementTransition();
++}
++
++watch(
++    () => store.contentExclusions(),
++    (exclusions) => {
++        if (!postAllowed(post.value, exclusions)) void close();
++    },
++    { immediate: true, flush: "sync" },
++);
+ 
+ const tabClasses = computed(() => {
+     // Center unless we're displaying an image and viewing the content tab.
+@@ -127,11 +662,28 @@ const tabClasses = computed(() => {
+     };
+ });
+ 
++function isGalleryPageCentered(index: number) {
++    if (index === postIndex) return tabClasses.value["tab-centered"];
++    return viewPosts.value[index].image_url.endsWith(".mp4");
++}
++
+ const tabHandler = useStationaryClick(close);
+ 
+ const favPosts = store.favoritePosts();
+ 
+-async function showNextPost() {
++function showNextPost() {
++    void navigateToNextPost(false);
++}
++
++function showNextPostFromGallery() {
++    void navigateToNextPost(true);
++}
++
++async function navigateToNextPost(fromGallerySwipe: boolean) {
++    if (!fromGallerySwipe) {
++        stopGallerySettle();
++        galleryPosition.value = null;
++    }
+     const nav = nextPost.value;
+     if (nav === null) {
+         return;
+@@ -146,7 +698,19 @@ async function showNextPost() {
+     store.fullscreenPostIndex = nav.index;
+ }
+ 
+-async function showPrevPost() {
++function showPrevPost() {
++    void navigateToPrevPost(false);
++}
++
++function showPrevPostFromGallery() {
++    void navigateToPrevPost(true);
++}
++
++async function navigateToPrevPost(fromGallerySwipe: boolean) {
++    if (!fromGallerySwipe) {
++        stopGallerySettle();
++        galleryPosition.value = null;
++    }
+     const nav = prevPost.value;
+     if (nav === null) {
+         return;
+@@ -176,18 +740,79 @@ const favoriteIndex = computed(() =>
+     favPosts.value.findIndex((p) => p.id === post.value.id),
+ );
+ const isFavorited = computed(() => favoriteIndex.value !== -1);
+-const mainContainer = useMainContainer();
+ 
+ const wasClosedFromBackButton = ref(false);
+ function onBrowserBack() {
+     wasClosedFromBackButton.value = true;
+-    close();
++    void close();
++}
++
++function containViewerFocus(event: FocusEvent) {
++    const dialog = viewerDialog.value;
++    if (
++        !dialog?.open ||
++        !(event.target instanceof Node) ||
++        dialog.contains(event.target)
++    ) {
++        return;
++    }
++    dialog.focus({ preventScroll: true });
++}
++
++function containViewerTab(event: KeyboardEvent) {
++    const dialog = viewerDialog.value;
++    if (!dialog?.open || event.key !== "Tab") return;
++    const focusable = Array.from(
++        dialog.querySelectorAll<HTMLElement>(
++            'a[href], button:not(:disabled), input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])',
++        ),
++    ).filter(
++        (element) =>
++            !element.hidden &&
++            !element.closest("[inert]") &&
++            !element.closest('[aria-hidden="true"]'),
++    );
++    if (!focusable.length) {
++        event.preventDefault();
++        dialog.focus({ preventScroll: true });
++        return;
++    }
++
++    const first = focusable[0];
++    const last = focusable[focusable.length - 1];
++    if (
++        event.shiftKey &&
++        (document.activeElement === dialog || document.activeElement === first)
++    ) {
++        event.preventDefault();
++        last.focus({ preventScroll: true });
++    } else if (!event.shiftKey && document.activeElement === last) {
++        event.preventDefault();
++        first.focus({ preventScroll: true });
++    }
+ }
+ 
+ const downloadUrl = useDownloadURL(() => post.value);
+ 
+ onMounted(() => {
++    const dialog = viewerDialog.value;
++    if (dialog) {
++        if (typeof dialog.showModal === "function") dialog.showModal();
++        else dialog.setAttribute("open", "");
++        dialog.focus({ preventScroll: true });
++    }
++    document.addEventListener("focusin", containViewerFocus, true);
++    document.addEventListener("keydown", containViewerTab, true);
++
++    const sourceTile = findGridTile(post.value.id);
++    if (sourceTile) {
++        rememberHiddenTile(sourceTile);
++        void openSharedElementTransition(sourceTile);
++    }
++
+     document.addEventListener("keydown", onKeyDown, { capture: true });
++    document.documentElement.classList.add("mobile-noscroll");
++    window.addEventListener("resize", onResize);
+ 
+     // Close the fullscreen view when the user hits the back button.
+     // We need to push a copy of the current route onto the stack since we
+@@ -204,7 +829,22 @@ onMounted(() => {
+ });
+ 
+ onUnmounted(() => {
++    document.removeEventListener("focusin", containViewerFocus, true);
++    const dialog = viewerDialog.value;
++    if (dialog?.open) {
++        if (typeof dialog.close === "function") dialog.close();
++        else dialog.removeAttribute("open");
++    }
++    document.removeEventListener("keydown", containViewerTab, true);
++    clearSharedElementTransition();
++    for (const tile of sharedElementHiddenTiles) {
++        tile.classList.remove("shared-element-hidden");
++    }
++    sharedElementHiddenTiles.clear();
++    stopGallerySettle();
+     document.removeEventListener("keydown", onKeyDown, { capture: true });
++    document.documentElement.classList.remove("mobile-noscroll");
++    window.removeEventListener("resize", onResize);
+     window.removeEventListener("popstate", onBrowserBack);
+     mainContainer.value.focus();
+ 
+@@ -214,36 +854,90 @@ onUnmounted(() => {
+ 
+     store.viewingSinglePost = false;
+ });
++
++function onResize() {
++    galleryWidth.value = window.innerWidth;
++}
+ </script>
+ 
+ <template>
+-    <div class="fullscreen-viewer">
+-        <ScreenCover />
++    <dialog
++        ref="viewerDialog"
++        class="fullscreen-viewer"
++        aria-modal="true"
++        aria-label="Post viewer"
++        tabindex="-1"
++    >
++        <ScreenCover :style="{ opacity: dismissBackdropOpacity }" />
+         <div class="viewer-container">
+             <div
+                 class="tab"
+-                :class="tabClasses"
++                @click.self="close"
+                 @mousedown.self="tabHandler.mouseDown"
+                 @mouseup.self="tabHandler.mouseUp"
+                 @dblclick.stop="(e) => e.stopImmediatePropagation()"
+             >
+-                <KeepAlive>
+-                    <ContentTab
+-                        v-if="currentTab == 'content'"
+-                        :post="post"
+-                        @prev="showPrevPost"
+-                        @next="showNextPost"
+-                    />
+-                    <InfoTab v-else-if="currentTab == 'info'" :post="post" />
+-                </KeepAlive>
++                <div
++                    ref="galleryTrack"
++                    class="viewer-gallery-track"
++                    :style="galleryTrackStyle"
++                    data-gallery-track
++                    @touchstart.capture="onTrackTouchStart"
++                    @touchmove.capture="onTrackTouchMove"
++                    @touchend.capture="onTrackTouchEnd"
++                    @touchcancel.capture="onTrackTouchEnd"
++                >
++                    <div
++                        v-for="galleryIndex in galleryIndices"
++                        :key="viewPosts[galleryIndex].id"
++                        class="viewer-gallery-page"
++                        :class="{
++                            current: galleryIndex === postIndex,
++                            'tab-centered': isGalleryPageCentered(galleryIndex),
++                        }"
++                        :style="galleryPageStyle(galleryIndex)"
++                        :data-current="galleryIndex === postIndex"
++                        :data-post-id="viewPosts[galleryIndex].id"
++                        :aria-hidden="galleryIndex !== postIndex"
++                        :aria-label="`Post ${galleryIndex + 1} of ${viewPosts.length}`"
++                        role="group"
++                        tabindex="-1"
++                        :inert="galleryIndex !== postIndex ? true : undefined"
++                    >
++                        <KeepAlive>
++                            <ContentTab
++                                v-if="
++                                    currentTab === 'content' ||
++                                    galleryIndex !== postIndex
++                                "
++                                :post="viewPosts[galleryIndex]"
++                                :active="galleryIndex === postIndex && !closing"
++                                @gallery-drag="onGalleryDrag"
++                                @gallery-release="onGalleryRelease"
++                                @dismiss-progress="onDismissProgress"
++                                @close="close"
++                            />
++                        </KeepAlive>
++                        <InfoTab
++                            v-if="
++                                currentTab === 'info' &&
++                                galleryIndex === postIndex
++                            "
++                            :post="viewPosts[galleryIndex]"
++                        />
++                    </div>
++                </div>
+             </div>
+ 
+             <footer
+                 class="tab-menu"
+                 :class="{ flipped: store.settings.fullscreenViewMenuRotate }"
+-                :style="
+-                    menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
+-                "
++                :style="{
++                    ...menuAnchorPoints[
++                        store.settings.fullscreenViewMenuAnchor
++                    ],
++                    opacity: dismissChromeOpacity,
++                }"
+             >
+                 <button
+                     class="menu-btn"
+@@ -251,7 +945,9 @@ onUnmounted(() => {
+                     @click="currentTab = 'content'"
+                     title="view content"
+                 >
+-                    <IconImage class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >image</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn"
+@@ -259,7 +955,9 @@ onUnmounted(() => {
+                     @click="currentTab = 'info'"
+                     title="view tags"
+                 >
+-                    <IconInfoCircle class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >info</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn fav-btn"
+@@ -270,11 +968,20 @@ onUnmounted(() => {
+                     @click="toggleFavorite"
+                     title="favorite"
+                 >
+-                    <IconHeartFill v-if="isFavorited" class="bi" />
+-                    <IconHeart v-else class="bi" />
++                    <md-gb-icon
++                        v-if="isFavorited"
++                        class="icon-filled ui-icon"
++                        aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
++                    <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++                        >favorite</md-gb-icon
++                    >
+                 </button>
+                 <a class="menu-btn" title="download" :href="downloadUrl">
+-                    <IconDownload class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >download</md-gb-icon
++                    >
+                 </a>
+                 <div
+                     :class="[
+@@ -289,7 +996,9 @@ onUnmounted(() => {
+                     @click="showPrevPost"
+                     :disabled="prevPost === null"
+                 >
+-                    <IconArrowLeft class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_back</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn"
+@@ -297,18 +1006,22 @@ onUnmounted(() => {
+                     @click="showNextPost"
+                     :disabled="nextPost === null"
+                 >
+-                    <IconArrowRight class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >arrow_forward</md-gb-icon
++                    >
+                 </button>
+                 <button
+                     class="menu-btn close-btn"
+                     @click="close()"
+                     title="close"
+                 >
+-                    <IconXLg class="bi" />
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >close</md-gb-icon
++                    >
+                 </button>
+             </footer>
+         </div>
+-    </div>
++    </dialog>
+ </template>
+ 
+ <style lang="scss" scoped>
+@@ -317,6 +1030,13 @@ onUnmounted(() => {
+ @import "@/assets/colors";
+ 
+ .fullscreen-viewer {
++    border: 0;
++    margin: 0;
++    padding: 0;
++    max-width: none;
++    max-height: none;
++    background: transparent;
++    color: inherit;
+     position: fixed;
+     top: 0;
+     left: 0;
+@@ -324,6 +1044,10 @@ onUnmounted(() => {
+     bottom: 0;
+     overflow: hidden;
+     z-index: 2;
++
++    &::backdrop {
++        background: transparent;
++    }
+ }
+ 
+ .viewer-container {
+@@ -339,12 +1063,34 @@ onUnmounted(() => {
+ }
+ 
+ .tab-centered {
++    box-sizing: border-box;
+     display: flex;
+     justify-content: center;
+     align-items: center;
+     padding: 2rem 0.8rem 4rem;
+ }
+ 
++.viewer-gallery-track {
++    height: 100%;
++    position: relative;
++    transition: transform 320ms cubic-bezier(0.22, 0.72, 0.24, 1);
++    touch-action: none;
++    will-change: transform;
++    width: 100%;
++}
++
++.viewer-gallery-page {
++    bottom: 0;
++    position: absolute;
++    top: 0;
++}
++
++@media (prefers-reduced-motion: reduce) {
++    .viewer-gallery-track {
++        transition: none;
++    }
++}
++
+ .tab-menu {
+     display: flex;
+     position: absolute;
+@@ -383,7 +1129,7 @@ onUnmounted(() => {
+ }
+ 
+ .fav-btn {
+-    .bi {
++    .ui-icon {
+         position: relative;
+         top: 2px;
+     }
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index 59d32c5..7ea3b1f 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -2,7 +2,7 @@
+ import { type CSSProperties, computed, ref, watch } from "vue";
+ import { useDownloadURL } from "@/composable";
+ import store from "@/store";
+-import IconDownload from "~icons/bi/download";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import TagList from "../TagList.vue";
+ import ViewSourceButton from "./ViewSourceButton.vue";
+ 
+@@ -80,7 +80,10 @@ const styledTags = computed(() =>
+             <ViewSourceButton :post="post" />
+             <a :href="downloadUrl">
+                 <button class="btn-primary btn-rounded download-btn">
+-                    <IconDownload class="bi" /> download
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >download</md-gb-icon
++                    >
++                    download
+                 </button>
+             </a>
+         </div>
+diff --git a/client/src/components/fullscreen-view/ViewSourceButton.vue b/client/src/components/fullscreen-view/ViewSourceButton.vue
+index 9f464b0..d33297d 100644
+--- a/client/src/components/fullscreen-view/ViewSourceButton.vue
++++ b/client/src/components/fullscreen-view/ViewSourceButton.vue
+@@ -1,9 +1,6 @@
+ <script setup lang="ts">
+ import { computed, ref, useTemplateRef } from "vue";
+-import IconBoxArrowUpRight from "~icons/bi/box-arrow-up-right";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
+-import IconIncognito from "~icons/bi/incognito";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import DropdownMenu from "../DropdownMenu.vue";
+ 
+ const { post } = defineProps<{ post: Post }>();
+@@ -96,8 +93,12 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+ 
+ <template>
+     <button ref="button" class="btn-primary btn-rounded" @click="open = !open">
+-        <IconCaretUpFill v-if="open" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />
++        <md-gb-icon v-if="open" class="ui-icon" aria-hidden="true"
++            >expand_less</md-gb-icon
++        >
++        <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++            >expand_more</md-gb-icon
++        >
+         source
+     </button>
+     <DropdownMenu :el="() => btnRef" v-model:show="open">
+@@ -107,7 +108,10 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+             target="_blank"
+         >
+             <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" /> booruview direct link
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >open_in_new</md-gb-icon
++                >
++                booruview direct link
+             </button>
+         </RouterLink>
+         <a
+@@ -116,7 +120,10 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+             target="_blank"
+         >
+             <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" /> gelbooru.com
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >open_in_new</md-gb-icon
++                >
++                gelbooru.com
+             </button>
+         </a>
+ 
+@@ -127,7 +134,9 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+             target="_blank"
+         >
+             <button class="btn-primary">
+-                <IconBoxArrowUpRight class="bi" />
++                <md-gb-icon class="ui-icon" aria-hidden="true"
++                    >open_in_new</md-gb-icon
++                >
+                 {{ src.hostname.replace("www.", "") }}
+             </button>
+         </a>
+@@ -140,8 +149,15 @@ const altURLs = computed<{ url: string; label: string }[]>(() => {
+                 target="_blank"
+             >
+                 <button class="btn-primary">
+-                    <IconBoxArrowUpRight class="bi" />
+-                    <IconIncognito class="bi incognito-icon" /> {{ alt.label }}
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >open_in_new</md-gb-icon
++                    >
++                    <md-gb-icon
++                        class="ui-icon incognito-icon"
++                        aria-hidden="true"
++                        >visibility_off</md-gb-icon
++                    >
++                    {{ alt.label }}
+                 </button>
+             </a>
+         </template>
+-- 
+2.47.3
+

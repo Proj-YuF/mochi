@@ -1,0 +1,170 @@
+From 3fccb53939cec244dcad22c33cec2befad31ee02 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Mon, 21 Dec 2026 23:55:30 -0500
+Subject: [PATCH] [Mochi] Add content preference policy helpers
+
+---
+ client/src/content-policy.test.ts | 75 +++++++++++++++++++++++++++++++
+ client/src/content-policy.ts      | 68 ++++++++++++++++++++++++++++
+ 2 files changed, 143 insertions(+)
+ create mode 100644 client/src/content-policy.test.ts
+ create mode 100644 client/src/content-policy.ts
+
+diff --git a/client/src/content-policy.test.ts b/client/src/content-policy.test.ts
+new file mode 100644
+index 0000000..aae92d8
+--- /dev/null
++++ b/client/src/content-policy.test.ts
+@@ -0,0 +1,75 @@
++import { describe, expect, it } from "vitest";
++import {
++    effectiveExclusions,
++    isPolicyManaged,
++    postAllowed,
++} from "@/content-policy";
++import { makePost, makeTag } from "@/test-helpers";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++
++describe("content preferences", () => {
++    it("excludes ratings above the cap while preserving manual exclusions", () => {
++        const names = effectiveExclusions("sensitive", false, [
++            makeTag("cat"),
++        ]).map((tag) => tag.name);
++        expect(names).toContain("cat");
++        expect(names).toContain("rating:questionable");
++        expect(names).toContain("rating:explicit");
++        expect(names).not.toContain("rating:sensitive");
++    });
++
++    it("only applies real_life, guro, and scat through the controversial preset", () => {
++        const enabled = effectiveExclusions("general", true, []).map(
++            (tag) => tag.name,
++        );
++        const disabled = effectiveExclusions("general", false, []).map(
++            (tag) => tag.name,
++        );
++        for (const name of ["real_life", "guro", "scat"]) {
++            expect(enabled).toContain(name);
++            expect(disabled).not.toContain(name);
++        }
++    });
++
++    it("treats preset tags as managed only while the preset is enabled", () => {
++        expect(isPolicyManaged("rating:explicit", false)).toBe(true);
++        expect(isPolicyManaged("real_life", true)).toBe(true);
++        expect(isPolicyManaged("real_life", false)).toBe(false);
++    });
++
++    it("filters posts by both rating and excluded tags", () => {
++        const exclusions = effectiveExclusions("general", false, [
++            makeTag("cat"),
++        ]);
++        expect(
++            postAllowed(
++                makePost({ rating: "general", tags: ["dog"] }),
++                exclusions,
++            ),
++        ).toBe(true);
++        expect(
++            postAllowed(
++                makePost({ rating: "general", tags: ["cat"] }),
++                exclusions,
++            ),
++        ).toBe(false);
++        expect(
++            postAllowed(makePost({ rating: "explicit", tags: [] }), exclusions),
++        ).toBe(false);
++        expect(postAllowed(makePost(), null)).toBe(false);
++    });
++
++    it("hides excluded favorites without deleting them, and reveals them when preferences change", () => {
++        resetStore();
++        const post = makePost({ id: 1, rating: "explicit" });
++        store.settings.favorites = [post];
++        expect(store.routes.favorites.postsForCurrentPage()).toEqual([]);
++        expect(store.favoritePosts().value).toEqual([post]);
++        store.settings.contentPolicy = {
++            rating: "explicit",
++            controversial: false,
++        };
++        expect(store.routes.favorites.postsForCurrentPage()).toEqual([post]);
++    });
++});
+diff --git a/client/src/content-policy.ts b/client/src/content-policy.ts
+new file mode 100644
+index 0000000..024ea9c
+--- /dev/null
++++ b/client/src/content-policy.ts
+@@ -0,0 +1,68 @@
++import { defaultNSFWBlacklist } from "@/blacklist";
++
++export const ratings: Rating[] = [
++    "general",
++    "sensitive",
++    "questionable",
++    "explicit",
++];
++
++export type ContentPreferences = {
++    rating: Rating;
++    controversial: boolean;
++};
++
++export const controversialExclusions = [
++    ...defaultNSFWBlacklist().map((tag) => tag.name),
++    "real_life",
++];
++
++export function isPolicyManaged(name: string, controversial: boolean): boolean {
++    return (
++        ratings.some((rating) => name === `rating:${rating}`) ||
++        (controversial && controversialExclusions.includes(name))
++    );
++}
++
++export function effectiveExclusions(
++    cap: Rating,
++    controversial: boolean,
++    manual: readonly Tag[],
++): Tag[] {
++    const names = new Set(
++        manual
++            .map((tag) => tag.name)
++            .filter(
++                (name) =>
++                    !ratings.some((rating) => name === `rating:${rating}`),
++            ),
++    );
++    const index = ratings.indexOf(cap);
++    for (const rating of ratings.slice(index < 0 ? 0 : index + 1))
++        names.add(`rating:${rating}`);
++    if (controversial)
++        for (const name of controversialExclusions) names.add(name);
++    return Array.from(names, (name) => ({
++        name,
++        type: "unknown" as TagType,
++        count: 0,
++    }));
++}
++
++export function postAllowed(
++    post: Post | null | undefined,
++    exclusions: Tag[] | null,
++): boolean {
++    if (
++        !exclusions ||
++        !post ||
++        !ratings.includes(post.rating) ||
++        !Array.isArray(post.tags)
++    )
++        return false;
++    const names = new Set(exclusions.map((tag) => tag.name));
++    return (
++        !names.has(`rating:${post.rating}`) &&
++        !post.tags.some((tag) => names.has(tag))
++    );
++}
+-- 
+2.47.3
+

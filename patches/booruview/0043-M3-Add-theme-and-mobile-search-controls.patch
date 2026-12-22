@@ -1,0 +1,495 @@
+From 41f077511c2f10cf7efa20fe8878f0c76ed7c75e Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:37:40 -0500
+Subject: [PATCH] [M3] Add theme and mobile search controls
+
+---
+ .../sidebar/footer/SettingsTab.test.ts        |  26 ++
+ .../components/sidebar/footer/SettingsTab.vue |  65 ++--
+ .../sidebar/footer/ThemeSettings.vue          | 305 ++++++++++++++++++
+ 3 files changed, 354 insertions(+), 42 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
+
+diff --git a/client/src/components/sidebar/footer/SettingsTab.test.ts b/client/src/components/sidebar/footer/SettingsTab.test.ts
+index 7a9c4d6..5034b7f 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.test.ts
++++ b/client/src/components/sidebar/footer/SettingsTab.test.ts
+@@ -28,6 +28,13 @@ describe("SettingsTab", () => {
+         return label?.find("input");
+     }
+ 
++    function fullscreenSearchCheckbox() {
++        const label = wrapper!
++            .findAll("label")
++            .find((l) => l.text().includes("full-screen search on mobile"));
++        return label?.find("input");
++    }
++
+     it("shows the sync checkbox when logged in", () => {
+         store.account = { username: "alice" };
+ 
+@@ -64,4 +71,23 @@ describe("SettingsTab", () => {
+         expect(store.settings.syncSettings).toBe(true);
+         expect(store.pushSettingsToAccount).toHaveBeenCalledTimes(1);
+     });
++
++    it("saves full-screen mobile search as an opt-in setting", async () => {
++        wrapper = mount(SettingsTab);
++
++        expect(fullscreenSearchCheckbox()!.element.checked).toBe(false);
++        await fullscreenSearchCheckbox()!.setValue(true);
++
++        expect(store.settings.fullscreenMobileSearch).toBe(true);
++        expect(localStorage.getItem("fullscreenMobileSearch")).toBe("true");
++    });
++
++    it("does not show image-tap navigation settings", () => {
++        wrapper = mount(SettingsTab);
++
++        expect(wrapper.text()).not.toContain(
++            "clicking left/right of image changes posts",
++        );
++        expect(wrapper.text()).not.toContain("swap left/right buttons");
++    });
+ });
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index aa72f03..da39826 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -4,8 +4,9 @@ import store, {
+     type ColumnSizing,
+     type FullscreenViewMenuAnchorPoint,
+ } from "@/store";
+-import IconInfoCircle from "~icons/bi/info-circle";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import Blacklist from "./Blacklist.vue";
++import ThemeSettings from "./ThemeSettings.vue";
+ 
+ const columnSizingOptions: Record<ColumnSizing, string> = {
+     dynamic: "dynamic",
+@@ -82,6 +83,13 @@ function onChangeCloseSidebarOnSearch(e: Event) {
+     store.saveSettings();
+ }
+ 
++function onChangeFullscreenMobileSearch(e: Event) {
++    store.settings.fullscreenMobileSearch = (
++        e.target as HTMLInputElement
++    ).checked;
++    store.saveSettings();
++}
++
+ function onChangeExperimentalPostApi(e: Event) {
+     store.settings.experimentalPostApi = (e.target as HTMLInputElement).checked;
+     store.saveSettings();
+@@ -128,20 +136,6 @@ function onChangeEnablePanZoom(e: Event) {
+     store.saveSettings();
+ }
+ 
+-function onChangeClickImageToChange(e: Event) {
+-    store.settings.enableClickImageToChange = (
+-        e.target as HTMLInputElement
+-    ).checked;
+-    store.saveSettings();
+-}
+-
+-function onChangeSwapLeftRightPostNavButtons(e: Event) {
+-    store.settings.swapLeftRightPostNavButtons = (
+-        e.target as HTMLInputElement
+-    ).checked;
+-    store.saveSettings();
+-}
+-
+ const exportCode = ref("");
+ const exportCodeRef = useTemplateRef("export-code");
+ const canGenerate = ref(true);
+@@ -266,6 +260,9 @@ function importData() {
+ 
+ <template>
+     <div class="settings-container">
++        <h2>theme</h2>
++        <ThemeSettings />
++
+         <h2>app</h2>
+ 
+         <div class="input-group">
+@@ -289,8 +286,9 @@ function importData() {
+                 sync settings to account on this device</label
+             >
+             <p class="text-pink">
+-                <IconInfoCircle class="bi" /> this checkbox is local to your
+-                device so you can opt-opt on specific devices, e.g. your phone.
++                <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon>
++                this checkbox is local to your device so you can opt-opt on
++                specific devices, e.g. your phone.
+             </p>
+         </div>
+ 
+@@ -454,37 +452,19 @@ function importData() {
+             >
+         </div>
+ 
+-        <div class="input-group">
+-            <label>
+-                <input
+-                    type="checkbox"
+-                    :checked="store.settings.enableClickImageToChange"
+-                    @change="onChangeClickImageToChange"
+-                />
+-                clicking left/right of image changes posts</label
+-            >
+-        </div>
++        <h2>search</h2>
+ 
+-        <div
+-            class="input-group indent"
+-            :class="{
+-                'input-group-disabled':
+-                    !store.settings.enableClickImageToChange,
+-            }"
+-        >
++        <div class="input-group">
+             <label>
+                 <input
+                     type="checkbox"
+-                    :checked="store.settings.swapLeftRightPostNavButtons"
+-                    @change="onChangeSwapLeftRightPostNavButtons"
+-                    :disabled="!store.settings.enableClickImageToChange"
++                    :checked="store.settings.fullscreenMobileSearch"
++                    @change="onChangeFullscreenMobileSearch"
+                 />
+-                swap left/right buttons (left = next, right = prev)</label
++                full-screen search on mobile</label
+             >
+         </div>
+ 
+-        <h2>search</h2>
+-
+         <div class="input-group">
+             <label>
+                 <input
+@@ -511,8 +491,9 @@ function importData() {
+ 
+         <p>
+             <strong>
+-                <IconInfoCircle class="bi" /> If you want to sync your devices
+-                automatically, check the account tab.</strong
++                <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon>
++                If you want to sync your devices automatically, check the
++                account tab.</strong
+             >
+         </p>
+ 
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+new file mode 100644
+index 0000000..c01dc48
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -0,0 +1,305 @@
++<script setup lang="ts">
++import { computed, onMounted, onUnmounted, ref, watch } from "vue";
++import store from "@/store";
++import { ALL_PRESETS, THEME_STYLES, type ThemeStyle } from "@/theme/presets";
++import {
++    loadSelection,
++    saveFreeformHue,
++    selectCustom,
++    selectSeed,
++    selectStyle,
++    selectTheme,
++    type ThemeMode,
++    type ThemeSelection,
++} from "@/theme/store";
++
++const STYLE_LABELS: Record<ThemeStyle, string> = {
++    neutral: "Neutral",
++    soft: "Soft",
++    bright: "Bright",
++    bold: "Bold",
++};
++
++const THEME_MODES: ThemeMode[] = ["system", "light", "dark"];
++
++const MODE_LABELS: Record<ThemeMode, string> = {
++    system: "System",
++    light: "Light",
++    dark: "Dark",
++};
++
++const selection = ref<ThemeSelection>({ ...store.settings.theme });
++const hue = ref(store.settings.theme.freeformHue ?? 180);
++const previews = ref<Record<string, [string, string, string, string]>>({});
++const systemDark = ref(
++    window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false,
++);
++const isDark = computed(
++    () =>
++        selection.value.mode === "dark" ||
++        (selection.value.mode === "system" && systemDark.value),
++);
++
++let colorSchemeModule: typeof import("@/theme/schemes") | null = null;
++let darkQuery: MediaQueryList | null = null;
++
++async function refreshPreviews() {
++    colorSchemeModule ??= await import("@/theme/schemes");
++    const scheme = colorSchemeModule;
++    const next: Record<string, [string, string, string, string]> = {};
++    for (const preset of ALL_PRESETS) {
++        next[preset.slug] = scheme.presetPreviewColors(
++            preset,
++            selection.value.style,
++            isDark.value,
++        );
++    }
++    previews.value = next;
++}
++
++function persistSelection() {
++    const next = loadSelection();
++    store.settings.theme = next;
++    store.saveSettings();
++    selection.value = next;
++}
++
++async function choosePreset(slug: string) {
++    selectSeed(slug);
++    persistSelection();
++    await refreshPreviews();
++}
++
++async function chooseStyle(style: ThemeStyle) {
++    await selectStyle(style);
++    persistSelection();
++    await refreshPreviews();
++}
++
++async function chooseMode(mode: ThemeMode) {
++    await selectTheme(mode);
++    persistSelection();
++    await refreshPreviews();
++}
++
++async function applyFreeformHue() {
++    colorSchemeModule ??= await import("@/theme/schemes");
++    saveFreeformHue(hue.value);
++    selectCustom(
++        colorSchemeModule.customVarsForHue(
++            hue.value,
++            selection.value.style,
++            isDark.value,
++        ),
++    );
++    persistSelection();
++    await refreshPreviews();
++}
++
++function onSystemDarkChange(event: MediaQueryListEvent) {
++    systemDark.value = event.matches;
++    void refreshPreviews().catch(() => {});
++}
++
++watch(
++    () => store.settings.theme,
++    (value) => {
++        selection.value = { ...value };
++        if (value.freeformHue !== null) hue.value = value.freeformHue;
++        void refreshPreviews().catch(() => {});
++    },
++    { deep: true },
++);
++
++onMounted(() => {
++    void refreshPreviews().catch(() => {});
++    darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
++    darkQuery?.addEventListener("change", onSystemDarkChange);
++});
++
++onUnmounted(() => {
++    darkQuery?.removeEventListener("change", onSystemDarkChange);
++});
++</script>
++
++<template>
++    <section class="theme-settings" aria-label="Theme settings">
++        <fieldset class="theme-presets">
++            <legend>Color</legend>
++            <div class="theme-preset-grid">
++                <button
++                    v-for="preset in ALL_PRESETS"
++                    :key="preset.slug"
++                    type="button"
++                    class="theme-preset"
++                    :class="{ selected: selection.seed === preset.slug }"
++                    :aria-pressed="selection.seed === preset.slug"
++                    :aria-label="preset.name"
++                    @click="choosePreset(preset.slug)"
++                >
++                    <span class="theme-preset-swatch" aria-hidden="true">
++                        <span
++                            v-for="(color, index) in previews[preset.slug] ??
++                            []"
++                            :key="index"
++                            :style="{ backgroundColor: color }"
++                        ></span>
++                    </span>
++                    <span>{{ preset.name }}</span>
++                </button>
++            </div>
++        </fieldset>
++
++        <fieldset>
++            <legend>Mode</legend>
++            <div class="theme-choice-row">
++                <button
++                    v-for="mode in THEME_MODES"
++                    :key="mode"
++                    type="button"
++                    :aria-pressed="selection.mode === mode"
++                    @click="chooseMode(mode)"
++                >
++                    {{ MODE_LABELS[mode] }}
++                </button>
++            </div>
++        </fieldset>
++
++        <fieldset>
++            <legend>Style</legend>
++            <div class="theme-choice-row">
++                <button
++                    v-for="style in THEME_STYLES"
++                    :key="style"
++                    type="button"
++                    :aria-pressed="selection.style === style"
++                    @click="chooseStyle(style)"
++                >
++                    {{ STYLE_LABELS[style] }}
++                </button>
++            </div>
++        </fieldset>
++
++        <fieldset class="theme-freeform">
++            <legend>Freeform hue</legend>
++            <label for="theme-hue">Hue: {{ Math.round(hue) }}°</label>
++            <input
++                id="theme-hue"
++                v-model.number="hue"
++                type="range"
++                min="0"
++                max="360"
++                step="1"
++                aria-label="Freeform hue"
++            />
++            <button type="button" @click="applyFreeformHue">Apply hue</button>
++            <span v-if="selection.seed === 'custom'" class="theme-active-hue">
++                Custom hue active
++            </span>
++        </fieldset>
++    </section>
++</template>
++
++<style lang="scss" scoped>
++.theme-settings {
++    display: grid;
++    gap: 1rem;
++    padding-block: 0.25rem 1rem;
++}
++
++fieldset {
++    min-inline-size: 0;
++    margin: 0;
++    padding: 0;
++    border: 0;
++}
++
++legend {
++    margin-block-end: 0.5rem;
++    font-weight: 600;
++}
++
++.theme-preset-grid {
++    display: grid;
++    grid-template-columns: repeat(auto-fit, minmax(4.5rem, 1fr));
++    gap: 0.4rem;
++}
++
++.theme-preset,
++.theme-choice-row button,
++.theme-freeform > button {
++    color: var(--md-sys-color-on-surface, inherit);
++    background: var(--md-sys-color-surface-container, transparent);
++    border: 1px solid var(--md-sys-color-outline-variant, currentColor);
++    border-radius: 0.75rem;
++    cursor: pointer;
++    font: inherit;
++}
++
++.theme-preset {
++    display: grid;
++    justify-items: center;
++    gap: 0.25rem;
++    padding: 0.45rem 0.25rem;
++    font-size: 0.75rem;
++}
++
++.theme-preset[aria-pressed="true"],
++.theme-choice-row button[aria-pressed="true"] {
++    border-color: var(--md-sys-color-primary, currentColor);
++    outline: 2px solid var(--md-sys-color-primary, currentColor);
++    outline-offset: 1px;
++}
++
++.theme-preset-swatch {
++    display: grid;
++    grid-template-columns: repeat(2, 1fr);
++    inline-size: 2.25rem;
++    block-size: 2.25rem;
++    overflow: hidden;
++    border-radius: 50%;
++    background: var(--md-sys-color-primary, currentColor);
++}
++
++.theme-preset-swatch > span {
++    min-inline-size: 0;
++    min-block-size: 0;
++}
++
++.theme-choice-row {
++    display: flex;
++    flex-wrap: wrap;
++    gap: 0.4rem;
++}
++
++.theme-choice-row button,
++.theme-freeform > button {
++    min-block-size: 2.5rem;
++    padding-inline: 0.8rem;
++}
++
++.theme-freeform {
++    display: grid;
++    gap: 0.5rem;
++}
++
++.theme-freeform input[type="range"] {
++    inline-size: 100%;
++    accent-color: var(--md-sys-color-primary, auto);
++}
++
++.theme-freeform > button {
++    justify-self: start;
++}
++
++.theme-active-hue {
++    color: var(--md-sys-color-primary, inherit);
++    font-size: 0.875rem;
++}
++
++button:focus-visible,
++input:focus-visible {
++    outline: 2px solid var(--md-sys-color-primary, currentColor);
++    outline-offset: 2px;
++}
++</style>
+-- 
+2.47.3
+

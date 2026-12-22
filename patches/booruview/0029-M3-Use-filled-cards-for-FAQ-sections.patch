@@ -1,0 +1,52 @@
+From c597407977c810c6c0d3418f5aa9781e794a7d6a Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:08:23 -0500
+Subject: [PATCH] [M3] Use filled cards for FAQ sections
+
+---
+ client/src/components/sidebar/footer/account/FAQ.vue | 9 ++++-----
+ 1 file changed, 4 insertions(+), 5 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/account/FAQ.vue b/client/src/components/sidebar/footer/account/FAQ.vue
+index b293049..5cb3215 100644
+--- a/client/src/components/sidebar/footer/account/FAQ.vue
++++ b/client/src/components/sidebar/footer/account/FAQ.vue
+@@ -12,7 +12,7 @@ import Collapsable from "@/components/Collapsable.vue";
+                 </p>
+                 <p>
+                     Accounts store your favorite posts, favorite tags,
+-                    blacklist, and search history.
++                    exclusions, and search history.
+                 </p>
+                 <p>
+                     Things like your layout settings are not synced, however, in
+@@ -83,7 +83,7 @@ import Collapsable from "@/components/Collapsable.vue";
+                     <li>roughly how old your account is</li>
+                     <li>when you last remember logging in</li>
+                     <li>
+-                        a couple notable tags from your favs, blacklist, or
++                        a couple notable tags from your favs, exclusions, or
+                         search history
+                     </li>
+                 </ul>
+@@ -100,15 +100,14 @@ import Collapsable from "@/components/Collapsable.vue";
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/colors";
++@import "@/assets/md-card";
+ 
+ .faq {
+     margin-top: 2em;
+ }
+ 
+ .collapsable {
+-    background-color: $color-primary-darker;
+-    color: $color-primary-light;
++    @include md-card-filled-base(#2b222f, #bb9fce);
+     padding: 0 1em;
+     display: flow-root;
+ }
+-- 
+2.47.3
+

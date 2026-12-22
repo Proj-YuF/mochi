@@ -1,0 +1,133 @@
+From 69ecced09d119328ecbd8beb1ce5127ecf0c48f3 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:03:42 -0500
+Subject: [PATCH] [Upstream] Add accessible disclosure semantics
+
+---
+ client/src/components/Collapsable.test.ts | 16 ++++++
+ client/src/components/Collapsable.vue     | 67 ++++++++++++++++++-----
+ 2 files changed, 68 insertions(+), 15 deletions(-)
+
+diff --git a/client/src/components/Collapsable.test.ts b/client/src/components/Collapsable.test.ts
+index 17ac5e5..2da6ca6 100644
+--- a/client/src/components/Collapsable.test.ts
++++ b/client/src/components/Collapsable.test.ts
+@@ -40,6 +40,22 @@ describe("Collapsable", () => {
+         expect(wrapper.text()).not.toContain("toggleable content");
+     });
+ 
++    it("updates its disclosure state immediately for assistive technology", async () => {
++        const wrapper = mount(Collapsable, {
++            props: { text: "t", defaultOpen: false },
++            slots: { default: "toggleable content" },
++        });
++        const button = wrapper.get("button");
++        const controlledId = button.attributes("aria-controls");
++
++        expect(button.attributes("aria-expanded")).toBe("false");
++        expect(wrapper.find(`[id="${controlledId}"]`).exists()).toBe(true);
++
++        await button.trigger("click");
++        expect(button.attributes("aria-expanded")).toBe("true");
++        expect(wrapper.text()).toContain("toggleable content");
++    });
++
+     it("renders unstyled button when button prop is false", () => {
+         const wrapper = mount(Collapsable, {
+             props: { text: "t", button: false },
+diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
+index d4dbf21..0c28409 100644
+--- a/client/src/components/Collapsable.vue
++++ b/client/src/components/Collapsable.vue
+@@ -1,8 +1,6 @@
+ <script setup lang="ts">
+-import { ref } from "vue";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretRightFill from "~icons/bi/caret-right-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
++import { ref, useId } from "vue";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ const {
+     text,
+@@ -14,27 +12,66 @@ const {
+     defaultOpen?: boolean;
+ }>();
+ const show = ref(defaultOpen);
++const contentId = useId();
+ </script>
+ 
+ <template>
+-    <button v-if="button" class="btn-primary btn-rounded" @click="show = !show">
+-        <IconCaretUpFill v-if="show" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />
++    <div class="disclosure">
++        <button
++            v-if="button"
++            class="btn-primary btn-rounded"
++            :aria-expanded="show"
++            :aria-controls="contentId"
++            @click="show = !show"
++        >
++            <md-gb-icon
++                v-if="show"
++                class="icon-filled ui-icon"
++                aria-hidden="true"
++                >arrow_drop_up</md-gb-icon
++            >
++            <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++                >arrow_drop_down</md-gb-icon
++            >
+ 
+-        {{ text }}
+-    </button>
+-    <button v-else class="btn-unstyled" @click="show = !show">
+-        <IconCaretDownFill v-if="show" class="bi" />
+-        <IconCaretRightFill v-else class="bi" />
++            {{ text }}
++        </button>
++        <button
++            v-else
++            class="btn-unstyled"
++            :aria-expanded="show"
++            :aria-controls="contentId"
++            @click="show = !show"
++        >
++            <md-gb-icon
++                v-if="show"
++                class="icon-filled ui-icon"
++                aria-hidden="true"
++                >arrow_drop_down</md-gb-icon
++            >
++            <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++                >arrow_right</md-gb-icon
++            >
+ 
+-        {{ text }}
+-    </button>
+-    <slot v-if="show"></slot>
++            {{ text }}
++        </button>
++        <div :id="contentId" v-show="show" class="disclosure-content">
++            <slot v-if="show"></slot>
++        </div>
++    </div>
+ </template>
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ 
++// Disclosures use the Material outlined button surface.
++.btn-primary {
++    --container-color: transparent;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --outline-color: var(--md-sys-color-outline-variant);
++}
++
+ .btn-unstyled {
+     display: block;
+     border: none;
+-- 
+2.47.3
+

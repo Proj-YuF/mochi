@@ -1,0 +1,1171 @@
+From acadc9fbf538ee7c5aa37274e8ffb6ce7a3ece6a Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:37:28 -0500
+Subject: [PATCH] [M3] Add mobile full-screen search and suggestions
+
+---
+ .../src/components/search/SearchForm.test.ts  | 465 +++++++++++++++++-
+ client/src/components/search/SearchForm.vue   | 361 +++++++++++---
+ client/src/components/search/Suggestions.vue  | 105 ++--
+ 3 files changed, 793 insertions(+), 138 deletions(-)
+
+diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
+index e688e11..19296bb 100644
+--- a/client/src/components/search/SearchForm.test.ts
++++ b/client/src/components/search/SearchForm.test.ts
+@@ -3,10 +3,22 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick } from "vue";
+ import SearchForm from "@/components/search/SearchForm.vue";
+ import SearchSuggestions from "@/components/search/Suggestions.vue";
++import Chip from "@/components/tag-chip/Chip.vue";
++import ChipMenu from "@/components/tag-chip/ChipMenu.vue";
++import { router } from "@/router";
+ import { SearchQuery } from "@/search";
+ import store, { searchCache } from "@/store";
+ import { okJson } from "@/test-helpers";
+ 
++vi.mock(
++    "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js",
++    () => ({}),
++);
++vi.mock("@material/web/labs/gb/components/button/md-gb-button.js", () => ({}));
++vi.mock("@material/web/labs/gb/components/list/md-gb-list.js", () => ({}));
++vi.mock("@material/web/labs/gb/components/list/md-gb-list-item.js", () => ({}));
++vi.mock("@material/web/labs/gb/styles/icon/md-gb-icon.js", () => ({}));
++
+ const tag = (name: string, type: TagType = "tag"): Tag => ({
+     name,
+     count: 5,
+@@ -15,12 +27,16 @@ const tag = (name: string, type: TagType = "tag"): Tag => ({
+ 
+ const mounted: ReturnType<typeof mount>[] = [];
+ 
+-function mountForm(routeName = "search") {
++function mountForm(
++    routeName = "search",
++    stubs: Record<string, boolean> = { QuickTagsButton: true },
++) {
+     const w = mount(SearchForm, {
+         global: {
+             mocks: { $route: { name: routeName } },
+-            stubs: { QuickTagsButton: true },
++            stubs,
+         },
++        attachTo: document.body,
+     });
+     mounted.push(w);
+     return w;
+@@ -162,6 +178,96 @@ describe("SearchForm autocomplete", () => {
+         ]);
+     });
+ 
++    it("hides preset exclusions from suggestions without changing typed text", async () => {
++        store.settings.contentPolicy = {
++            rating: "general",
++            controversial: true,
++        };
++        fetchMock.mockResolvedValue(
++            okJson({ results: [tag("real_life"), tag("realistic")] }),
++        );
++        const wrapper = mountForm();
++        await typeInto(wrapper, "real");
++        await vi.advanceTimersByTimeAsync(100);
++        expect(
++            wrapper
++                .findComponent(SearchSuggestions)
++                .props("tags")
++                .map((t: Tag) => t.name),
++        ).toEqual(["realistic"]);
++        expect((wrapper.find("input").element as HTMLInputElement).value).toBe(
++            "real",
++        );
++        store.settings.contentPolicy = {
++            rating: "general",
++            controversial: false,
++        };
++        await nextTick();
++        expect(
++            wrapper
++                .findComponent(SearchSuggestions)
++                .props("tags")
++                .map((t: Tag) => t.name),
++        ).toEqual(["real_life", "realistic"]);
++        expect((wrapper.find("input").element as HTMLInputElement).value).toBe(
++            "real",
++        );
++    });
++
++    it("renders GB menu rows with semantic tag colors and a trailing count", async () => {
++        const tagTypes: TagType[] = [
++            "artist",
++            "character",
++            "copyright",
++            "deprecated",
++            "metadata",
++            "tag",
++            "unknown",
++        ];
++        const expectedColors: Record<TagType, string> = {
++            artist: "var(--mochi-sys-color-artist, var(--md-sys-color-error, currentColor))",
++            character:
++                "var(--mochi-sys-color-character, var(--md-sys-color-secondary, currentColor))",
++            copyright:
++                "var(--mochi-sys-color-copyright, var(--md-sys-color-tertiary, currentColor))",
++            deprecated:
++                "var(--mochi-sys-color-deprecated, var(--md-sys-color-on-surface-variant, currentColor))",
++            metadata:
++                "var(--mochi-sys-color-metadata, var(--md-sys-color-tertiary, currentColor))",
++            tag: "var(--md-sys-color-primary, currentColor)",
++            unknown:
++                "var(--mochi-sys-color-unknown, var(--md-sys-color-on-surface-variant, currentColor))",
++        };
++        fetchMock.mockResolvedValue(
++            okJson({
++                results: tagTypes.map((type) => tag(type, type)),
++            }),
++        );
++        const wrapper = mountForm();
++
++        await typeInto(wrapper, "a");
++        await vi.advanceTimersByTimeAsync(100);
++
++        const suggestions = wrapper.findComponent(SearchSuggestions);
++        expect(suggestions.find("md-gb-list").exists()).toBe(true);
++        const items = suggestions.findAll("md-gb-list-item");
++        expect(items).toHaveLength(tagTypes.length);
++        for (const [index, type] of tagTypes.entries()) {
++            expect(items[index].classes()).toContain(type);
++            expect(items[index].attributes("style")).toContain(
++                "--suggestion-row-height: 44px",
++            );
++            expect(
++                (items[index].element as HTMLElement).style.getPropertyValue(
++                    "--suggestion-label-color",
++                ),
++            ).toBe(expectedColors[type]);
++            expect(items[index].find('[slot="trailing-text"]').text()).toBe(
++                "5",
++            );
++        }
++    });
++
+     it("clears suggestions when input becomes empty", async () => {
+         fetchMock.mockResolvedValue(okJson({ results: [tag("dog")] }));
+         const wrapper = mountForm();
+@@ -473,7 +579,7 @@ describe("SearchForm suggestion click", () => {
+         await typeInto(w, "do");
+         await vi.advanceTimersByTimeAsync(100);
+         const item = w
+-            .findAll(".list-item")
++            .findAll(".suggestion-item")
+             .find((el) => el.text().includes(name))!;
+         await item.trigger("click");
+     }
+@@ -500,7 +606,7 @@ describe("SearchForm suggestion click", () => {
+ 
+         await typeInto(wrapper, "{blue sk");
+         await vi.advanceTimersByTimeAsync(100);
+-        const item = wrapper.find(".list-item");
++        const item = wrapper.find(".suggestion-item");
+         await item.trigger("click");
+ 
+         // Autocompleted but not submitted so the user can keep adding tags
+@@ -512,6 +618,335 @@ describe("SearchForm suggestion click", () => {
+     });
+ });
+ 
++describe("SearchForm mobile full-screen mode", () => {
++    const fetchMock = vi.fn();
++
++    beforeEach(() => {
++        vi.useFakeTimers();
++        window.innerWidth = 390;
++        fetchMock.mockReset();
++        globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
++        searchCache.cachedTagSearch = new Map();
++        store.query = new SearchQuery();
++        store.settings.blacklist = [];
++        store.chipMenu = null;
++        Reflect.set(store.settings, "fullscreenMobileSearch", true);
++    });
++
++    afterEach(() => {
++        vi.useRealTimers();
++        window.innerWidth = 1024;
++    });
++
++    it("opens a full-screen search dialog when the mobile input receives focus", async () => {
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).not.toBeNull();
++    });
++
++    it("keeps mobile search docked until the user opts in", async () => {
++        store.settings.fullscreenMobileSearch = false;
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++    });
++
++    it("keeps search docked on desktop even when the mobile option is enabled", async () => {
++        window.innerWidth = 1024;
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++    });
++
++    it("lets the close button dismiss full-screen mode without reopening it on focus return", async () => {
++        store.settings.sidebarClosed = false;
++        const wrapper = mountForm();
++        await wrapper.find("input").trigger("focus");
++
++        const closeButton = document.body.querySelector<HTMLElement>(
++            'md-gb-icon-button[aria-label="Close search"]',
++        )!;
++        closeButton.setAttribute("tabindex", "0");
++        closeButton.focus();
++        expect(document.activeElement).toBe(closeButton);
++        closeButton.dispatchEvent(new MouseEvent("click", { bubbles: true }));
++        await nextTick();
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++        expect(store.settings.sidebarClosed).toBe(false);
++    });
++
++    it("keeps the Quick Tags popup inside the dialog and wraps Tab within it", async () => {
++        const wrapper = mountForm("search", { Chip: true });
++        await wrapper.find("input").trigger("focus");
++
++        const dialog = document.body.querySelector<HTMLElement>(
++            '[role="dialog"][aria-label="Search"]',
++        )!;
++        const quickTagsButton = dialog.querySelector<HTMLElement>(
++            'md-gb-icon-button[aria-label="Quick tags"]',
++        )!;
++        quickTagsButton.dispatchEvent(
++            new MouseEvent("click", { bubbles: true }),
++        );
++        await nextTick();
++
++        const menu = document.body.querySelector<HTMLElement>(".dropdown")!;
++        expect(dialog.contains(menu)).toBe(true);
++        expect(menu.querySelectorAll(".tabs button")).toHaveLength(2);
++
++        const closeButton = dialog.querySelector<HTMLElement>(
++            'md-gb-icon-button[aria-label="Close search"]',
++        )!;
++        const submitButton = dialog.querySelector<HTMLElement>(
++            "md-gb-button.submit-btn",
++        )!;
++        closeButton.setAttribute("tabindex", "0");
++        submitButton.setAttribute("tabindex", "0");
++        submitButton.removeAttribute("disabled");
++        const lastMenuButton = menu.querySelector<HTMLElement>(
++            ".tabs button:last-child",
++        )!;
++        lastMenuButton.focus();
++
++        const menuTab = new KeyboardEvent("keydown", {
++            key: "Tab",
++            bubbles: true,
++            cancelable: true,
++        });
++        lastMenuButton.dispatchEvent(menuTab);
++
++        expect(menuTab.defaultPrevented).toBe(true);
++        expect(document.activeElement).toBe(closeButton);
++
++        quickTagsButton.dispatchEvent(
++            new MouseEvent("click", { bubbles: true }),
++        );
++        await nextTick();
++        submitButton.focus();
++
++        const submitTab = new KeyboardEvent("keydown", {
++            key: "Tab",
++            bubbles: true,
++            cancelable: true,
++        });
++        submitButton.dispatchEvent(submitTab);
++
++        expect(submitTab.defaultPrevented).toBe(true);
++        expect(document.activeElement).toBe(closeButton);
++    });
++
++    it("keeps the chip menu in the dialog and traps Tab through the chip link", async () => {
++        store.settings.favoriteTags = [tag("dog")];
++        const wrapper = mount(SearchForm, {
++            global: {
++                mocks: { $route: { name: "search" } },
++                plugins: [router],
++            },
++            attachTo: document.body,
++        });
++        mounted.push(wrapper);
++        mounted.push(
++            mount(ChipMenu, {
++                global: { plugins: [router] },
++                attachTo: document.body,
++            }),
++        );
++
++        await wrapper.find("input").trigger("focus");
++
++        const dialog = document.body.querySelector<HTMLElement>(
++            '[role="dialog"][aria-label="Search"]',
++        )!;
++        const quickTagsButton = dialog.querySelector<HTMLElement>(
++            'md-gb-icon-button[aria-label="Quick tags"]',
++        )!;
++        quickTagsButton.dispatchEvent(
++            new MouseEvent("click", { bubbles: true }),
++        );
++        await nextTick();
++
++        const chipLink = dialog.querySelector<HTMLAnchorElement>(
++            ".content-container a",
++        )!;
++        const chip = wrapper.findComponent(Chip);
++        expect(chip.exists()).toBe(true);
++        await chip.find("a").trigger("click");
++        await nextTick();
++        await nextTick();
++
++        expect(store.chipMenu?.tag.name).toBe("dog");
++        const menu = document.body.querySelector<HTMLElement>(
++            '[role="menu"][aria-label="Tag actions"]',
++        );
++        expect(menu).not.toBeNull();
++        expect(dialog.contains(menu)).toBe(true);
++        expect(dialog.contains(chipLink)).toBe(true);
++
++        const firstMenuItem =
++            menu!.querySelector<HTMLElement>("[role=menuitem]")!;
++        expect(document.activeElement).toBe(firstMenuItem);
++
++        const closeButton = dialog.querySelector<HTMLElement>(
++            'md-gb-icon-button[aria-label="Close search"]',
++        )!;
++        closeButton.tabIndex = 0;
++        chipLink.tabIndex = 0;
++        for (const element of dialog.querySelectorAll<HTMLElement>(
++            "input, button, a[href], md-gb-icon-button, md-gb-button",
++        )) {
++            if (element !== closeButton && element !== chipLink) {
++                element.tabIndex = -1;
++            }
++        }
++        const tab = new KeyboardEvent("keydown", {
++            key: "Tab",
++            bubbles: true,
++            cancelable: true,
++        });
++        firstMenuItem.dispatchEvent(tab);
++        await nextTick();
++
++        expect(document.activeElement).toBe(chipLink);
++        expect(
++            dialog.querySelector('[role="menu"][aria-label="Tag actions"]'),
++        ).toBeNull();
++
++        const wrapTab = new KeyboardEvent("keydown", {
++            key: "Tab",
++            bubbles: true,
++            cancelable: true,
++        });
++        chipLink.dispatchEvent(wrapTab);
++
++        expect(wrapTab.defaultPrevented).toBe(true);
++        expect(document.activeElement).toBe(closeButton);
++    });
++
++    it("returns to the existing results after choosing a suggestion without submitting", async () => {
++        fetchMock.mockResolvedValue(okJson({ results: [tag("dog")] }));
++        store.settings.sidebarClosed = false;
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++        const input = document.body.querySelector("input")!;
++        input.value = "do";
++        input.setSelectionRange(2, 2);
++        input.dispatchEvent(new Event("input", { bubbles: true }));
++        await nextTick();
++        await vi.advanceTimersByTimeAsync(100);
++
++        document.body
++            .querySelector(".suggestion-item")!
++            .dispatchEvent(new MouseEvent("click", { bubbles: true }));
++        await nextTick();
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++        expect(wrapper.emitted("onSearch")).toBeUndefined();
++        expect(wrapper.emitted("onTagSelect")).toHaveLength(1);
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("returns to results after tab-completing a suggestion without submitting", async () => {
++        fetchMock.mockResolvedValue(okJson({ results: [tag("dog")] }));
++        store.settings.sidebarClosed = false;
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++        const input = document.body.querySelector("input")!;
++        input.value = "do";
++        input.setSelectionRange(2, 2);
++        input.dispatchEvent(new Event("input", { bubbles: true }));
++        await nextTick();
++        await vi.advanceTimersByTimeAsync(100);
++        input.dispatchEvent(
++            new KeyboardEvent("keydown", { key: "ArrowDown", bubbles: true }),
++        );
++        await nextTick();
++        input.dispatchEvent(
++            new KeyboardEvent("keydown", {
++                key: "Tab",
++                bubbles: true,
++                cancelable: true,
++            }),
++        );
++        await nextTick();
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++        expect(wrapper.emitted("onSearch")).toBeUndefined();
++        expect(wrapper.emitted("onTagSelect")).toBeUndefined();
++        expect((wrapper.find("input").element as HTMLInputElement).value).toBe(
++            "dog",
++        );
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("also closes after an OR-query suggestion without submitting the query", async () => {
++        fetchMock.mockResolvedValue(okJson({ results: [tag("sunset")] }));
++        store.settings.sidebarClosed = false;
++        const wrapper = mountForm();
++
++        await wrapper.find("input").trigger("focus");
++        const input = document.body.querySelector("input")!;
++        input.value = "{blue sky ~ sun";
++        input.setSelectionRange(input.value.length, input.value.length);
++        input.dispatchEvent(new Event("input", { bubbles: true }));
++        await nextTick();
++        await vi.advanceTimersByTimeAsync(100);
++
++        document.body
++            .querySelector(".suggestion-item")!
++            .dispatchEvent(new MouseEvent("click", { bubbles: true }));
++        await nextTick();
++
++        expect(
++            document.body.querySelector('[role="dialog"][aria-label="Search"]'),
++        ).toBeNull();
++        expect(wrapper.emitted("onSearch")).toBeUndefined();
++        expect(wrapper.emitted("onTagSelect")).toBeUndefined();
++        expect((wrapper.find("input").element as HTMLInputElement).value).toBe(
++            "{blue sky ~ sunset",
++        );
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("does not submit an entered tag when Enter is pressed on the close button", async () => {
++        const wrapper = mountForm();
++        await wrapper.find("input").trigger("focus");
++        const input = document.body.querySelector("input")!;
++        input.value = "dog";
++        input.dispatchEvent(new Event("input", { bubbles: true }));
++        await nextTick();
++
++        await document.body
++            .querySelector('md-gb-icon-button[aria-label="Close search"]')!
++            .dispatchEvent(
++                new KeyboardEvent("keydown", { key: "Enter", bubbles: true }),
++            );
++
++        expect(wrapper.emitted("onTagSelect")).toBeUndefined();
++        expect(wrapper.emitted("onSearch")).toBeUndefined();
++    });
++});
++
+ describe("SearchForm editTag and focus events", () => {
+     const fetchMock = vi.fn();
+     let wrapper: ReturnType<typeof mountForm> | null = null;
+@@ -579,6 +1014,28 @@ describe("SearchForm submit button label", () => {
+ 
+         expect(wrapper.find(".submit-btn").text()).toBe(label);
+     });
++
++    it("uses the GB Material button for the search action", () => {
++        const wrapper = mountForm();
++
++        expect(wrapper.find("md-gb-button.submit-btn").exists()).toBe(true);
++    });
++
++    it("gives the disabled loading button an accessible name", () => {
++        const wrapper = mount(SearchForm, {
++            props: { showSpinner: true },
++            global: {
++                mocks: { $route: { name: "search" } },
++                stubs: { QuickTagsButton: true },
++            },
++            attachTo: document.body,
++        });
++        mounted.push(wrapper);
++
++        const button = wrapper.find("md-gb-button.submit-btn");
++        expect(button.attributes("disabled")).toBeDefined();
++        expect(button.attributes("aria-label")).toBe("Searching");
++    });
+ });
+ 
+ describe("SearchForm wrong-width cursor autocomplete", () => {
+diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
+index ca8d737..f44d6eb 100644
+--- a/client/src/components/search/SearchForm.vue
++++ b/client/src/components/search/SearchForm.vue
+@@ -1,6 +1,7 @@
+ <script setup lang="ts">
+ import {
+     computed,
++    nextTick,
+     onMounted,
+     onUnmounted,
+     ref,
+@@ -8,8 +9,11 @@ import {
+     watch,
+ } from "vue";
+ import { useDismiss } from "@/composable";
++import { SIDEBAR_MOBILE_WIDTH } from "@/components/sidebar/sidebar-layout";
+ import store, { searchCache } from "@/store";
+-import IconPlus from "~icons/bi/plus";
++import "@material/web/labs/gb/components/button/md-gb-button.js";
++import "@material/web/labs/gb/components/iconbutton/md-gb-icon-button.js";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ import QuickTagsButton from "./QuickTagsButton.vue";
+ import SearchSuggestions from "./Suggestions.vue";
+ 
+@@ -41,10 +45,19 @@ const { showSpinner = false } = defineProps<{
+ const containerRef = useTemplateRef("container");
+ const inputVal = ref("");
+ const selectedIndex = ref(-1);
+-const suggestions = ref<Tag[]>([]);
++const suggestionResults = ref<Tag[]>([]);
+ const timer = ref();
+ const inputRef = useTemplateRef("input");
+ const showSuggestions = ref(false);
++const viewportWidth = ref(window.innerWidth);
++const fullscreenSearchOpen = ref(false);
++const suppressFullscreenOnNextFocus = ref(false);
++const isFullscreenSearch = computed(
++    () =>
++        fullscreenSearchOpen.value &&
++        store.settings.fullscreenMobileSearch &&
++        viewportWidth.value <= SIDEBAR_MOBILE_WIDTH,
++);
+ 
+ useDismiss(
+     () => [containerRef],
+@@ -53,15 +66,20 @@ useDismiss(
+     },
+ );
+ 
+-const blacklist = store.blacklist();
+-function setSuggestions(tags: Tag[]) {
+-    // Filter out blacklist/already in search
+-    suggestions.value = tags.filter(
++const suggestions = computed(() => {
++    const exclusions = store.contentExclusions();
++    return suggestionResults.value.filter(
+         (t) =>
+             !store.query.isIncluded(t.name) &&
+             !store.query.isExcluded(t.name) &&
+-            blacklist.value.findIndex((bl) => t.name === bl.name) === -1,
++            exclusions.findIndex((bl) => t.name === bl.name) === -1,
+     );
++});
++watch(suggestions, () => {
++    selectedIndex.value = -1;
++});
++function setSuggestions(tags: Tag[]) {
++    suggestionResults.value = tags;
+ }
+ 
+ function doTagSearch(query: string) {
+@@ -185,9 +203,64 @@ function onSuggestionClick(index: number) {
+         onSubmit();
+     }
+ 
++    if (isFullscreenSearch.value) {
++        closeFullscreenSearch(true);
++        return;
++    }
++
+     inputRef.value?.focus();
+ }
+ 
++function onTabKeydown(event: KeyboardEvent) {
++    if (!isFullscreenSearch.value) {
++        event.preventDefault();
++        autoComplete();
++        return;
++    }
++
++    const target = event.target as Element;
++    if (
++        selectedIndex.value !== -1 &&
++        (target === inputRef.value || target.matches("md-gb-list-item"))
++    ) {
++        event.preventDefault();
++        autoComplete();
++        closeFullscreenSearch(true);
++        return;
++    }
++
++    const focusableElements = Array.from(
++        containerRef.value?.querySelectorAll<HTMLElement>(
++            "input:not([disabled]), button:not([disabled]), a[href], md-gb-icon-button:not([disabled]), md-gb-button:not([disabled]), md-gb-list-item:not([disabled])",
++        ) ?? [],
++    ).filter(
++        (element) =>
++            !element.hidden &&
++            element.getAttribute("tabindex") !== "-1" &&
++            getComputedStyle(element).display !== "none",
++    );
++    const first = focusableElements[0];
++    const last = focusableElements.at(-1);
++    if (first == null || last == null) {
++        event.preventDefault();
++    } else if (event.shiftKey && document.activeElement === first) {
++        event.preventDefault();
++        last.focus();
++    } else if (!event.shiftKey && document.activeElement === last) {
++        event.preventDefault();
++        first.focus();
++    }
++}
++
++function onEnterKeydown(event: KeyboardEvent) {
++    const target = event.target as Element;
++    if (target !== inputRef.value) {
++        return;
++    }
++    event.preventDefault();
++    onSubmit();
++}
++
+ function onInput(e: Event) {
+     if (e.target === null) {
+         return;
+@@ -209,6 +282,9 @@ function onInput(e: Event) {
+ // Emits an event with a selected tag or to trigger a post search
+ function onSubmit() {
+     if (inputVal.value.length === 0) {
++        if (isFullscreenSearch.value) {
++            closeFullscreenSearch(true);
++        }
+         emit("onSearch");
+         return;
+     }
+@@ -262,7 +338,7 @@ watch(inputVal, (query, _, onCleanup) => {
+     if (query.length) {
+         timer.value = setTimeout(() => doTagSearch(query), debounceMs);
+     } else {
+-        suggestions.value = [];
++        suggestionResults.value = [];
+     }
+ });
+ 
+@@ -283,7 +359,70 @@ function focusSearchInput() {
+     inputRef.value?.focus();
+ }
+ 
++function getQuickTagsMenuTeleportTarget() {
++    return isFullscreenSearch.value ? containerRef.value : null;
++}
++
++function onInputFocus() {
++    if (suppressFullscreenOnNextFocus.value) {
++        suppressFullscreenOnNextFocus.value = false;
++        selectedIndex.value = -1;
++        showSuggestions.value = false;
++        return;
++    }
++    selectedIndex.value = -1;
++    showSuggestions.value = true;
++    if (
++        store.settings.fullscreenMobileSearch &&
++        viewportWidth.value <= SIDEBAR_MOBILE_WIDTH
++    ) {
++        fullscreenSearchOpen.value = true;
++    }
++}
++
++function closeFullscreenSearch(returnToResults = false, restoreFocus = true) {
++    fullscreenSearchOpen.value = false;
++    showSuggestions.value = false;
++    if (returnToResults) {
++        store.settings.sidebarClosed = true;
++        store.saveSettingsToLocalStorage();
++        return;
++    }
++    if (restoreFocus) {
++        suppressFullscreenOnNextFocus.value = true;
++        void nextTick(() => {
++            inputRef.value?.focus();
++            suppressFullscreenOnNextFocus.value = false;
++        });
++    }
++}
++
++function onEscapeKeydown() {
++    if (isFullscreenSearch.value) {
++        closeFullscreenSearch(false, false);
++    } else {
++        showSuggestions.value = false;
++    }
++}
++
++watch(
++    () => store.settings.fullscreenMobileSearch,
++    (enabled) => {
++        if (!enabled) {
++            closeFullscreenSearch(false, false);
++        }
++    },
++);
++
++function onViewportResize() {
++    viewportWidth.value = window.innerWidth;
++    if (viewportWidth.value > SIDEBAR_MOBILE_WIDTH) {
++        fullscreenSearchOpen.value = false;
++    }
++}
++
+ onMounted(() => {
++    window.addEventListener("resize", onViewportResize);
+     store.onEditTag.addEventListener("edit_tag", editTag);
+     store.onFocusSearchInput.addEventListener(
+         "focus_search_input",
+@@ -291,6 +430,7 @@ onMounted(() => {
+     );
+ });
+ onUnmounted(() => {
++    window.removeEventListener("resize", onViewportResize);
+     store.onEditTag.removeEventListener("edit_tag", editTag);
+     store.onFocusSearchInput.removeEventListener(
+         "focus_search_input",
+@@ -300,56 +440,81 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div
+-        class="container"
+-        @keydown.enter.prevent="onSubmit()"
+-        @keydown.tab.prevent="autoComplete()"
+-        @keydown.up.prevent="changeSelection(-1)"
+-        @keydown.down.prevent="changeSelection(1)"
+-        @keydown.esc.prevent="showSuggestions = false"
+-        ref="container"
+-    >
+-        <div class="input-container">
+-            <input
+-                class="text-input remove-border rounded-start"
+-                type="text"
+-                ref="input"
+-                placeholder="e.g: blue sky"
+-                :value="inputVal"
+-                @input="onInput"
+-                @focus="
+-                    selectedIndex = -1;
+-                    showSuggestions = true;
+-                "
+-            />
+-            <QuickTagsButton />
+-        </div>
+-        <SearchSuggestions
+-            class="suggestions"
+-            :tags="suggestions"
+-            :selected-index="selectedIndex"
+-            @click="onSuggestionClick"
+-            v-if="showSuggestions"
+-        />
+-    </div>
+-    <button
+-        class="submit-btn btn-primary btn-rounded"
+-        type="submit"
+-        @click="onSubmit"
+-        :disabled="showSpinner"
+-    >
+-        <span v-if="showSpinner" class="spinner"></span>
+-        <span v-else-if="inputVal.length > 0"
+-            ><IconPlus class="bi" /> add to search</span
++    <Teleport to="body" :disabled="!isFullscreenSearch">
++        <div
++            class="search-form-shell"
++            :class="{ 'fullscreen-search': isFullscreenSearch }"
++            :role="isFullscreenSearch ? 'dialog' : undefined"
++            :aria-modal="isFullscreenSearch ? 'true' : undefined"
++            :aria-label="isFullscreenSearch ? 'Search' : undefined"
++            ref="container"
++            @keydown.tab="onTabKeydown"
++            @keydown.up.prevent="changeSelection(-1)"
++            @keydown.down.prevent="changeSelection(1)"
++            @keydown.esc.prevent="onEscapeKeydown"
+         >
+-        <span v-else-if="$route.name === 'favorites'"> search favorites </span>
+-        <span v-else>search</span>
+-    </button>
++            <header v-if="isFullscreenSearch" class="fullscreen-search-header">
++                <h2>Search</h2>
++                <md-gb-icon-button
++                    type="button"
++                    color="text"
++                    size="sm"
++                    aria-label="Close search"
++                    @click="closeFullscreenSearch()"
++                >
++                    <md-gb-icon aria-hidden="true">close</md-gb-icon>
++                </md-gb-icon-button>
++            </header>
++            <div class="container" @keydown.enter="onEnterKeydown">
++                <div class="input-container">
++                    <input
++                        class="text-input remove-border rounded-start"
++                        type="text"
++                        aria-label="Search tags"
++                        ref="input"
++                        placeholder="e.g: blue sky"
++                        :value="inputVal"
++                        @input="onInput"
++                        @focus="onInputFocus"
++                    />
++                    <QuickTagsButton
++                        :menu-teleport-target="getQuickTagsMenuTeleportTarget"
++                    />
++                </div>
++                <SearchSuggestions
++                    class="suggestions"
++                    :tags="suggestions"
++                    :selected-index="selectedIndex"
++                    @click="onSuggestionClick"
++                    v-if="showSuggestions"
++                />
++            </div>
++            <md-gb-button
++                class="submit-btn"
++                color="filled"
++                size="md"
++                type="button"
++                :aria-label="showSpinner ? 'Searching' : undefined"
++                @click="onSubmit"
++                :disabled="showSpinner"
++            >
++                <span v-if="showSpinner" class="spinner"></span>
++                <template v-else-if="inputVal.length > 0">
++                    <md-gb-icon class="submit-icon" aria-hidden="true">
++                        add
++                    </md-gb-icon>
++                    <span>add to search</span>
++                </template>
++                <span v-else-if="$route.name === 'favorites'">
++                    search favorites
++                </span>
++                <span v-else>search</span>
++            </md-gb-button>
++        </div>
++    </Teleport>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
+ 
+ .input-container {
+@@ -369,6 +534,52 @@ onUnmounted(() => {
+     margin-bottom: 0.8rem;
+ }
+ 
++.search-form-shell {
++    display: block;
++}
++
++.fullscreen-search {
++    position: fixed;
++    z-index: 30;
++    inset: 0;
++    box-sizing: border-box;
++    display: flex;
++    flex-direction: column;
++    gap: 0.8rem;
++    height: 100vh;
++    height: 100dvh;
++    overflow-y: auto;
++    padding: max(12px, env(safe-area-inset-top)) 16px
++        max(12px, env(safe-area-inset-bottom));
++    background-color: var(--md-sys-color-surface, #1c1c1c);
++    color: var(--md-sys-color-on-surface, #fff);
++}
++
++.fullscreen-search-header {
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++
++    h2 {
++        margin: 0;
++        font-size: 1.25rem;
++    }
++}
++
++.fullscreen-search .container {
++    width: 100%;
++}
++
++.fullscreen-search .suggestions {
++    position: static;
++    max-height: min(60dvh, 520px);
++    overflow-y: auto;
++}
++
++.fullscreen-search .submit-btn {
++    margin-top: auto;
++}
++
+ .suggestions {
+     position: absolute;
+     width: 100%;
+@@ -377,35 +588,31 @@ onUnmounted(() => {
+ }
+ 
+ .submit-btn {
+-    $spinner-size: 20px;
+-
+-    display: block;
++    display: flex;
+     width: 100%;
+-    line-height: $spinner-size;
++}
+ 
+-    span {
+-        display: block;
+-        margin: 0 auto;
+-    }
++.submit-icon {
++    --md-icon-size: 20px;
++}
+ 
++.spinner {
++    width: 20px;
++    height: 20px;
++    border-radius: 50%;
++    border: 2px solid currentColor;
++    border-bottom-color: transparent;
++}
++
++@media (prefers-reduced-motion: no-preference) {
+     .spinner {
+-        width: $spinner-size;
+-        height: $spinner-size;
+-        border-radius: 50%;
+-        border: 2px solid #fff;
+-        border-bottom-color: transparent;
+         animation: linear 1s spin-anim infinite;
+-        display: block;
+-
+-        @keyframes spin-anim {
+-            from {
+-                rotate: 0;
+-            }
++    }
++}
+ 
+-            to {
+-                rotate: 360deg;
+-            }
+-        }
++@keyframes spin-anim {
++    to {
++        rotate: 360deg;
+     }
+ }
+ </style>
+diff --git a/client/src/components/search/Suggestions.vue b/client/src/components/search/Suggestions.vue
+index 49d3502..1232fcb 100644
+--- a/client/src/components/search/Suggestions.vue
++++ b/client/src/components/search/Suggestions.vue
+@@ -6,7 +6,9 @@ import {
+     watchPostEffect,
+ } from "vue";
+ import store from "@/store";
+-import IconHeartFill from "~icons/bi/heart-fill";
++import "@material/web/labs/gb/components/list/md-gb-list.js";
++import "@material/web/labs/gb/components/list/md-gb-list-item.js";
++import "@material/web/labs/gb/styles/icon/md-gb-icon.js";
+ 
+ defineEmits<{ click: [index: number] }>();
+ 
+@@ -15,6 +17,21 @@ const props = defineProps<{
+     tags: Tag[];
+ }>();
+ 
++const semanticTagColors: Record<TagType, string> = {
++    artist: "var(--mochi-sys-color-artist, var(--md-sys-color-error, currentColor))",
++    character:
++        "var(--mochi-sys-color-character, var(--md-sys-color-secondary, currentColor))",
++    copyright:
++        "var(--mochi-sys-color-copyright, var(--md-sys-color-tertiary, currentColor))",
++    deprecated:
++        "var(--mochi-sys-color-deprecated, var(--md-sys-color-on-surface-variant, currentColor))",
++    metadata:
++        "var(--mochi-sys-color-metadata, var(--md-sys-color-tertiary, currentColor))",
++    tag: "var(--md-sys-color-primary, currentColor)",
++    unknown:
++        "var(--mochi-sys-color-unknown, var(--md-sys-color-on-surface-variant, currentColor))",
++};
++
+ const listRef = useTemplateRef("list");
+ function isFavorited(tag: Tag): ComputedRef<boolean> {
+     return computed(() => {
+@@ -38,92 +55,66 @@ watchPostEffect(() => {
+ </script>
+ 
+ <template>
+-    <ul ref="list" class="tag-list" tabindex="0">
+-        <li
++    <md-gb-list ref="list" class="tag-list" aria-label="Tag suggestions">
++        <md-gb-list-item
+             v-for="(tag, i) in tags"
+             :key="tag.name"
+-            class="list-item"
+-            :class="tag.type"
+-            :title="tag.name"
+-            tabindex="-1"
++            class="suggestion-item"
++            :class="[tag.type, { selected: selectedIndex === i }]"
++            :style="{
++                '--suggestion-row-height': '44px',
++                '--suggestion-label-color': semanticTagColors[tag.type],
++            }"
++            :aria-label="`${tag.name.replace(/_/g, ' ')}, ${tag.count} posts`"
+             @click="$emit('click', i)"
+         >
+             <span class="name"
+-                ><IconHeartFill
+-                    class="fav-icon bi"
++                ><md-gb-icon
++                    class="icon-filled fav-icon"
+                     v-if="isFavorited(tag).value"
+-                />
++                    >favorite</md-gb-icon
++                >
+                 {{ tag.name.replace(/_/g, " ") }}</span
+             >
+-            <span class="count" v-if="tag.type !== 'unknown'">
++            <span class="count" slot="trailing-text">
+                 {{ tag.count }}
+             </span>
+-        </li>
+-    </ul>
++        </md-gb-list-item>
++    </md-gb-list>
+ </template>
+ 
+ <style scoped lang="scss">
+-@import "@/assets/colors";
+-
+ .tag-list {
+     margin: 0;
+     padding: 0;
+ }
+ 
+-.list-item {
+-    background-color: $color-darkgray;
+-    border: 1px solid $color-lightgray;
+-    color: #000;
+-    padding: 0.5em;
+-    font-size: 1.1rem;
+-    list-style: none;
+-    margin-top: -1px;
+-    margin-bottom: 0;
+-    display: flex;
+-    justify-content: space-between;
+-    cursor: pointer;
++.suggestion-item {
++    --between-space: 12px;
++
++    &::part(list-item) {
++        --container-height: var(--suggestion-row-height);
++        --label-text-color: var(--suggestion-label-color);
++    }
+ 
+-    &:hover,
+-    &:focus {
+-        background-color: #303030;
++    &.selected::part(list-item) {
++        --container-color: var(--md-sys-color-secondary-container);
+     }
+ }
+ 
+ .name {
++    display: block;
++    min-width: 0;
+     text-overflow: ellipsis;
++    white-space: nowrap;
+     overflow: hidden;
+ }
+ 
+ .fav-icon {
+-    font-size: 0.8em;
++    --md-icon-size: 16px;
+ }
+ 
+ .count {
+-    color: #aaa;
+-}
+-
+-.tag {
+-    color: #9cc2e3;
+-}
+-
+-.artist {
+-    color: #d51919;
+-}
+-
+-.copyright {
+-    color: #c928c9;
+-}
+-
+-.character {
+-    color: #0a0;
+-}
+-
+-.metadata {
+-    color: #f80;
+-}
+-
+-.deprecated,
+-.unknown {
+-    color: #6275ae;
++    color: var(--md-sys-color-on-surface-variant, #aaa);
+ }
+ </style>
+-- 
+2.47.3
+

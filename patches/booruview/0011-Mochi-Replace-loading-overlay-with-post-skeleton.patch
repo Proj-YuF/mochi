@@ -1,0 +1,230 @@
+From ff5f9f7f755e06cb80d7d0f64c1849da53814649 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Mon, 21 Dec 2026 23:56:05 -0500
+Subject: [PATCH] [Mochi] Replace loading overlay with post skeleton
+
+---
+ client/src/components/LoadingResults.vue   | 56 ----------------------
+ client/src/components/PostSkeleton.vue     | 28 +++++++++++
+ client/src/views/FavoritesView.test.ts     | 11 +++++
+ client/src/views/FavoritesView.vue         |  4 +-
+ client/src/views/SearchResultsView.test.ts | 42 ++++++++++++++++
+ client/src/views/SearchResultsView.vue     |  4 +-
+ 6 files changed, 87 insertions(+), 58 deletions(-)
+ delete mode 100644 client/src/components/LoadingResults.vue
+ create mode 100644 client/src/components/PostSkeleton.vue
+ create mode 100644 client/src/views/SearchResultsView.test.ts
+
+diff --git a/client/src/components/LoadingResults.vue b/client/src/components/LoadingResults.vue
+deleted file mode 100644
+index 7ea941c..0000000
+--- a/client/src/components/LoadingResults.vue
++++ /dev/null
+@@ -1,56 +0,0 @@
+-<script setup lang="ts">
+-import { onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+-
+-const container = useTemplateRef("container");
+-const width = ref("100%");
+-
+-// The container needs to be a fixed overlay but also respect the parent width.
+-// I can't find a good way to do this with CSS :(
+-const obs = new ResizeObserver(
+-    (entries) => (width.value = `${entries[0].contentRect.width}px`),
+-);
+-
+-onMounted(() => obs.observe(container.value!.parentElement!));
+-onUnmounted(() => obs.disconnect());
+-</script>
+-
+-<template>
+-    <div class="container" ref="container" :style="{ width }">
+-        <span class="spinner"></span>
+-    </div>
+-</template>
+-
+-<style scoped lang="scss">
+-@import "@/assets/colors";
+-
+-.container {
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    position: fixed;
+-    height: 100vh;
+-    z-index: 10;
+-    background-color: rgba(0, 0, 0, 0.5);
+-    backdrop-filter: blur(2px);
+-}
+-
+-.spinner {
+-    width: 70px;
+-    height: 70px;
+-    border-radius: 50%;
+-    border: 5px solid #705680;
+-    border-bottom-color: #8a709a;
+-    animation: linear 0.5s spin-anim infinite;
+-    display: block;
+-    filter: drop-shadow(0 0 8px black);
+-
+-    @keyframes spin-anim {
+-        from {
+-            rotate: 0;
+-        }
+-        to {
+-            rotate: 360deg;
+-        }
+-    }
+-}
+-</style>
+diff --git a/client/src/components/PostSkeleton.vue b/client/src/components/PostSkeleton.vue
+new file mode 100644
+index 0000000..15dfd3b
+--- /dev/null
++++ b/client/src/components/PostSkeleton.vue
+@@ -0,0 +1,28 @@
++<script setup lang="ts">
++import { computed } from "vue";
++import store from "@/store";
++
++const columns = computed(() =>
++    store.settings.columnSizing === "fixed"
++        ? `repeat(${store.settings.columnCount}, minmax(0, 1fr))`
++        : `repeat(auto-fill, minmax(min(100%, ${store.settings.columnWidth}px), 1fr))`,
++);
++</script>
++
++<template>
++    <div class="skeleton" data-testid="post-skeleton" aria-hidden="true">
++        <div v-for="i in 12" :key="i" class="tile" />
++    </div>
++</template>
++
++<style scoped>
++.skeleton {
++    display: grid;
++    grid-template-columns: v-bind(columns);
++    gap: 5px;
++}
++.tile {
++    aspect-ratio: 1;
++    background: var(--md-sys-color-surface-container-high, #333);
++}
++</style>
+diff --git a/client/src/views/FavoritesView.test.ts b/client/src/views/FavoritesView.test.ts
+index fdee10f..dd588d2 100644
+--- a/client/src/views/FavoritesView.test.ts
++++ b/client/src/views/FavoritesView.test.ts
+@@ -98,6 +98,17 @@ describe("FavoritesView", () => {
+         expect(wrapper.findComponent(FooterStub).exists()).toBe(false);
+     });
+ 
++    it("shows a skeleton instead of empty favorites while account data loads", () => {
++        store.fetchingAccountData = true;
++        wrapper = mountView();
++        expect(wrapper.find('[data-testid="post-skeleton"]').exists()).toBe(
++            true,
++        );
++        expect(wrapper.text()).not.toContain(
++            "you don't have any favorites yet",
++        );
++    });
++
+     it("renders the post container and footer when favorites exist", () => {
+         setFavorites(3);
+         wrapper = mountView();
+diff --git a/client/src/views/FavoritesView.vue b/client/src/views/FavoritesView.vue
+index 88c5ddf..3473ea3 100644
+--- a/client/src/views/FavoritesView.vue
++++ b/client/src/views/FavoritesView.vue
+@@ -6,6 +6,7 @@ import Footer from "@/components/Footer.vue";
+ import FavoritesHeader from "@/components/favorites/FavoritesHeader.vue";
+ import NoResults from "@/components/NoResults.vue";
+ import PostContainer from "@/components/PostContainer.vue";
++import PostSkeleton from "@/components/PostSkeleton.vue";
+ import {
+     useKeydownListener,
+     useMainContainer,
+@@ -42,7 +43,8 @@ useScrollRestoration();
+ <template>
+     <FavoritesHeader />
+     <div class="spacer"></div>
+-    <NoResults v-if="favPosts.length === 0">
++    <PostSkeleton v-if="store.fetchingAccountData" />
++    <NoResults v-else-if="favPosts.length === 0">
+         you don't have any favorites yet
+     </NoResults>
+     <NoResults v-else-if="store.totalPostCount === 0">
+diff --git a/client/src/views/SearchResultsView.test.ts b/client/src/views/SearchResultsView.test.ts
+new file mode 100644
+index 0000000..3484154
+--- /dev/null
++++ b/client/src/views/SearchResultsView.test.ts
+@@ -0,0 +1,42 @@
++import { mount } from "@vue/test-utils";
++import { describe, expect, it, vi } from "vitest";
++import { readonly, ref } from "vue";
++import { ScrollRestoration } from "vue-router/experimental";
++import { router } from "@/router";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++import SearchResultsView from "@/views/SearchResultsView.vue";
++
++describe("SearchResultsView", () => {
++    it("shows a skeleton while results load", () => {
++        resetStore();
++        const fetching = vi
++            .spyOn(store.routes.search, "fetching")
++            .mockReturnValue(true);
++        const wrapper = mount(SearchResultsView, {
++            global: {
++                plugins: [
++                    router,
++                    [
++                        ScrollRestoration,
++                        { router, capture: () => null, restore: () => {} },
++                    ],
++                ],
++                provide: {
++                    mainContainer: readonly(ref(document.createElement("div"))),
++                },
++                stubs: {
++                    PageSwipeArrow: true,
++                    Footer: true,
++                    PostContainer: true,
++                },
++            },
++        });
++        expect(wrapper.find('[data-testid="post-skeleton"]').exists()).toBe(
++            true,
++        );
++        wrapper.unmount();
++        fetching.mockRestore();
++        resetStore();
++    });
++});
+diff --git a/client/src/views/SearchResultsView.vue b/client/src/views/SearchResultsView.vue
+index 4b7bb33..b125810 100644
+--- a/client/src/views/SearchResultsView.vue
++++ b/client/src/views/SearchResultsView.vue
+@@ -4,6 +4,7 @@ import { useScrollRestoration } from "vue-router/experimental";
+ import Footer from "@/components/Footer.vue";
+ import NoResults from "@/components/NoResults.vue";
+ import PostContainer from "@/components/PostContainer.vue";
++import PostSkeleton from "@/components/PostSkeleton.vue";
+ import { useKeydownListener, useMainContainer } from "@/composable";
+ import PageSwipeArrow from "@/PageSwipeArrow.vue";
+ import store from "@/store";
+@@ -24,7 +25,8 @@ useScrollRestoration();
+         @prev="store.prevPage()"
+         @next="store.nextPage()"
+     />
+-    <NoResults v-if="store.totalPostCount === 0 && store.hasSearched">
++    <PostSkeleton v-if="store.fetchingPosts" />
++    <NoResults v-else-if="store.totalPostCount === 0 && store.hasSearched">
+         no results :(
+     </NoResults>
+     <template v-else-if="store.totalPostCount > 0">
+-- 
+2.47.3
+

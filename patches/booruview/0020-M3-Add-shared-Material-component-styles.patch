@@ -1,31 +1,24 @@
-From 807b5d9647680d39434facac002c012d3a118273 Mon Sep 17 00:00:00 2001
-From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:28:13 -0500
-Subject: [PATCH] [M3] Define shared Material styles and tokens
+From 8f0e98b22e7e21bc75d5f5bdf5ac31e9dc3d66d1 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:20:36 -0500
+Subject: [PATCH] [M3] Add shared Material component styles
 
-Provide reusable component styles and system tokens for the interface.
-
-Assisted-By: OpenAI, DeepSeek, Xiaomi
 ---
- client/src/assets/_buttons.scss          |  34 +--
- client/src/assets/_document.scss         |  58 +++-
- client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
  client/src/assets/_md-button.scss        | 211 ++++++++++++++
- client/src/assets/_md-card.scss          |  36 +++
+ client/src/assets/_md-card.scss          |  44 +++
  client/src/assets/_md-chip.scss          | 127 +++++++++
  client/src/assets/_md-dialog.scss        |  89 ++++++
  client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
  client/src/assets/_md-menu.scss          | 132 +++++++++
- client/src/assets/_md-snackbar.scss      |  58 ++++
  client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
  client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2091 insertions(+), 37 deletions(-)
+ 14 files changed, 1978 insertions(+)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -35,246 +28,12 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  create mode 100644 client/src/assets/_md-icon-button.scss
  create mode 100644 client/src/assets/_md-list.scss
  create mode 100644 client/src/assets/_md-menu.scss
- create mode 100644 client/src/assets/_md-snackbar.scss
  create mode 100644 client/src/assets/_md-sys-tokens.scss
  create mode 100644 client/src/assets/_md-tabs.scss
  create mode 100644 client/src/assets/_md-theme.scss
  create mode 100644 client/src/assets/_md-toolbar.scss
  create mode 100644 client/src/assets/material-symbols.woff2
 
-diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
-index 5986587..a846e77 100644
---- a/client/src/assets/_buttons.scss
-+++ b/client/src/assets/_buttons.scss
-@@ -1,5 +1,8 @@
- @import "./colors";
- 
-+// The hover rules used lighten() on the palette variables; the
-+// variables are var() bindings now, and the Material 3 styles below
-+// carry the hover state, so the lighten() rules are gone.
- .btn-primary {
-     $bg: $color-primary;
-     $border: $color-primary-lighter;
-@@ -9,11 +12,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75) grayscale(0.2);
-@@ -29,11 +27,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75) grayscale(0.2);
-@@ -46,14 +39,9 @@
- 
-     background-color: $bg;
-     border: 1px solid $border;
--    color: #bbb;
-+    color: var(--md-sys-color-on-surface);
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75);
-@@ -61,19 +49,14 @@
- }
- 
- .btn-danger {
--    $bg: #600;
--    $border: #900;
-+    $bg: var(--md-sys-color-error-container);
-+    $border: var(--md-sys-color-error);
- 
-     background-color: $bg;
-     border: 1px solid $border;
--    color: #FFF;
-+    color: var(--md-sys-color-on-error-container);
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: contrast(0.5) brightness(0.5);
-@@ -89,3 +72,6 @@
-     width: 100%;
-     margin: 1em 0;
- }
-+
-+// Material 3 button styles; they override the classes above.
-+@import "./md-button";
-diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index 4384b70..c1f4801 100644
---- a/client/src/assets/_document.scss
-+++ b/client/src/assets/_document.scss
-@@ -3,10 +3,15 @@
- 
- @import "./breakpoints.scss";
- @import "./colors";
-+@import "./md-sys-tokens";
- 
- * {
-     box-sizing: border-box;
--    font-family: Arial, Helvetica, sans-serif;
-+    -webkit-tap-highlight-color: transparent;
-+}
-+
-+:where(:not(md-gb-icon)) {
-+    font-family: var(--md-ref-typeface-plain);
- }
- 
- html,
-@@ -16,8 +21,8 @@ body {
- }
- 
- body {
--    background-color: $color-bg;
--    color: #ccc;
-+    background-color: var(--md-sys-color-surface);
-+    color: var(--md-sys-color-on-surface);
-     margin: 0;
- }
- 
-@@ -45,7 +50,7 @@ h3,
- h4,
- h5 {
-     margin: 1rem 0;
--    color: #ccc;
-+    color: var(--md-sys-color-on-surface);
- 
-     &:first-child {
-         margin-top: 0;
-@@ -69,12 +74,31 @@ li {
-     margin-bottom: 0.2rem;
- }
- 
-+// Outlined select colors, from material-web's outlined select
-+// tokens (tokens/versions/latest/sass/_md-comp-outlined-select.scss).
- select {
--    background-color: #333;
--    border: 1px solid #555;
-+    background-color: var(--md-sys-color-surface-container-highest);
-+    border: 1px solid var(--md-sys-color-outline);
-     padding: 0.6rem;
--    border-radius: 0.4rem;
--    color: #aaa;
-+    border-radius: var(--md-sys-shape-corner-xs);
-+    caret-color: var(--md-sys-color-primary);
-+    color: var(--md-sys-color-on-surface);
-+
-+    &:hover {
-+        border-color: var(--md-sys-color-on-surface);
-+    }
-+
-+    &:focus {
-+        border-color: var(--md-sys-color-primary);
-+        // Paint-only focus ring, as on .text-input: the border
-+        // keeps its resting width so focus never moves content.
-+        box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
-+    }
-+
-+    &:disabled {
-+        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
-+        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    }
- }
- 
- .mobile-noscroll {
-@@ -84,12 +108,25 @@ select {
-     }
- }
- 
--.bi {
-+.ui-icon {
-+    --md-icon-fill: 0;
-+    font-size: inherit;
-+    line-height: 1;
-+    min-width: 0;
-+    max-width: none;
-     width: 1em;
-     height: 1em;
-     vertical-align: middle;
- }
- 
-+md-gb-icon.icon-filled {
-+    --md-icon-fill: 1;
-+}
-+
-+md-gb-icon-button > .ui-icon {
-+    font-size: var(--md-icon-size);
-+}
-+
- .noscript {
-     display: flex;
-     justify-content: center;
-@@ -99,13 +136,14 @@ select {
- }
- 
- .text-pink {
--    color: #ff9ff0;
-+    color: var(--md-sys-color-tertiary);
- }
- 
- /* styles a button to look like a regular <a> link */
- .btn-link {
-     background: none;
-     border: none;
-+    color: var(--md-sys-color-primary);
-     text-decoration: underline;
-     cursor: pointer;
-     padding: 0;
-diff --git a/client/src/assets/_form.scss b/client/src/assets/_form.scss
-index fa8a476..b7fa8f1 100644
---- a/client/src/assets/_form.scss
-+++ b/client/src/assets/_form.scss
-@@ -3,7 +3,7 @@
- .text-input {
-     background-color: $color-darkgray;
-     border: 1px solid $color-lightgray;
--    color: #ddd;
-+    color: var(--md-sys-color-on-surface);
-     display: block;
-     padding-left: 0.5rem;
-     padding-right: 0.5rem;
-@@ -11,8 +11,8 @@
- }
- 
- .touched:invalid {
--    border: 1px solid #A00;
--    color: #A00;
-+    border: 1px solid var(--md-sys-color-error);
-+    color: var(--md-sys-color-error);
- }
- 
- .rounded {
-@@ -34,3 +34,5 @@
-     width: 100%;
-     margin: 1em 0;
- }
-+
-+@import "./md-form";
 diff --git a/client/src/assets/_md-app-bar.scss b/client/src/assets/_md-app-bar.scss
 new file mode 100644
 index 0000000..cb5519e
@@ -528,10 +287,10 @@ index 0000000..4e9de91
 +}
 diff --git a/client/src/assets/_md-card.scss b/client/src/assets/_md-card.scss
 new file mode 100644
-index 0000000..67f5b02
+index 0000000..36e652c
 --- /dev/null
 +++ b/client/src/assets/_md-card.scss
-@@ -0,0 +1,36 @@
+@@ -0,0 +1,44 @@
 +// Material 3 cards, ported from labs/gb in material-web
 +// (components/card/card.scss and _card-tokens.scss). Filled:
 +// the settings/news/saved panels (see the components importing this
@@ -550,8 +309,12 @@ index 0000000..67f5b02
 +    --state-layer-color: var(--md-sys-color-on-surface);
 +}
 +
-+@mixin md-card-filled {
-+    --container-color: var(--md-sys-color-surface-container-highest);
++@mixin md-card-filled($container-fallback: null) {
++    @if $container-fallback == null {
++        --container-color: var(--md-sys-color-surface-container-highest);
++    } @else {
++        --container-color: var(--md-sys-color-surface-container-highest, #{$container-fallback});
++    }
 +}
 +
 +// Base styles, from card.scss (paint properties only).
@@ -563,10 +326,14 @@ index 0000000..67f5b02
 +    border: var(--outline-width) solid var(--outline-color);
 +}
 +
-+@mixin md-card-filled-base {
++@mixin md-card-filled-base($container-fallback: null, $on-surface-fallback: null) {
 +    @include md-card-root;
-+    @include md-card-filled;
++    @include md-card-filled($container-fallback);
 +    @include md-card-base;
++
++    @if $on-surface-fallback != null {
++        color: var(--md-sys-color-on-surface, #{$on-surface-fallback});
++    }
 +}
 diff --git a/client/src/assets/_md-chip.scss b/client/src/assets/_md-chip.scss
 new file mode 100644
@@ -1454,70 +1221,6 @@ index 0000000..e84dae2
 +
 +@mixin md-menu-group-only {
 +    border-radius: var(--container-shape);
-+}
-diff --git a/client/src/assets/_md-snackbar.scss b/client/src/assets/_md-snackbar.scss
-new file mode 100644
-index 0000000..3c3f1a3
---- /dev/null
-+++ b/client/src/assets/_md-snackbar.scss
-@@ -0,0 +1,58 @@
-+// Material 3 snackbars, ported from labs/gb in material-web
-+// (components/snackbar/snackbar.scss and _snackbar-tokens.scss):
-+// the Toast component, the client's only snackbar. The whole bar
-+// dismisses on click, so there is no action button or close icon;
-+// the action and icon tokens are ported but unused. The base
-+// mixin ports only the paint and typescale properties; Toast
-+// keeps its own layout and enter/leave animation.
-+
-+
-+// Token mixins, from _snackbar-tokens.scss.
-+
-+@mixin md-snackbar-root {
-+    --action-label-text-color: var(--md-sys-color-inverse-primary);
-+    --action-label-text: var(--md-sys-typescale-label-lg);
-+    --action-label-text-axes: var(--md-sys-typescale-label-lg-axes);
-+    --action-label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
-+    --container-color: var(--md-sys-color-inverse-surface);
-+    --container-elevation: var(--md-sys-elevation-shadow-3);
-+    --container-shape: var(--md-sys-shape-corner-xs);
-+    --icon-color: var(--md-sys-color-inverse-on-surface);
-+    --icon-size: 24px;
-+    --supporting-text: var(--md-sys-typescale-body-md);
-+    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
-+    --supporting-text-color: var(--md-sys-color-inverse-on-surface);
-+    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
-+    --min-width: 344px;
-+    --max-width: 672px;
-+    --min-height: 48px;
-+    --bottom-offset: 16px;
-+    --position: absolute;
-+    --z-index: 1000;
-+}
-+
-+// Base styles, from snackbar.scss.
-+
-+@mixin md-snackbar-base {
-+    background-color: var(--container-color);
-+    border-radius: var(--container-shape);
-+    box-shadow: var(--container-elevation);
-+    box-sizing: border-box;
-+    min-height: var(--min-height);
-+}
-+
-+@mixin md-snackbar-label {
-+    color: var(--supporting-text-color);
-+    font: var(--supporting-text);
-+    letter-spacing: var(--supporting-text-tracking);
-+    font-variation-settings: var(--supporting-text-axes);
-+    -webkit-font-smoothing: antialiased;
-+}
-+
-+// The error kind: labs/gb has no error variant, so it overrides
-+// the container and label with the sys error pair, as the filled
-+// error button does in _md-button.scss.
-+@mixin md-snackbar-error {
-+    --container-color: var(--md-sys-color-error);
-+    --supporting-text-color: var(--md-sys-color-on-error);
 +}
 diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
 new file mode 100644

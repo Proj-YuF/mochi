@@ -1,0 +1,83 @@
+From 5e8bb8a304b94f813c3726407d5ba16dc172ca40 Mon Sep 17 00:00:00 2001
+From: Codex <codex@localhost>
+Date: Tue, 22 Dec 2026 00:17:04 -0500
+Subject: [PATCH] [Mochi] Track frontend build versions for update notices
+
+---
+ build_prod.sh           | 15 ++++++++++++++-
+ client/src/main.test.ts |  2 +-
+ client/src/main.ts      |  2 +-
+ 3 files changed, 16 insertions(+), 3 deletions(-)
+
+diff --git a/build_prod.sh b/build_prod.sh
+index 0b8b3ac..e54f29a 100755
+--- a/build_prod.sh
++++ b/build_prod.sh
+@@ -5,7 +5,7 @@
+ set -euo pipefail
+ IFS=$'\n\t'
+ 
+-cd ${0%/*}
++cd -- "$(dirname -- "${BASH_SOURCE[0]}")"
+ 
+ IMG_PREFIX=codeberg.org/jessienyan/booruview
+ 
+@@ -16,6 +16,7 @@ export CLIENT_IMG=$IMG_PREFIX/client
+ export VALKEY_IMG=$IMG_PREFIX/valkey
+ 
+ COMMIT=$(git rev-parse --short HEAD)
++FRONTEND_BUILD_ID=$(git rev-parse HEAD)
+ DATE=$(date +%Y-%m-%d)
+ 
+ echo ">>> building valkey image"
+@@ -29,9 +30,21 @@ mkdir -p client/dist
+ docker run --rm \
+     -e VITE_COMMIT_SHA=$COMMIT \
+     -e VITE_LAST_COMMIT_DATE=$DATE \
++    -e VITE_MOCHI_BUILD_ID=$FRONTEND_BUILD_ID \
+     -v ./client/dist:/app/dist \
+     $CLIENT_IMG pnpm build
+ 
++printf '{"version":"%s"}\n' "$FRONTEND_BUILD_ID" > client/dist/mochi-version.json
++expected_version="{\"version\":\"$FRONTEND_BUILD_ID\"}"
++if [ "$(cat client/dist/mochi-version.json)" != "$expected_version" ]; then
++    echo "Frontend version file does not match build $FRONTEND_BUILD_ID" >&2
++    exit 1
++fi
++if ! grep -R --include='*.js' -F -q -- "$FRONTEND_BUILD_ID" client/dist/assets; then
++    echo "Frontend assets do not contain build ID $FRONTEND_BUILD_ID" >&2
++    exit 1
++fi
++
+ echo ">>> building API image"
+ docker build --quiet -t $API_IMG --build-arg COMMIT_HASH=$COMMIT -f api/Dockerfile.prod .
+ 
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index 1c103cc..24c0ce0 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -139,7 +139,7 @@ describe("app bootstrap (main.ts)", () => {
+             cache: "no-store",
+         });
+         expect(storeMocks.toast).toEqual({
+-            msg: "Mochi updated, refresh the page",
++            msg: "Update available, refresh to apply.",
+             type: "info",
+         });
+ 
+diff --git a/client/src/main.ts b/client/src/main.ts
+index afb2475..328fa1a 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -58,7 +58,7 @@ if (buildId) {
+ 
+             notifiedBuilds.add(version);
+             store.toast = {
+-                msg: "Mochi updated, refresh the page",
++                msg: "Update available, refresh to apply.",
+                 type: "info",
+             };
+         } catch {
+-- 
+2.47.3
+
