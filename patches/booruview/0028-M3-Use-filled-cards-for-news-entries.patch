@@ -1,4 +1,4 @@
-From 8f8055c7c6dfbaaa64c4f493dbed710fb1a4cf4d Mon Sep 17 00:00:00 2001
+From c582aa406a0a2245c175d8c66a1cdf689f4dfb93 Mon Sep 17 00:00:00 2001
 From: Codex <codex@localhost>
 Date: Tue, 22 Dec 2026 00:08:20 -0500
 Subject: [PATCH] [M3] Use filled cards for news entries

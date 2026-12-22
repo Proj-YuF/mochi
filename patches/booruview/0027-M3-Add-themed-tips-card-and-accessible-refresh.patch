@@ -1,4 +1,4 @@
-From 6e654f746feb10330fd9aef281228dde8b313e43 Mon Sep 17 00:00:00 2001
+From d327e7042005a86c4bd80a2d0355b973e9436d17 Mon Sep 17 00:00:00 2001
 From: Codex <codex@localhost>
 Date: Tue, 22 Dec 2026 00:07:39 -0500
 Subject: [PATCH] [M3] Add themed tips card and accessible refresh

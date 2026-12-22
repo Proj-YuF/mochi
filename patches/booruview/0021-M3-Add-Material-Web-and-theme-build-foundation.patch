@@ -1,4 +1,4 @@
-From df9dc06fe7e03102336edcb2b36fac103aa6b3d5 Mon Sep 17 00:00:00 2001
+From fb8556a6381d9d116c27cc9045a1f8add7b42fd4 Mon Sep 17 00:00:00 2001
 From: Codex <codex@localhost>
 Date: Tue, 22 Dec 2026 00:21:42 -0500
 Subject: [PATCH] [M3] Add Material Web and theme build foundation
@@ -303,7 +303,7 @@ index 0000000..e6b6837
 + /**
 +  * A Dynamic Color theme that maxes out colorfulness at each position in the
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
-index bc94a66..9fd12b5 100644
+index bc94a66..dde2e83 100644
 --- a/client/pnpm-lock.yaml
 +++ b/client/pnpm-lock.yaml
 @@ -181,6 +181,9 @@ settings:
@@ -601,7 +601,7 @@ index bc94a66..9fd12b5 100644
 +    resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
 +
 +  '@material/web@file:../../material-web.tgz':
-+    resolution: {integrity: sha512-+DZy/SuePnwvkVyv61fTnrZgCnPc3XzdL1Oy2eJx4lIIH0F1OAf9tPMoQDkIGAkbDeUeQoXLVhI76sOSi7LXUg==, tarball: file:../../material-web.tgz}
++    resolution: {integrity: sha512-DheG6lsLWK5PjkZBCcowxJhMM1naCry6Gkr8nO2zb8L5JNGC9hKWCl3JaMSC0dNCpAz7ES6O9aCZbOkqpTZGAA==, tarball: file:../../material-web.tgz}
 +    version: 2.5.0
 +
    '@one-ini/wasm@0.2.1':

@@ -1,4 +1,4 @@
-From 16e7ebd8f39fa511f336bfa28206704d1104ecf4 Mon Sep 17 00:00:00 2001
+From 648c52627728b6c241d5b1432538222bec50405f Mon Sep 17 00:00:00 2001
 From: Codex <codex@localhost>
 Date: Tue, 22 Dec 2026 00:37:20 -0500
 Subject: [PATCH] [M3] Add content preferences and route filtering
