@@ -2,7 +2,7 @@ name: Deploy to Cloudflare Pages
 
 on:
   push:
-    branches: [main]
+    branches: [main, staging]
   workflow_dispatch:
 
 permissions:
@@ -10,7 +10,7 @@ permissions:
   deployments: write
 
 concurrency:
-  group: deploy-pages-production
+  group: deploy-pages-${{ github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -60,4 +60,4 @@ jobs:
           apiToken: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           accountId: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
           gitHubToken: ${{ secrets.GITHUB_TOKEN }}
-          command: pages deploy pages-dist --project-name=mochi
+          command: pages deploy pages-dist --project-name=mochi --branch=${{ github.ref_name }}
