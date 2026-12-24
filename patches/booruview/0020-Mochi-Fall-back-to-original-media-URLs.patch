@@ -1,0 +1,35 @@
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Subject: [PATCH] [Mochi] Fall back to original media URLs
+
+Optimized media URLs are generated before the optimized files
+exist, so recent posts return 403 for both optimized variants
+and render blank. Add the original lowres and full URLs to the
+fallback chain after the optimized variants.
+
+Change-Id: I0000000000000000000000000000000000000020
+Assisted-By: Meta
+---
+ client/src/components/PostContent.vue | 10 ++++++++++
+ 1 file changed, 10 insertions(+)
+
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -36,6 +36,16 @@ const media = computed(() => [
+         url: post.image_url_optimized,
+         width: post.width,
+         height: post.height,
+     },
++    {
++        url: post.lowres_url,
++        width: post.lowres_width,
++        height: post.lowres_height,
++    },
++    {
++        url: post.image_url,
++        width: post.width,
++        height: post.height,
++    },
+ ]);
+ 
+ const showImage = ref(false);
