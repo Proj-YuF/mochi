@@ -74,3 +74,6 @@ MUST dismiss the topmost open menu, dialog, or mobile drawer
 before navigating away. Closing a surface from the UI MUST NOT
 leave a dead history entry in the normal flow, and forward MUST
 skip dismissed entries to the route beyond.
+Bottom gap outcome 2026-12-24: shell height 100dvh, no bottom
+safe-area padding on shell, grid bleeds under gesture bar,
+main keeps bottom inset as scroll end clearance.

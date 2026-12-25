@@ -1,4 +1,4 @@
-From 8e6eec259a65268022e04503593d39c74e7a6730 Mon Sep 17 00:00:00 2001
+From 9a925b5829c35e5622057fe1e6955dfce7579d32 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH 18/20] [M3] Update the application shell
@@ -8,13 +8,13 @@ Material controls.
 
 Assisted-By: OpenAI, Meta
 ---
- client/src/App.vue                       | 116 +++++++++++++----------
- client/src/components/LoadingResults.vue |  56 -----------
- 2 files changed, 66 insertions(+), 106 deletions(-)
+ client/src/App.vue                       | 128 ++++++++++++++---------
+ client/src/components/LoadingResults.vue |  56 ----------
+ 2 files changed, 77 insertions(+), 107 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 2d16aa0..452f79b 100644
+index 2d16aa0..5a54c43 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -147,7 +147,24 @@ index 2d16aa0..452f79b 100644
      </div>
  </template>
  
-@@ -150,11 +164,6 @@ onUnmounted(() =>
+@@ -140,8 +154,15 @@ onUnmounted(() =>
+     flex-direction: column;
+     width: 100%;
+     height: 100%;
++    // Track the dynamic viewport so the shell fills the space
++    // freed when mobile browser chrome retracts, instead of
++    // leaving a blank band where the toolbar was.
++    height: 100dvh;
++    // No bottom inset: scroll content bleeds to the bottom edge
++    // under the gesture bar instead of reserving a blank band
++    // for the browser chin.
+     padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+-        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
++        0 env(safe-area-inset-left, 0px);
+ }
+ 
+ .app {
+@@ -150,20 +171,25 @@ onUnmounted(() =>
      flex: 1;
      min-height: 0;
  
@@ -159,7 +176,12 @@ index 2d16aa0..452f79b 100644
  }
  
  main {
-@@ -164,6 +173,13 @@ main {
+     flex: 1;
+     min-height: 0;
+     overflow-y: auto;
++    // End clearance so the last row can scroll clear of the
++    // gesture bar the shell now bleeds under.
++    padding-bottom: env(safe-area-inset-bottom, 0px);
      overscroll-behavior-x: contain;
      position: relative;
  
