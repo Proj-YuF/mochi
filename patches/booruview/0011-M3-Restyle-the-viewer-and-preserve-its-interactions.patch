@@ -1,7 +1,7 @@
-From 73110f2e122e1320ca4d32b86c6a404d61ec816d Mon Sep 17 00:00:00 2001
+From 267a4b0408e49f1c5aee9ddeae7323516c9f94b0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
-Subject: [PATCH 11/20] Restyle the viewer and preserve its interactions
+Subject: [PATCH] Restyle the viewer and preserve its interactions
 
 Keep native toolbar controls and keyboard navigation while retaining
 media gestures, favorites and opening transitions.
@@ -12,19 +12,21 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../fullscreen-view/ContentTab.test.ts        |   86 +-
- .../components/fullscreen-view/ContentTab.vue |  327 +++-
- .../fullscreen-view/FullscreenView.test.ts    |   30 +-
- .../fullscreen-view/FullscreenView.vue        |  417 ++--
+ .../components/fullscreen-view/ContentTab.vue |  370 +++-
+ .../fullscreen-view/FullscreenView.test.ts    |   57 +-
+ .../fullscreen-view/FullscreenView.vue        |  481 +++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
- .../fullscreen-view/shared-element.ts         |  358 ++++
- .../fullscreen-view/zoom-gestures.test.ts     |  492 +++++
- .../fullscreen-view/zoom-gestures.ts          | 1737 +++++++++++++++++
+ .../fullscreen-view/shared-element.test.ts    |  104 +
+ .../fullscreen-view/shared-element.ts         |  371 ++++
+ .../fullscreen-view/zoom-gestures.test.ts     |  524 +++++
+ .../fullscreen-view/zoom-gestures.ts          | 1845 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/test-setup.ts                      |   43 +
  client/src/view-transition.ts                 |   48 +
- 16 files changed, 3443 insertions(+), 339 deletions(-)
+ 17 files changed, 3831 insertions(+), 342 deletions(-)
+ create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
@@ -405,10 +407,10 @@ index d98a10a..abb054a 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..2884822 100644
+index abd188a..845f6ae 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,34 @@
+@@ -1,24 +1,37 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -423,16 +425,19 @@ index abd188a..2884822 100644
  import ProgressiveImage from "@/components/ProgressiveImage.vue";
 +import { openingSample } from "@/opening-sample";
 +import { useFullscreenMediaURLs, useIsVideo } from "@/composable";
++import {
++    createZoomGestures,
++    type ZoomGestures,
++} from "./zoom-gestures";
  import {
 -    useFullscreenMediaURLs,
 -    useIsVideo,
 -    usePanZoom,
 -    useStationaryClick,
 -} from "@/composable";
-+    createZoomGestures,
-+    type ZoomGestures,
-+} from "./zoom-gestures";
-+import { suppressNextLeaveAnimation } from "./shared-element";
++    cancelViewerEnter,
++    suppressNextLeaveAnimation,
++} from "./shared-element";
  import store from "@/store";
  import PreloaderWrapper from "./PreloaderWrapper.vue";
  
@@ -453,7 +458,7 @@ index abd188a..2884822 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +40,30 @@ const media = computed(() => [
+@@ -30,6 +43,57 @@ const media = computed(() => [
      },
  ]);
  
@@ -481,10 +486,37 @@ index abd188a..2884822 100644
 +    },
 +);
 +
++const imageAlt = computed(() =>
++    post.tags.length
++        ? `Post ${post.id}: ${post.tags
++              .slice(0, 12)
++              .map((tag) => tag.replaceAll("_", " "))
++              .join(", ")}`
++        : `Post ${post.id}`,
++);
++
++defineExpose({
++    getScale: () => zoomGestures?.getScale() ?? 1,
++    canKeyboardZoom: () =>
++        !!zoomGestures &&
++        store.settings.enablePanZoom &&
++        !isVideo.value &&
++        !zoomGestures.isActive() &&
++        !contentTab.value
++            ?.closest(".fullscreen-viewer")
++            ?.classList.contains("viewer-enter-active") &&
++        !contentTab.value
++            ?.closest(".fullscreen-viewer")
++            ?.classList.contains("viewer-leave-active"),
++    zoomBy: (factor: number) => zoomGestures?.zoomBy(factor),
++    resetZoom: () => zoomGestures?.resetZoom(),
++    panBy: (dx: number, dy: number) => zoomGestures?.panBy(dx, dy),
++});
++
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,11 +71,64 @@ const previewUrls = computed(() => {
+@@ -37,11 +101,75 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -511,9 +543,20 @@ index abd188a..2884822 100644
 +            el: img,
 +            enabled: () => store.settings.enablePanZoom && !isVideo.value,
 +            isBusy: () =>
-+                contentTab.value?.closest(".fullscreen-viewer")?.classList.contains("viewer-enter-active") ||
-+                contentTab.value?.closest(".fullscreen-viewer")?.classList.contains("viewer-leave-active") ||
-+                false,
++                contentTab.value
++                    ?.closest(".fullscreen-viewer")
++                    ?.classList.contains("viewer-leave-active") ?? false,
++            isEntering: () =>
++                contentTab.value
++                    ?.closest(".fullscreen-viewer")
++                    ?.classList.contains("viewer-enter-active") ?? false,
++            onGrab: () => {
++                const viewer =
++                    contentTab.value?.closest(".fullscreen-viewer");
++                if (viewer) {
++                    cancelViewerEnter(viewer);
++                }
++            },
 +            onTap: (x, pointerType) => {
 +                if (
 +                    pointerType === "mouse" ||
@@ -554,7 +597,7 @@ index abd188a..2884822 100644
  
  function onNavLeftClick() {
      if (store.settings.swapLeftRightPostNavButtons) {
-@@ -59,96 +146,156 @@ function onNavRightClick() {
+@@ -59,96 +187,158 @@ function onNavRightClick() {
      }
  }
  
@@ -704,6 +747,7 @@ index abd188a..2884822 100644
 +                    :width="content.width"
 +                    :height="content.height"
 +                    :key="post.id"
++                    :alt="imageAlt"
 +                />
 +            </div>
 +            <div
@@ -721,6 +765,7 @@ index abd188a..2884822 100644
 +                        :previewUrls="previewUrls"
 +                        :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
 +                        :holdSample="openingSample?.id === post.id && openingSample.held"
++                        :alt="imageAlt"
 +                    />
 +                </div>
 +            </div>
@@ -775,7 +820,7 @@ index abd188a..2884822 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +303,12 @@ onUnmounted(() => {
+@@ -156,26 +346,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -807,7 +852,7 @@ index abd188a..2884822 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..32415b6 100644
+index 67b84cb..ade0e6d 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -266,7 +266,11 @@ describe("FullscreenView", () => {
@@ -823,7 +868,7 @@ index 67b84cb..32415b6 100644
          const wrapper = mountView(0);
  
          await wrapper.find('button[title="favorite"]').trigger("click");
-@@ -399,4 +403,28 @@ describe("FullscreenView", () => {
+@@ -399,4 +403,55 @@ describe("FullscreenView", () => {
          pressKey("Escape");
          expect(store.chipMenu).toBeNull();
      });
@@ -851,12 +896,53 @@ index 67b84cb..32415b6 100644
 +        fire("pointerup");
 +        expect(store.fullscreenPostIndex).toBeNull();
 +    });
++
++    it("exposes dialog semantics and image alt text", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(1);
++        const viewer = wrapper.find(".fullscreen-viewer");
++        expect(viewer.attributes("role")).toBe("dialog");
++        expect(viewer.attributes("aria-label")).toBe("Post 1");
++        expect(wrapper.find("img.fullscreen-content").attributes("alt")).toContain(
++            "Post 1",
++        );
++    });
++
++    it("flips arrow paging in RTL", async () => {
++        await setupPosts(3);
++        mountView(1);
++        document.documentElement.dir = "rtl";
++        try {
++            pressKey("ArrowLeft");
++            await nextTick();
++            expect(store.fullscreenPostIndex).toBe(2);
++            pressKey("ArrowRight");
++            await nextTick();
++            expect(store.fullscreenPostIndex).toBe(1);
++        } finally {
++            document.documentElement.dir = "";
++        }
++    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..318c4f9 100644
+index 3341518..a5514eb 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -6,18 +6,11 @@ import {
+@@ -1,25 +1,30 @@
+ <script setup lang="ts">
+-import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
++import {
++    type CSSProperties,
++    computed,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import { useRouter } from "vue-router";
+ import {
+     useDownloadURL,
      useIsVideo,
      useMainContainer,
      usePostList,
@@ -876,10 +962,19 @@ index 3341518..318c4f9 100644
 -import IconXLg from "~icons/bi/x-lg";
  import ScreenCover from "../ScreenCover.vue";
  import ContentTab from "./ContentTab.vue";
++import {
++    KEYBOARD_PAN_STEP_PX,
++    KEYBOARD_ZOOM_FACTOR,
++} from "./zoom-gestures";
  import InfoTab from "./InfoTab.vue";
-@@ -39,70 +32,90 @@ const post = computed(() => viewPosts.value[postIndex]);
+ 
+ type Tab = "content" | "info";
+@@ -38,80 +43,144 @@ const viewPosts = ref<Post[]>(posts.value);
+ const post = computed(() => viewPosts.value[postIndex]);
  
  const currentTab = ref<Tab>("content");
++const contentTabRef =
++    useTemplateRef<InstanceType<typeof ContentTab>>("contentTabRef");
  const favAnimation = ref(false);
 -
 -const borderRadius = "15px";
@@ -1015,9 +1110,62 @@ index 3341518..318c4f9 100644
 +        return;
 +    }
      let caught = false;
++    const rtl =
++        document.documentElement.dir === "rtl" ||
++        getComputedStyle(document.documentElement).direction === "rtl";
++    const zoomed =
++        currentTab.value === "content" &&
++        (contentTabRef.value?.getScale() ?? 1) > 1.01;
++
++    const keyboardZoom =
++        !e.ctrlKey &&
++        !e.metaKey &&
++        !e.altKey &&
++        currentTab.value === "content" &&
++        (contentTabRef.value?.canKeyboardZoom() ?? false);
  
      if (e.key === "Escape") {
-@@ -136,7 +149,33 @@ const tabClasses = computed(() => {
+         caught = true;
+         close();
+-    } else if (e.key === "ArrowLeft" || e.key.toUpperCase() === "A") {
++    } else if (keyboardZoom && (e.key === "+" || e.key === "=")) {
++        caught = true;
++        contentTabRef.value?.zoomBy(KEYBOARD_ZOOM_FACTOR);
++    } else if (keyboardZoom && (e.key === "-" || e.key === "_")) {
++        caught = true;
++        contentTabRef.value?.zoomBy(1 / KEYBOARD_ZOOM_FACTOR);
++    } else if (keyboardZoom && e.key === "0") {
++        caught = true;
++        contentTabRef.value?.resetZoom();
++    } else if (keyboardZoom && zoomed && e.key.startsWith("Arrow")) {
++        // Astryx: arrows pan a zoomed photo 50px instead of paging.
++        // ArrowRight reveals the right side, so the image moves left.
++        caught = true;
++        const step = KEYBOARD_PAN_STEP_PX;
++        if (e.key === "ArrowLeft") {
++            contentTabRef.value?.panBy(step, 0);
++        } else if (e.key === "ArrowRight") {
++            contentTabRef.value?.panBy(-step, 0);
++        } else if (e.key === "ArrowUp") {
++            contentTabRef.value?.panBy(0, step);
++        } else if (e.key === "ArrowDown") {
++            contentTabRef.value?.panBy(0, -step);
++        }
++    } else if (
++        e.key === (rtl ? "ArrowRight" : "ArrowLeft") ||
++        e.key.toUpperCase() === "A"
++    ) {
+         caught = true;
+         showPrevPost();
+-    } else if (e.key === "ArrowRight" || e.key.toUpperCase() === "D") {
++    } else if (
++        e.key === (rtl ? "ArrowLeft" : "ArrowRight") ||
++        e.key.toUpperCase() === "D"
++    ) {
+         caught = true;
+         showNextPost();
+     } else if (e.key.toUpperCase() === "F") {
+@@ -136,7 +205,33 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -1052,7 +1200,7 @@ index 3341518..318c4f9 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +189,14 @@ async function showNextPost() {
+@@ -150,7 +245,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1068,7 +1216,7 @@ index 3341518..318c4f9 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +215,12 @@ async function showPrevPost() {
+@@ -169,7 +271,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1082,7 +1230,7 @@ index 3341518..318c4f9 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +230,87 @@ async function showPrevPost() {
+@@ -179,21 +286,87 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1175,7 +1323,7 @@ index 3341518..318c4f9 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -206,6 +323,8 @@ const downloadUrl = useDownloadURL(() => post.value);
+@@ -206,6 +379,8 @@ const downloadUrl = useDownloadURL(() => post.value);
  
  onMounted(() => {
      document.addEventListener("keydown", onKeyDown, { capture: true });
@@ -1184,7 +1332,7 @@ index 3341518..318c4f9 100644
  
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
-@@ -223,6 +342,8 @@ onMounted(() => {
+@@ -223,6 +398,8 @@ onMounted(() => {
  
  onUnmounted(() => {
      document.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -1193,12 +1341,17 @@ index 3341518..318c4f9 100644
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
  
-@@ -235,22 +356,25 @@ onUnmounted(() => {
+@@ -235,22 +412,31 @@ onUnmounted(() => {
  </script>
  
  <template>
 -    <div class="fullscreen-viewer">
-+    <div class="fullscreen-viewer" :data-post-id="post.id">
++    <div
++        class="fullscreen-viewer"
++        :data-post-id="post.id"
++        role="dialog"
++        :aria-label="`Post ${post.id}`"
++    >
          <ScreenCover />
          <div class="viewer-container">
              <div
@@ -1213,6 +1366,7 @@ index 3341518..318c4f9 100644
              >
                  <KeepAlive>
                      <ContentTab
++                        ref="contentTabRef"
                          v-if="currentTab == 'content'"
                          :post="post"
 +                        :slide-from="slideFrom"
@@ -1222,7 +1376,7 @@ index 3341518..318c4f9 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +386,32 @@ onUnmounted(() => {
+@@ -262,22 +448,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1257,7 +1411,7 @@ index 3341518..318c4f9 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +419,30 @@ onUnmounted(() => {
+@@ -285,14 +481,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1292,7 +1446,7 @@ index 3341518..318c4f9 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +450,44 @@ onUnmounted(() => {
+@@ -300,29 +512,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1340,7 +1494,7 @@ index 3341518..318c4f9 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +498,7 @@ onUnmounted(() => {
+@@ -333,6 +560,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1348,7 +1502,7 @@ index 3341518..318c4f9 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +515,7 @@ onUnmounted(() => {
+@@ -349,6 +577,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1356,7 +1510,7 @@ index 3341518..318c4f9 100644
  }
  
  .tab {
-@@ -363,54 +530,75 @@ onUnmounted(() => {
+@@ -363,54 +592,71 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1439,13 +1593,9 @@ index 3341518..318c4f9 100644
      }
  }
  
-+/* Repainting a 16px backdrop blur under every gesture frame drops
-+   frames (Astryx removes it during drag for the same reason); the
-+   class is held by the gesture controller and the FLIP hooks
-+   while anything is moving. */
-+.viewer-gesturing .tab-menu {
-+    backdrop-filter: none;
-+}
++/* Toolbar backdrop blur stays enabled during gestures and
++   repaint; will-change promotion on the image carries the
++   frame cost. */
 +
 +.menu-btn {
 +    @include md-toolbar-action;
@@ -1463,7 +1613,7 @@ index 3341518..318c4f9 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +612,17 @@ onUnmounted(() => {
+@@ -424,20 +670,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1688,12 +1838,122 @@ index 9f464b0..19937aa 100644
              </a>
          </template>
      </DropdownMenu>
+diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
+new file mode 100644
+index 0000000..d8be16a
+--- /dev/null
++++ b/client/src/components/fullscreen-view/shared-element.test.ts
+@@ -0,0 +1,104 @@
++import { afterEach, describe, expect, it, vi } from "vitest";
++import { viewerLeave } from "./shared-element";
++
++function rect(left: number, top: number, width: number, height: number) {
++    return {
++        x: left,
++        y: top,
++        left,
++        top,
++        width,
++        height,
++        right: left + width,
++        bottom: top + height,
++        toJSON() {},
++    } as DOMRect;
++}
++
++describe("shared-element leave", () => {
++    afterEach(() => {
++        document.body.innerHTML = "";
++        vi.restoreAllMocks();
++        vi.unstubAllGlobals();
++    });
++
++    it("closing from zoomed starts at the visual content rect and holds the end frame", async () => {
++        vi.stubGlobal("matchMedia", () => ({ matches: false }));
++        vi.spyOn(window, "getComputedStyle").mockReturnValue({
++            getPropertyValue: (name: string) =>
++                name.includes("duration") ? "500ms" : "ease-out",
++        } as CSSStyleDeclaration);
++
++        const app = document.createElement("div");
++        app.className = "app";
++        const tileButton = document.createElement("button");
++        tileButton.setAttribute("aria-label", "Open post 7");
++        const tile = document.createElement("img");
++        Object.defineProperty(tile, "naturalWidth", { value: 800 });
++        vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(
++            rect(10, 20, 100, 100),
++        );
++        tileButton.append(tile);
++
++        const viewer = document.createElement("div");
++        viewer.className = "fullscreen-viewer";
++        viewer.dataset.postId = "7";
++        const box = document.createElement("div");
++        box.className = "fullscreen-image-box";
++        const img = document.createElement("img");
++        img.className = "fullscreen-content";
++        Object.defineProperty(img, "naturalWidth", { value: 800 });
++        Object.defineProperty(img, "naturalHeight", { value: 1000 });
++        Object.defineProperty(img, "clientWidth", { value: 400 });
++        // Stage 400x800, fit 400x500 at y=150, zoomed 2x with
++        // model offset (-100, -50): element rect is the stage
++        // scaled about origin, content rect is (-100, 100, 800x1000).
++        vi.spyOn(box, "getBoundingClientRect").mockReturnValue(
++            rect(0, 0, 400, 800),
++        );
++        vi.spyOn(img, "getBoundingClientRect").mockReturnValue(
++            rect(-100, -200, 800, 1600),
++        );
++        img.style.translate = "-100px -200px";
++        img.style.scale = "2";
++        box.append(img);
++        viewer.append(box);
++        app.append(tileButton, viewer);
++        document.body.append(app);
++
++        const calls: { frames: Keyframe[]; opts: KeyframeAnimationOptions }[] =
++            [];
++        box.animate = vi.fn(
++            (frames: Keyframe[], opts: KeyframeAnimationOptions) => {
++                calls.push({ frames, opts });
++                return {
++                    finished: Promise.resolve(),
++                    cancel: () => {},
++                } as unknown as Animation;
++            },
++        ) as typeof box.animate;
++
++        const done = vi.fn();
++        viewerLeave(viewer, done);
++        await Promise.resolve();
++        await Promise.resolve();
++
++        expect(calls).toHaveLength(1);
++        expect(calls[0].frames[0]).toEqual({
++            left: "-100px",
++            top: "100px",
++            width: "800px",
++            height: "1000px",
++        });
++        expect(calls[0].frames[1]).toEqual({
++            left: "10px",
++            top: "20px",
++            width: "100px",
++            height: "100px",
++        });
++        // Without fill forwards the box snaps back to the pinned
++        // zoomed rect for a frame before removal.
++        expect(calls[0].opts.fill).toBe("forwards");
++        expect(done).toHaveBeenCalled();
++    });
++});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..181028f
+index 0000000..d045cb5
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,358 @@
+@@ -0,0 +1,371 @@
 +import { openingSample } from "@/opening-sample";
 +
 +// Shared-element open/close for the fullscreen viewer, driven by
@@ -1969,9 +2229,13 @@ index 0000000..181028f
 +    state.destImg = img;
 +    state.box = box;
 +
++    // fill forwards holds the end rect until cleanup/removal,
++    // so closing from a zoomed state cannot snap back to the
++    // pinned start rect.
 +    const flight = box.animate(boxKeyframes(startRect, finalRect), {
 +        duration,
 +        easing,
++        fill: "forwards",
 +    });
 +    state.animations.push(flight);
 +    void flight.finished.then(finish, finish);
@@ -2035,6 +2299,7 @@ index 0000000..181028f
 +    const flight = box.animate(boxKeyframes(startRect, targetRect), {
 +        duration,
 +        easing,
++        fill: "forwards",
 +    });
 +    state.animations.push(flight);
 +    const finish = () => {
@@ -2042,6 +2307,14 @@ index 0000000..181028f
 +        done();
 +    };
 +    void flight.finished.then(finish, finish);
++}
++
++// Grab during enter travel: cancel the flight so the gesture
++// takes over from the settled layout. Cancelling rejects
++// flight.finished, which runs the enter finish/done path.
++export function cancelViewerEnter(el: Element) {
++    cleanupFlip(el);
++    releaseSample();
 +}
 +
 +export function viewerEnterCancelled(el: Element) {
@@ -2054,10 +2327,10 @@ index 0000000..181028f
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..3854230
+index 0000000..780b7c3
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,492 @@
+@@ -0,0 +1,524 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
@@ -2549,13 +2822,45 @@ index 0000000..3854230
 +        await sleep(450);
 +        expect(onTap).not.toHaveBeenCalled();
 +    });
++
++    it("keyboard zoomBy, panBy and resetZoom drive the model", async () => {
++        gestures.zoomBy(2);
++        await sleep(700);
++        expect(gestures.getScale()).toBeCloseTo(2, 1);
++        const before = img.style.translate;
++        gestures.panBy(-50, 0);
++        await sleep(700);
++        expect(img.style.translate).not.toBe(before);
++        gestures.resetZoom();
++        await sleep(700);
++        expect(gestures.getScale()).toBeCloseTo(1, 1);
++    });
++
++    it("grab during entry travel calls onGrab and still starts the gesture", () => {
++        gestures.dispose();
++        const onGrab = vi.fn();
++        gestures = createZoomGestures({
++            el: img,
++            enabled: () => true,
++            isBusy: () => false,
++            isEntering: () => true,
++            onGrab,
++            onTap,
++            onDismissCommit,
++            chrome: () => ({ scrim, bar }),
++        });
++        fire("pointerdown", 1, 200, 300);
++        expect(onGrab).toHaveBeenCalledTimes(1);
++        expect(viewer.classList.contains("viewer-gesturing")).toBe(true);
++        fire("pointerup", 1, 200, 300);
++    });
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..30a5094
+index 0000000..37bc3d3
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,1737 @@
+@@ -0,0 +1,1845 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -2601,6 +2906,11 @@ index 0000000..30a5094
 +    el: HTMLImageElement;
 +    enabled: () => boolean;
 +    isBusy: () => boolean;
++    // Entry travel is interruptible: a grab during enter cancels
++    // the shared-element flight and takes over (swipe-down dismiss
++    // included). Wheel/double-click still wait for enter to settle.
++    isEntering?: () => boolean;
++    onGrab?: () => void;
 +    onTap?: (x: number, pointerType: string) => void;
 +    onDismissCommit?: () => void;
 +    chrome?: () => {
@@ -2609,10 +2919,17 @@ index 0000000..30a5094
 +    };
 +};
 +
++export const KEYBOARD_ZOOM_FACTOR = 1.25;
++export const KEYBOARD_PAN_STEP_PX = 50;
++
 +export type ZoomGestures = {
++    isActive: () => boolean;
 +    dispose: () => void;
 +    reset: () => void;
 +    getScale: () => number;
++    zoomBy: (factor: number) => void;
++    resetZoom: () => void;
++    panBy: (dx: number, dy: number) => void;
 +};
 +
 +type Model = { x: number; y: number; s: number };
@@ -2889,6 +3206,10 @@ index 0000000..30a5094
 +    let model: Model = { x: 0, y: 0, s: 1 };
 +    let animations: Animation[] = [];
 +    let activeCurves: { x: Curve; y: Curve; s: Curve } | null = null;
++    // Destination of a running settle, so keyboard zoom/pan and
++    // getScale compound off the target, not the presentation value.
++    let targetModel: Model | null = null;
++    let suppressTapAfterEntryGrab = false;
 +
 +    const pointers = new Map<number, { x: number; y: number; pointerType: string }>();
 +    const panTracker = new VelocityTracker();
@@ -3147,6 +3468,7 @@ index 0000000..30a5094
 +        }
 +        animations = [];
 +        activeCurves = null;
++        targetModel = null;
 +    }
 +
 +    // Catch a running settle/coast at its presentation value.
@@ -3195,9 +3517,11 @@ index 0000000..30a5094
 +            y: curveEnd(curves.y),
 +            s: curveEnd(curves.s),
 +        };
++        targetModel = endModel;
 +        const finalize = () => {
 +            animations = [];
 +            activeCurves = null;
++            targetModel = null;
 +            model = endModel;
 +            render();
 +            maybeReleasePromotion();
@@ -3295,6 +3619,7 @@ index 0000000..30a5094
 +        }
 +        const from = { ...model };
 +        if (sameModel(from, target)) {
++            maybeReleasePromotion();
 +            onDone();
 +            return;
 +        }
@@ -3639,7 +3964,7 @@ index 0000000..30a5094
 +    }
 +
 +    function toggleZoomAt(point: Point, pointerType: string, now: number) {
-+        if (!geom || !opts.enabled() || opts.isBusy()) {
++        if (!geom || !opts.enabled() || opts.isBusy() || opts.isEntering?.()) {
 +            return;
 +        }
 +        lastToggleAt = now;
@@ -3686,6 +4011,12 @@ index 0000000..30a5094
 +        now: number,
 +    ) {
 +        lastTapUp = { t: now, x: e.clientX, y: e.clientY };
++        if (suppressTapAfterEntryGrab) {
++            // The tap only stopped the entry travel; it must not
++            // also navigate.
++            suppressTapAfterEntryGrab = false;
++            return;
++        }
 +        if (e.pointerType === "mouse") {
 +            return;
 +        }
@@ -3709,6 +4040,16 @@ index 0000000..30a5094
 +    function onPointerDown(e: PointerEvent) {
 +        if (opts.isBusy()) {
 +            return;
++        }
++        if (
++            pointers.size === 0 &&
++            e.isPrimary &&
++            e.button === 0 &&
++            opts.enabled() &&
++            opts.isEntering?.()
++        ) {
++            suppressTapAfterEntryGrab = true;
++            opts.onGrab?.();
 +        }
 +        const now = eventTime(e);
 +        let caught = false;
@@ -3991,6 +4332,15 @@ index 0000000..30a5094
 +    }
 +
 +    function handlePointerEnd(e: PointerEvent, ended: boolean) {
++        if (opts.isBusy()) {
++            // Leave started mid-drag: abandon the gesture so it
++            // cannot write over the leave flight or leak a
++            // dismiss suppression into the next viewer.
++            pointers.clear();
++            gesture = null;
++            maybeReleasePromotion();
++            return;
++        }
 +        if (!pointers.has(e.pointerId) || !gesture) {
 +            return;
 +        }
@@ -4123,7 +4473,7 @@ index 0000000..30a5094
 +        if (performance.now() - lastToggleAt < 400) {
 +            return;
 +        }
-+        if (!opts.enabled() || opts.isBusy()) {
++        if (!opts.enabled() || opts.isBusy() || opts.isEntering?.() || pointers.size > 0) {
 +            return;
 +        }
 +        if (!geom) {
@@ -4139,7 +4489,7 @@ index 0000000..30a5094
 +    let wheelSettleTimer: ReturnType<typeof setTimeout> | null = null;
 +
 +    function onWheel(e: WheelEvent) {
-+        if (!opts.enabled() || opts.isBusy() || (!e.ctrlKey && !e.metaKey)) {
++        if (!opts.enabled() || opts.isBusy() || opts.isEntering?.() || (!e.ctrlKey && !e.metaKey)) {
 +            return;
 +        }
 +        e.preventDefault();
@@ -4289,7 +4639,70 @@ index 0000000..30a5094
 +            el.style.opacity = "";
 +        },
 +        getScale() {
-+            return model.s;
++            return targetModel?.s ?? model.s;
++        },
++        isActive() {
++            return pointers.size > 0;
++        },
++        zoomBy(factor: number) {
++            if (!opts.enabled() || opts.isBusy() || opts.isEntering?.() || pointers.size > 0) {
++                return;
++            }
++            geom ??= measure();
++            if (!geom) {
++                return;
++            }
++            const g = geom;
++            const base = targetModel ?? model;
++            catchFlight(performance.now());
++            beginPromotion();
++            const center = { x: g.stageW / 2, y: g.stageH / 2 };
++            const scale = Math.min(
++                maxScale(g),
++                Math.max(1, base.s * factor),
++            );
++            settleTo(
++                restingTransform(
++                    g,
++                    transformKeepingPoint(g, base, center, center, scale),
++                ),
++            );
++        },
++        resetZoom() {
++            if (!opts.enabled() || opts.isBusy() || opts.isEntering?.() || pointers.size > 0) {
++                return;
++            }
++            geom ??= measure();
++            if (!geom) {
++                return;
++            }
++            catchFlight(performance.now());
++            beginPromotion();
++            settleTo(restingTransform(geom, { x: 0, y: 0, s: 1 }));
++        },
++        panBy(dx: number, dy: number) {
++            if (
++                !opts.enabled() ||
++                opts.isBusy() ||
++                opts.isEntering?.() ||
++                !isZoomed(targetModel ?? model)
++            ) {
++                return;
++            }
++            geom ??= measure();
++            if (!geom) {
++                return;
++            }
++            const base = targetModel ?? model;
++            catchFlight(performance.now());
++            beginPromotion();
++            settleTo(
++                restingTransform(geom, {
++                    ...base,
++                    x: base.x + dx,
++                    y: base.y + dy,
++                }),
++            );
 +        },
 +    };
 +}
