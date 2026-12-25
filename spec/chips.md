@@ -48,7 +48,10 @@ tags render. One chip component is used everywhere.
   standard spatial default spring, damping ratio 0.9,
   stiffness 700. The shipped check-toggle animation is
   broken and MUST be fixed with a regression gate, verified
-  on staging. Neighbours MUST NOT snap.
+  on staging. Neighbours MUST NOT snap. FLIP applies to
+  toggle reflow of existing chips only: a newly added chip
+  MUST appear instantly, with no add animation (the upstream
+  jiggle animation is removed).
 - Reduced motion: chip FLIP MUST be off. Ripple follows
   upstream and is unchanged (see theme.md).
 
@@ -67,6 +70,5 @@ tags render. One chip component is used everywhere.
 - Semantic colours present in every scheme, light and dark.
 - Menu groups, vocabulary, and icons match the phase 2
   delta once it lands; the word "blacklist" appears nowhere.
-Maintainer 2026-12-24: no animation when a new tag chip is
-added. FLIP applies to toggle reflow of existing chips only,
-new chip appears instantly.
+- Add a chip: it appears instantly, no jiggle or other add
+  animation.

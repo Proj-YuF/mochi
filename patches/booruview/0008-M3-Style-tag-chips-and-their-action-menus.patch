@@ -1,20 +1,21 @@
-From 09cf3e14538fe4c6e1870847e5c2b6cded0dc0e0 Mon Sep 17 00:00:00 2001
+From 7b27ab1ce3145dd716465252f2420f3cf765a536 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH 08/20] [M3] Style tag chips and their action menus
 
 Retain grouped actions and semantic colors while removing chip reflow
-animation.
+animation. New chips appear without the upstream jiggle animation;
+the jiggle prop stays accepted for upstream callers.
 
 Assisted-By: OpenAI, Meta, Xiaomi
 ---
  client/src/components/DropdownMenu.vue        | 177 +++++++++--
- client/src/components/tag-chip/Chip.vue       | 148 +++++----
+ client/src/components/tag-chip/Chip.vue       | 180 ++++++-----
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
  .../components/tag-chip/ChipMenuOptions.vue   | 283 +++++++++++-------
  client/src/main.test.ts                       |   2 +
  client/src/main.ts                            |   1 +
- 6 files changed, 435 insertions(+), 177 deletions(-)
+ 6 files changed, 434 insertions(+), 210 deletions(-)
 
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
 index 1224ed8..2b2294b 100644
@@ -245,10 +246,13 @@ index 1224ed8..2b2294b 100644
  }
  </style>
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..c88a5bf 100644
+index 5929345..e4e9bf0 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
-@@ -3,9 +3,6 @@ import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
+@@ -1,25 +1,21 @@
+ <script setup lang="ts">
+-import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
++import { computed, toValue, useTemplateRef } from "vue";
  import { useRouter } from "vue-router";
  import store from "@/store";
  import type { ChipActions } from "@/types";
@@ -258,15 +262,45 @@ index 5929345..c88a5bf 100644
  
  const {
      tag,
-@@ -29,6 +26,7 @@ const isFavorited = computed(
+     actions = {},
+-    jiggle = false,
+     showHeart = true,
+ } = defineProps<{
++    // Accepted for upstream callers; new chips do not animate.
+     jiggle?: boolean;
+     showHeart?: boolean;
+     tag: TagChip;
+     actions?: ChipActions;
+ }>();
+ 
+-const hasJiggled = ref(false);
+ const chipRef = useTemplateRef("chip");
+ 
+ const favTags = store.favoriteTags();
+@@ -29,8 +25,8 @@ const isFavorited = computed(
  
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
 +    selected: tag.style === "checkmark",
      strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
-     jiggle: jiggle && !hasJiggled.value,
+-    jiggle: jiggle && !hasJiggled.value,
  }));
-@@ -88,17 +86,37 @@ onMounted(() => {
+ 
+ const router = useRouter();
+@@ -75,30 +71,40 @@ function onClickLink(e: MouseEvent) {
+         e.preventDefault();
+     }
+ }
+-
+-onMounted(() => {
+-    if (jiggle) {
+-        // Prevents the jiggle animation from playing when the sidebar
+-        // is opened (display:none triggers animations)
+-        setTimeout(() => {
+-            hasJiggled.value = true;
+-        }, 1000);
+-    }
+-});
  </script>
  
  <template>
@@ -313,7 +347,7 @@ index 5929345..c88a5bf 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,35 +126,90 @@ onMounted(() => {
+@@ -108,87 +114,95 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -332,21 +366,43 @@ index 5929345..c88a5bf 100644
 -    color: #fff;
 -    text-shadow: 0 0 2px black;
 -    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
-+
+ 
+-    .warning {
+-        color: #f44;
+-    }
+-}
 +    // A collapsed icons span takes no gap before the label; the
 +    // deprecated warning keeps its spacing from the margin.
 +    &:has(> .icons:empty) {
 +        --gap-horizontal: 0px;
-+
+ 
+-.icons:not(:empty) {
+-    display: inline-flex;
+-    justify-content: center;
+-    align-items: center;
+-    gap: 4px;
+-    position: relative;
+-    vertical-align: middle;
+-}
+-
+-.strikethrough {
+-    filter: brightness(0.85);
+-    text-decoration: line-through;
+-}
 +        .warning {
 +            margin-inline-start: var(--md-sys-space-100);
 +        }
 +    }
-+
+ 
+-@keyframes jiggle-anim {
+-    0% {
+-        transform: scale(0.9);
 +    &.selected {
 +        @include md-chip-selected;
-+    }
-+
+     }
+ 
+-    33% {
+-        transform: scale(1.1);
 +    // Semantic tag types carry their harmonized type color on
 +    // the label and outline until selected, when the type's
 +    // container pair takes over. Excluded semantic chips dim
@@ -363,89 +419,84 @@ index 5929345..c88a5bf 100644
 +                filter: brightness(0.85);
 +            }
 +        }
-+    }
-+
+     }
+ 
+-    66% {
+-        transform: scale(0.95);
 +    &:active {
 +        @include md-chip-pressed;
-+    }
-+
+     }
+ 
+-    100% {
+-        transform: scale(1);
 +    &:has(> .icons:not(:empty)) {
 +        @include md-chip-with-leading-icon;
-+    }
-+
+     }
+-}
+ 
+-.jiggle {
+-    animation: 300ms linear 0s jiggle-anim;
+-}
 +    &:is(:disabled, .disabled, [aria-disabled="true"]) {
 +        @include md-chip-disabled;
-+
+ 
+-.fav-heart {
+-    font-size: 0.8em;
+-}
 +        &.selected {
 +            @include md-chip-disabled-selected;
 +        }
 +    }
  
-     .warning {
--        color: #f44;
+-.tag-deprecated,
+-.tag-tag {
+-    background-color: #303030;
+-    color: hsl(208, 56%, 75%);
++    .warning {
 +        color: var(--md-sys-color-error);
-     }
++    }
  }
  
--.icons:not(:empty) {
+-.tag-artist {
+-    background-color: #7b1414;
+-}
 +.icons {
 +    color: var(--leading-icon-color);
 +    font-size: var(--leading-icon-size);
-     display: inline-flex;
-     justify-content: center;
-     align-items: center;
--    gap: 4px;
++    display: inline-flex;
++    justify-content: center;
++    align-items: center;
 +    gap: var(--md-sys-space-50);
-     position: relative;
-     vertical-align: middle;
++    position: relative;
++    vertical-align: middle;
 +    flex: none;
 +    overflow: hidden;
-+
+ 
+-.tag-copyright {
+-    background-color: #721d72;
+-}
 +    // With no icon the span holds only v-if comments: collapse
 +    // it, or as a flex item it still takes the chip's gap and
 +    // pushes the label off-centre.
 +    width: 0;
-+
+ 
+-.tag-character {
+-    background-color: #126112;
 +    &:not(:empty) {
 +        width: auto;
 +    }
  }
  
- .strikethrough {
--    filter: brightness(0.85);
-     text-decoration: line-through;
- }
- 
-@@ -164,31 +237,6 @@ onMounted(() => {
- 
- .fav-heart {
-     font-size: 0.8em;
--}
--
--.tag-deprecated,
--.tag-tag {
--    background-color: #303030;
--    color: hsl(208, 56%, 75%);
--}
--
--.tag-artist {
--    background-color: #7b1414;
--}
--
--.tag-copyright {
--    background-color: #721d72;
--}
--
--.tag-character {
--    background-color: #126112;
--}
--
 -.tag-metadata {
 -    background-color: #7a5602;
--}
--
++.strikethrough {
++    text-decoration: line-through;
+ }
+ 
 -.tag-unknown {
 -    background-color: #44527d;
++.fav-heart {
++    font-size: 0.8em;
 +    color: var(--md-sys-color-tertiary);
  }
  </style>
