@@ -63,3 +63,6 @@ panel styling; panels split per domain (see panels.md).
 Drawer width (maintainer, 2026-12-24): viewport minus 64px,
 max width 420dp, whichever is smaller. Deliberate deviation
 from M3 fixed 360dp navigation drawer.
+Superseded same day: expanded navigation rail, 220 to 360dp,
+M3 Expressive replacement for navigation drawer. Drawer
+viewport-minus-64 max-420 ruling withdrawn.
