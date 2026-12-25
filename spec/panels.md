@@ -55,3 +55,6 @@ M3 list component. Shipped panels do not deliver this.
 Maintainer clarification: shipped switches and list items do
 not match the Material 3 specification. Phase 2 MUST bring
 both to spec, gb list and switch styles, not approximations.
+Defect logged 2026-12-24 staging: import/export buttons
+overlap their text fields. Acceptance: button and field sit
+side by side, no overlap, M3 text field and button geometry.

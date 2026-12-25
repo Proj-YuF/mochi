@@ -50,3 +50,6 @@ accessibility improvements retained.
   colours included.
 - Full-screen search opt-in syncs and closes after every
   suggestion without submitting.
+Defect logged 2026-12-24 staging: filter tag button overlaps
+search field edge. Acceptance: contained search bar, tags
+button overlaid trailing cleanly, no clipping or overlap.
