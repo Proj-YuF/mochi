@@ -1,4 +1,4 @@
-From 80056ee841a09c9b1cade7e6cd1ad9ad4e478b7a Mon Sep 17 00:00:00 2001
+From 27545d308f914d94aa2d0db800b40b9721946ce6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
 Subject: [PATCH 10/20] [M3] Add theme settings controls
@@ -8,8 +8,8 @@ Expose presets, modes, styles and the freeform hue picker in settings.
 Assisted-By: OpenAI
 ---
  .../components/sidebar/footer/SettingsTab.vue | 611 +++++++------
- .../sidebar/footer/ThemeSettings.vue          | 800 ++++++++++++++++++
- 2 files changed, 1161 insertions(+), 250 deletions(-)
+ .../sidebar/footer/ThemeSettings.vue          | 823 ++++++++++++++++++
+ 2 files changed, 1184 insertions(+), 250 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
 
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
@@ -752,10 +752,10 @@ index aa72f03..d22aa90 100644
  </style>
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
 new file mode 100644
-index 0000000..ca788dd
+index 0000000..8a8ccdf
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,823 @@
 +<script setup lang="ts">
 +import {
 +    computed,
@@ -765,6 +765,7 @@ index 0000000..ca788dd
 +    ref,
 +    useTemplateRef,
 +} from "vue";
++import { useDialogBackDismiss, useDialogOpenState } from "@/back-dismiss";
 +import {
 +    ALL_PRESETS,
 +    isSingleStyleSeed,
@@ -1074,6 +1075,11 @@ index 0000000..ca788dd
 +// Style picker dialog.
 +
 +const styleDialog = useTemplateRef<MdDialogElement>("styleDialog");
++const styleOpen = useDialogOpenState();
++useDialogBackDismiss(
++    () => styleOpen.open.value,
++    () => void styleDialog.value?.close(),
++);
 +
 +const styleDialogTitle = computed(
 +    () =>
@@ -1124,6 +1130,14 @@ index 0000000..ca788dd
 +// seed.
 +
 +const freeformDialog = useTemplateRef<MdDialogElement>("freeformDialog");
++const freeformOpen = useDialogOpenState();
++useDialogBackDismiss(
++    () => freeformOpen.open.value,
++    () => {
++        restoreFreeformSnapshot();
++        void freeformDialog.value?.close();
++    },
++);
 +
 +const hue = ref(180);
 +const spectrum = ref<string[]>([]);
@@ -1411,7 +1425,11 @@ index 0000000..ca788dd
 +            </div>
 +        </div>
 +
-+        <md-dialog ref="styleDialog">
++        <md-dialog
++            ref="styleDialog"
++            @open="styleOpen.onOpen"
++            @closed="styleOpen.onClosed"
++        >
 +            <span slot="headline">{{ styleDialogTitle }}</span>
 +            <div
 +                slot="content"
@@ -1469,7 +1487,12 @@ index 0000000..ca788dd
 +            </div>
 +        </md-dialog>
 +
-+        <md-dialog ref="freeformDialog" @cancel="onFreeformCancel">
++        <md-dialog
++            ref="freeformDialog"
++            @open="freeformOpen.onOpen"
++            @closed="freeformOpen.onClosed"
++            @cancel="onFreeformCancel"
++        >
 +            <span slot="headline">Freeform colour picker</span>
 +            <div slot="content" class="theme-freeform-body">
 +                <div class="hue-slider">

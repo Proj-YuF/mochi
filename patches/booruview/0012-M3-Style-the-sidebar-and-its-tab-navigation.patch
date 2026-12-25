@@ -1,4 +1,4 @@
-From ecb276be7bf43486bfe4839b4b64f1c2a14f8ed8 Mon Sep 17 00:00:00 2001
+From 7f6fdac21549d49d681d7ffe42447005d2838e21 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH 12/20] Style the sidebar and its tab navigation
@@ -8,20 +8,20 @@ the Material surfaces.
 
 Assisted-By: OpenAI, Xiaomi
 ---
- client/src/components/sidebar/Sidebar.vue     | 297 +++++++++++----
+ client/src/components/sidebar/Sidebar.vue     | 304 ++++++++++++----
  .../sidebar/footer/SidebarFooter.vue          | 343 +++++++++++++++---
  .../components/sidebar/main/SidebarMain.vue   | 149 ++++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 5 files changed, 699 insertions(+), 163 deletions(-)
+ 5 files changed, 706 insertions(+), 163 deletions(-)
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..882988a 100644
+index 3a9be0f..c0b7dc1 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,10 +1,48 @@
+@@ -1,10 +1,55 @@
  <script setup lang="ts">
 +import { computed, nextTick } from "vue";
 +import { useRoute, useRouter } from "vue-router";
@@ -29,6 +29,8 @@ index 3a9be0f..882988a 100644
 +import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
 +import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
 +import "@/material-web/labs/gb/styles/icon/md-gb-icon";
++import { useBackDismiss } from "@/back-dismiss";
++import { useIsMobile } from "@/composable";
  import store from "@/store";
 -import IconHeart from "~icons/bi/heart";
 -import IconList from "~icons/bi/list";
@@ -58,6 +60,11 @@ index 3a9be0f..882988a 100644
 +    store.saveSettings();
 +}
 +
++// Back closes the mobile drawer instead of navigating away. The
++// desktop sidebar is not an overlay, so it gets no entry.
++const isMobile = useIsMobile();
++useBackDismiss(() => !store.settings.sidebarClosed && isMobile(), closeSidebar);
++
 +function goSearch() {
 +    void router.push(store.lastSearchRoute || { name: "landing" });
 +}
@@ -73,7 +80,7 @@ index 3a9be0f..882988a 100644
  </script>
  
  <template>
-@@ -13,44 +51,69 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -13,44 +58,69 @@ import SidebarMain from "./main/SidebarMain.vue";
          :class="{ closed: store.settings.sidebarClosed }"
      >
          <div class="buttons">
@@ -173,7 +180,7 @@ index 3a9be0f..882988a 100644
              <SidebarMain />
              <SidebarFooter />
          </div>
-@@ -58,44 +121,112 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -58,44 +128,112 @@ import SidebarMain from "./main/SidebarMain.vue";
  </template>
  
  <style lang="scss" scoped>
@@ -244,8 +251,10 @@ index 3a9be0f..882988a 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
-+
-+    @media (max-width: $mobile-width) {
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
 +        position: fixed;
 +        top: 0;
 +        bottom: 0;
@@ -274,10 +283,8 @@ index 3a9be0f..882988a 100644
 +
 +.sidebar-scrim {
 +    display: none;
- 
-     @media (max-width: $mobile-width) {
--        .sidebar-open & {
--            width: 100%;
++
++    @media (max-width: $mobile-width) {
 +        display: block;
 +        position: fixed;
 +        inset: 0;
@@ -301,7 +308,7 @@ index 3a9be0f..882988a 100644
          }
      }
  }
-@@ -103,58 +234,72 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +241,72 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {

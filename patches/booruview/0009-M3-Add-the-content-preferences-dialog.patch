@@ -1,4 +1,4 @@
-From f49e65699835bf1cb11989bc1b35a3775b86b267 Mon Sep 17 00:00:00 2001
+From a642016282aa0ab38705b68de7efe53a1fb0109d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:12 -0500
 Subject: [PATCH 09/20] [M3] Add the content preferences dialog
@@ -8,9 +8,9 @@ information dialogs.
 
 Assisted-By: OpenAI, Meta
 ---
- .../components/sidebar/footer/Blacklist.vue   | 124 ++-----
- .../sidebar/footer/ContentPreferences.vue     | 307 ++++++++++++++++++
- 2 files changed, 326 insertions(+), 105 deletions(-)
+ .../components/sidebar/footer/Blacklist.vue   | 124 +------
+ .../sidebar/footer/ContentPreferences.vue     | 344 ++++++++++++++++++
+ 2 files changed, 363 insertions(+), 105 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ContentPreferences.vue
 
 diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
@@ -174,12 +174,13 @@ index be54d3b..3005c2d 100644
      display: flex;
 diff --git a/client/src/components/sidebar/footer/ContentPreferences.vue b/client/src/components/sidebar/footer/ContentPreferences.vue
 new file mode 100644
-index 0000000..59b9725
+index 0000000..6e72662
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ContentPreferences.vue
-@@ -0,0 +1,307 @@
+@@ -0,0 +1,344 @@
 +<script setup lang="ts">
 +import { ref, useTemplateRef } from "vue";
++import { useDialogBackDismiss, useDialogOpenState } from "@/back-dismiss";
 +import { contentRatings } from "@/blacklist";
 +import { controversialExclusions } from "@/content-policy";
 +import "@/material-web/dialog/dialog";
@@ -211,23 +212,46 @@ index 0000000..59b9725
 +    explicit: "Explicit",
 +};
 +
++// Back dismisses these dialogs: natively where close watchers
++// exist, through a history entry where they do not.
++const parentOpen = useDialogOpenState();
++const confirmationOpen = useDialogOpenState();
++const informationOpen = useDialogOpenState();
++useDialogBackDismiss(
++    () => parentOpen.open.value,
++    () => void parentDialog.value?.close(),
++);
++useDialogBackDismiss(
++    () => confirmationOpen.open.value,
++    () => void confirmationDialog.value?.close(),
++);
++useDialogBackDismiss(
++    () => informationOpen.open.value,
++    () => void informationDialog.value?.close(),
++);
++
 +const draftRating = ref<Rating>("general");
 +const draftControversial = ref(true);
 +const additionalOpen = ref(false);
 +const saveError = ref(false);
 +
-+// Material dialogs emit the same cancel event for Escape and the scrim.
-+// Only Escape dismisses these dialogs.
-+let escapePressed = false;
-+function onDialogKeydown(event: KeyboardEvent) {
-+    if (event.key !== "Escape") return;
-+    escapePressed = true;
-+    setTimeout(() => { escapePressed = false; }, 0);
++// Material dialogs emit the same cancel event for Escape, the
++// scrim, and the Android/browser back gesture (close watcher).
++// Escape and back dismiss these dialogs; the scrim does not. A
++// scrim click lands on the dialog host itself and immediately
++// precedes its cancel event, so it is the one to block.
++let scrimClicked = false;
++function onDialogClick(event: MouseEvent) {
++    if (event.target !== event.currentTarget) return;
++    scrimClicked = true;
++    setTimeout(() => {
++        scrimClicked = false;
++    }, 0);
 +}
 +
 +function onDialogCancel(event: Event) {
-+    if (!escapePressed) event.preventDefault();
-+    escapePressed = false;
++    if (scrimClicked) event.preventDefault();
++    scrimClicked = false;
 +}
 +
 +function open() {
@@ -301,7 +325,9 @@ index 0000000..59b9725
 +
 +    <md-dialog
 +        ref="parentDialog"
-+        @keydown="onDialogKeydown"
++        @open="parentOpen.onOpen"
++        @closed="parentOpen.onClosed"
++        @click="onDialogClick"
 +        @cancel="onDialogCancel"
 +    >
 +        <span slot="headline" class="headline-row">
@@ -397,7 +423,9 @@ index 0000000..59b9725
 +
 +    <md-dialog
 +        ref="confirmationDialog"
-+        @keydown="onDialogKeydown"
++        @open="confirmationOpen.onOpen"
++        @closed="confirmationOpen.onClosed"
++        @click="onDialogClick"
 +        @cancel="onDialogCancel"
 +    >
 +        <span slot="headline">Disable controversial content exclusions?</span>
@@ -424,7 +452,16 @@ index 0000000..59b9725
 +        </div>
 +    </md-dialog>
 +
-+    <md-dialog ref="informationDialog" @closed="onInformationClosed">
++    <md-dialog
++        ref="informationDialog"
++        @open="informationOpen.onOpen"
++        @closed="
++            informationOpen.onClosed();
++            onInformationClosed();
++        "
++        @click="onDialogClick"
++        @cancel="onDialogCancel"
++    >
 +        <span slot="headline">About content preferences</span>
 +        <div slot="content" class="preferences-content">
 +            <p>

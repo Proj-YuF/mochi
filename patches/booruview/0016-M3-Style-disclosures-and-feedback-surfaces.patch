@@ -1,4 +1,4 @@
-From e98ccf58a7827b391987a03d72f47f15d75f2631 Mon Sep 17 00:00:00 2001
+From ded25a607872d34908bd6cf062002bfadb23166e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH 16/20] [M3] Style disclosures and feedback surfaces
@@ -8,10 +8,10 @@ snackbar styles.
 
 Assisted-By: OpenAI
 ---
- client/src/components/Collapsable.vue   | 153 ++++++++++++++++--
- client/src/components/FeedbackModal.vue | 206 +++++++++++++-----------
+ client/src/components/Collapsable.vue   | 153 +++++++++++++++--
+ client/src/components/FeedbackModal.vue | 211 +++++++++++++-----------
  client/src/components/Toast.vue         |  17 +-
- 3 files changed, 254 insertions(+), 122 deletions(-)
+ 3 files changed, 259 insertions(+), 122 deletions(-)
 
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
 index d4dbf21..b1fa42b 100644
@@ -195,13 +195,14 @@ index d4dbf21..b1fa42b 100644
 +}
 +</style>
 diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
-index 9f48d7d..1a54002 100644
+index 9f48d7d..f3ce30b 100644
 --- a/client/src/components/FeedbackModal.vue
 +++ b/client/src/components/FeedbackModal.vue
-@@ -1,17 +1,21 @@
+@@ -1,17 +1,26 @@
  <script setup lang="ts">
 -import { ref } from "vue";
 +import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import { useDialogBackDismiss } from "@/back-dismiss";
  import { DISCORD_LINK } from "@/config";
  import store from "@/store";
 -import IconEmojiFrown from "~icons/bi/emoji-frown";
@@ -226,10 +227,14 @@ index 9f48d7d..1a54002 100644
 +});
 +
 +onUnmounted(() => opener?.focus());
++
++// Mounted open; back dismisses where close watchers do not.
++useDialogBackDismiss(() => true, onClose, true);
++
  const submitting = ref(false);
  const submitted = ref(false);
  
-@@ -44,6 +48,8 @@ async function onSubmit() {
+@@ -44,6 +53,8 @@ async function onSubmit() {
          }
  
          submitted.value = true;
@@ -238,7 +243,7 @@ index 9f48d7d..1a54002 100644
          store.feedbackFormHappiness = null;
          store.feedbackFormText = "";
      } catch (e) {
-@@ -58,27 +64,36 @@ async function onSubmit() {
+@@ -58,27 +69,36 @@ async function onSubmit() {
  }
  
  function onClose() {
@@ -290,7 +295,7 @@ index 9f48d7d..1a54002 100644
                      <p>
                          I read everyone's feedback. It really helps me to know
                          what I should focus on.
-@@ -94,59 +109,62 @@ function onClose() {
+@@ -94,59 +114,62 @@ function onClose() {
                      >
                          Close
                      </button>
@@ -381,7 +386,7 @@ index 9f48d7d..1a54002 100644
                                  required
                                  v-model="store.feedbackFormHappiness"
                          /></label>
-@@ -158,6 +176,7 @@ function onClose() {
+@@ -158,6 +181,7 @@ function onClose() {
                      <textarea
                          v-model="store.feedbackFormText"
                          class="text-input rounded input-block"
@@ -389,7 +394,7 @@ index 9f48d7d..1a54002 100644
                          maxlength="1000"
                          rows="4"
                          placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
-@@ -180,62 +199,40 @@ function onClose() {
+@@ -180,62 +204,40 @@ function onClose() {
                          Submit
                      </button>
                  </form>
@@ -468,7 +473,7 @@ index 9f48d7d..1a54002 100644
      padding: 0.5em;
      height: auto;
  }
-@@ -258,11 +255,16 @@ function onClose() {
+@@ -258,11 +260,16 @@ function onClose() {
      label {
          font-size: 2.2em;
          cursor: pointer;
@@ -487,7 +492,7 @@ index 9f48d7d..1a54002 100644
          }
  
          input {
-@@ -274,13 +276,29 @@ function onClose() {
+@@ -274,13 +281,29 @@ function onClose() {
          }
  
          .selected {

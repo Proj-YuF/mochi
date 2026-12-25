@@ -1,4 +1,4 @@
-From 7b27ab1ce3145dd716465252f2420f3cf765a536 Mon Sep 17 00:00:00 2001
+From acfce9999276e2bf6430d5d7af33f6c2e619fd21 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH 08/20] [M3] Style tag chips and their action menus
@@ -9,22 +9,517 @@ the jiggle prop stays accepted for upstream callers.
 
 Assisted-By: OpenAI, Meta, Xiaomi
 ---
- client/src/components/DropdownMenu.vue        | 177 +++++++++--
+ client/src/back-dismiss.test.ts               | 194 ++++++++++++
+ client/src/back-dismiss.ts                    | 284 ++++++++++++++++++
+ client/src/components/DropdownMenu.vue        | 185 ++++++++++--
  client/src/components/tag-chip/Chip.vue       | 180 ++++++-----
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
- .../components/tag-chip/ChipMenuOptions.vue   | 283 +++++++++++-------
+ .../components/tag-chip/ChipMenuOptions.vue   | 283 ++++++++++-------
  client/src/main.test.ts                       |   2 +
- client/src/main.ts                            |   1 +
- 6 files changed, 434 insertions(+), 210 deletions(-)
+ client/src/main.ts                            |   3 +
+ 8 files changed, 922 insertions(+), 210 deletions(-)
+ create mode 100644 client/src/back-dismiss.test.ts
+ create mode 100644 client/src/back-dismiss.ts
 
+diff --git a/client/src/back-dismiss.test.ts b/client/src/back-dismiss.test.ts
+new file mode 100644
+index 0000000..cbfba86
+--- /dev/null
++++ b/client/src/back-dismiss.test.ts
+@@ -0,0 +1,194 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++// Each test gets a fresh module: the dismissal stack is module
++// state mirroring the history entries this page pushed.
++const handlers: EventListener[] = [];
++async function freshModule() {
++    vi.resetModules();
++    const add = vi.spyOn(window, "addEventListener");
++    const mod = await import("./back-dismiss");
++    mod.initBackDismiss();
++    for (const [type, handler] of add.mock.calls) {
++        if (type === "popstate") {
++            handlers.push(handler as EventListener);
++        }
++    }
++    add.mockRestore();
++    return mod;
++}
++
++afterEach(() => {
++    for (const handler of handlers.splice(0)) {
++        window.removeEventListener("popstate", handler);
++    }
++    vi.restoreAllMocks();
++    vi.useRealTimers();
++});
++
++function popState(state: unknown) {
++    const event = new PopStateEvent("popstate", { state });
++    window.dispatchEvent(event);
++    return event;
++}
++
++describe("registerBackDismiss", () => {
++    let back: ReturnType<typeof vi.spyOn>;
++    let forward: ReturnType<typeof vi.spyOn>;
++
++    beforeEach(() => {
++        vi.useFakeTimers();
++        window.history.replaceState(null, "", "/");
++        back = vi.spyOn(window.history, "back").mockImplementation(() => {});
++        forward = vi
++            .spyOn(window.history, "forward")
++            .mockImplementation(() => {});
++    });
++
++    it("pushes one entry and back closes the surface", async () => {
++        const { registerBackDismiss, isBackDismissPopState } =
++            await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        expect(window.history.state?.mochiBackDismiss).toBeDefined();
++
++        const event = popState(null);
++        expect(close).toHaveBeenCalledTimes(1);
++        expect(isBackDismissPopState(event)).toBe(true);
++        expect(back).not.toHaveBeenCalled();
++    });
++
++    it("closing from the UI removes the entry, no dead press", async () => {
++        const { registerBackDismiss, isBackDismissPopState } =
++            await freshModule();
++        const close = vi.fn();
++        const handle = registerBackDismiss(close);
++        handle.release();
++        vi.runAllTimers();
++        expect(back).toHaveBeenCalledTimes(1);
++        expect(close).not.toHaveBeenCalled();
++
++        // The popstate from removing our own entry closes nothing
++        // and is consumed, so handlers underneath ignore it.
++        const event = popState(null);
++        expect(isBackDismissPopState(event)).toBe(true);
++        expect(close).not.toHaveBeenCalled();
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("back closes only the topmost of two stacked surfaces", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const closeDrawer = vi.fn();
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeDrawer);
++        const drawerState = window.history.state;
++        registerBackDismiss(closeMenu);
++
++        popState(drawerState);
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        expect(closeDrawer).not.toHaveBeenCalled();
++
++        popState(null);
++        expect(closeDrawer).toHaveBeenCalledTimes(1);
++    });
++
++    it("skips a dismissed entry below in the same back press", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const drawer = registerBackDismiss(vi.fn());
++        const drawerState = window.history.state;
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeMenu);
++        // Drawer closed from the UI while the menu was open: its
++        // entry is dead underneath the menu's.
++        drawer.release();
++        vi.runAllTimers();
++        expect(back).not.toHaveBeenCalled();
++
++        popState(drawerState);
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        // Landed on the dead drawer entry: keep going back.
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("does not undo a navigation made from inside the surface", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const handle = registerBackDismiss(vi.fn());
++        const menuState = window.history.state;
++        // Choosing a menu item navigates, then the menu closes.
++        window.history.pushState({ router: true }, "", "/search/1/x");
++        handle.release();
++        vi.runAllTimers();
++        expect(back).not.toHaveBeenCalled();
++
++        // Back onto the dead menu entry skips it in the same press.
++        popState(menuState);
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("forward into a dismissed entry skips over it", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        const menuState = window.history.state;
++        popState(null);
++        expect(close).toHaveBeenCalledTimes(1);
++
++        popState(menuState);
++        expect(close).toHaveBeenCalledTimes(1);
++        expect(forward).toHaveBeenCalledTimes(1);
++        expect(back).not.toHaveBeenCalled();
++    });
++
++    it("reopening before the removal traversal keeps the new surface", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const first = registerBackDismiss(vi.fn());
++        first.release();
++        const closeSecond = vi.fn();
++        registerBackDismiss(closeSecond);
++        vi.runAllTimers();
++        // Removal was cancelled by the new registration.
++        expect(back).not.toHaveBeenCalled();
++        popState(null);
++        expect(closeSecond).toHaveBeenCalledTimes(1);
++    });
++
++    it("back over a router entry keeps the drawer below live", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const closeDrawer = vi.fn();
++        registerBackDismiss(closeDrawer);
++        const drawerState = window.history.state;
++        // Viewer pushes its route entry over the drawer entry,
++        // then a menu opens in the viewer.
++        window.history.pushState({ router: true }, "", "/search/1/x");
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeMenu);
++
++        popState({ router: true });
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        expect(closeDrawer).not.toHaveBeenCalled();
++
++        // Back out of the viewer lands on the drawer entry; the
++        // drawer stays open for the next press.
++        popState(drawerState);
++        expect(closeDrawer).not.toHaveBeenCalled();
++        popState(null);
++        expect(closeDrawer).toHaveBeenCalledTimes(1);
++    });
++
++    it("a stale marker from a previous load does not eat the press", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        popState({
++            mochiBackDismiss: { id: 1, depth: 0, session: "old" },
++        });
++        expect(close).toHaveBeenCalledTimes(1);
++    });
++
++    it("a back press with nothing open is not consumed", async () => {
++        const { initBackDismiss, isBackDismissPopState } = await freshModule();
++        initBackDismiss();
++        const event = popState(null);
++        expect(isBackDismissPopState(event)).toBe(false);
++        expect(back).not.toHaveBeenCalled();
++    });
++});
+diff --git a/client/src/back-dismiss.ts b/client/src/back-dismiss.ts
+new file mode 100644
+index 0000000..8a0055a
+--- /dev/null
++++ b/client/src/back-dismiss.ts
+@@ -0,0 +1,284 @@
++import { onUnmounted, ref, watch } from "vue";
++
++// Browser/Android back dismisses the topmost open menu, dialog, or
++// drawer instead of navigating away. Each open surface pushes one
++// history entry for the current URL; back pops it and closes that
++// surface. Closing from the UI removes the entry again, so no dead
++// entries accumulate in the normal flow. Entries left behind by a
++// navigation from inside a surface are skipped in both directions.
++//
++// Native modal dialogs already dismiss on back where the browser
++// supports close watchers; useDialogBackDismiss only adds an entry
++// where it does not, so the two mechanisms never stack.
++
++type Entry = {
++    id: number;
++    close: () => void;
++    alive: boolean;
++    releaseTimer: ReturnType<typeof setTimeout> | null;
++};
++
++const entries: Entry[] = [];
++let current = -1;
++let nextId = 1;
++let consumed: PopStateEvent | null = null;
++let listening = false;
++// Traversals we started ourselves (removing an entry, skipping a
++// dead one). Their popstates are consumed, never a user back press
++// out of whatever is underneath, such as the viewer.
++let synthetic = 0;
++// Surfaces opened while a synthetic traversal is still queued.
++// Registering immediately would push over the entry being removed
++// and the queued traversal would then close the new surface.
++const queued: Entry[] = [];
++
++// Markers from a previous page load share depths with ours; the
++// session id tells them apart so back onto one still closes the
++// surface opened this load.
++const session = Math.random().toString(36).slice(2);
++
++type Marker = { id: number; depth: number; session: string };
++
++function markerOf(state: unknown): Marker | null {
++    if (typeof state !== "object" || state === null) {
++        return null;
++    }
++    const marker = (state as { mochiBackDismiss?: unknown }).mochiBackDismiss;
++    if (typeof marker !== "object" || marker === null) {
++        return null;
++    }
++    const { id, depth, session: markerSession } = marker as Partial<Marker>;
++    return typeof id === "number" &&
++        typeof depth === "number" &&
++        markerSession === session
++        ? { id, depth, session }
++        : null;
++}
++
++function traverse(direction: "back" | "forward") {
++    synthetic++;
++    window.history[direction]();
++}
++
++function flushQueued() {
++    while (queued.length > 0 && synthetic === 0) {
++        const entry = queued.shift()!;
++        if (entry.alive) {
++            pushEntry(entry);
++        }
++    }
++}
++
++function onPopState(event: PopStateEvent) {
++    consumed = null;
++    const depth = markerOf(event.state)?.depth ?? null;
++
++    if (synthetic > 0) {
++        synthetic--;
++        consumed = event;
++        if (depth !== null) {
++            current = depth;
++            if (entries[current] && !entries[current].alive) {
++                traverse("back");
++            }
++        } else if (current >= 0 && !entries[current]?.alive) {
++            current--;
++        }
++        flushQueued();
++        return;
++    }
++
++    if (depth !== null && depth > current) {
++        // Forward into a dismissed entry: skip over it so the
++        // route beyond stays reachable.
++        current = depth;
++        consumed = event;
++        traverse("forward");
++        return;
++    }
++
++    if (depth !== null && depth === current) {
++        // Back from an entry pushed over ours (a navigation from
++        // inside the surface) onto our entry. A dismissed surface
++        // is skipped; a live one stays open.
++        if (entries[current] && !entries[current].alive) {
++            consumed = event;
++            traverse("back");
++        }
++        return;
++    }
++
++    // Backwards. The destination may be a router entry between our
++    // entries (the viewer over the drawer), which has no marker;
++    // entries below it stay live for the next press.
++    const destination = depth ?? current - 1;
++    const leaving = entries.slice(destination + 1, current + 1);
++    current = destination;
++    const live = leaving.filter((entry) => entry.alive);
++    if (live.length > 0) {
++        consumed = event;
++    }
++    try {
++        // Multi-step jumps close every surface passed, topmost
++        // first.
++        for (const entry of live.reverse()) {
++            entry.alive = false;
++            entry.close();
++        }
++    } finally {
++        if (entries[current] && !entries[current].alive) {
++            // Landed on an entry dismissed earlier; keep going
++            // back in the same press.
++            consumed = event;
++            traverse("back");
++        }
++    }
++}
++
++// Register the popstate listener before any surface mounts, so a
++// consumed back press is marked before the viewer's own listener
++// runs. Safe to call more than once.
++export function initBackDismiss() {
++    if (listening) {
++        return;
++    }
++    listening = true;
++    window.addEventListener("popstate", onPopState);
++}
++
++// True when this popstate was a back press that dismissed a menu
++// or drawer, or a traversal we started to remove an entry. Other
++// back handlers (the viewer) must ignore it.
++export function isBackDismissPopState(event: PopStateEvent): boolean {
++    return consumed === event;
++}
++
++function pushEntry(entry: Entry) {
++    // A new entry truncates any forward entries in history; mirror
++    // that in the stack.
++    entries.length = current + 1;
++    entries.push(entry);
++    current = entries.length - 1;
++    try {
++        window.history.pushState(
++            {
++                ...(window.history.state as object | null),
++                mochiBackDismiss: {
++                    id: entry.id,
++                    depth: current,
++                    session,
++                },
++            },
++            "",
++            window.location.href,
++        );
++    } catch {
++        entries.pop();
++        current--;
++        entry.alive = false;
++    }
++}
++
++export function registerBackDismiss(close: () => void): {
++    release: () => void;
++} {
++    initBackDismiss();
++    // A pending removal is cancelled by a new surface opening over
++    // the dead entry; back will skip the dead entry instead. This
++    // also covers close-then-reopen in the same task.
++    for (const other of entries) {
++        if (other.releaseTimer !== null) {
++            clearTimeout(other.releaseTimer);
++            other.releaseTimer = null;
++        }
++    }
++    const entry: Entry = {
++        id: nextId++,
++        close,
++        alive: true,
++        releaseTimer: null,
++    };
++    if (synthetic > 0) {
++        queued.push(entry);
++    } else {
++        pushEntry(entry);
++    }
++    return {
++        release() {
++            if (!entry.alive) {
++                return;
++            }
++            entry.alive = false;
++            const queuedAt = queued.indexOf(entry);
++            if (queuedAt !== -1) {
++                queued.splice(queuedAt, 1);
++                return;
++            }
++            // Remove our entry on the next task, and only while it
++            // is still current: a navigation from inside the
++            // surface in the meantime must not be undone. The dead
++            // entry is then skipped on the way back instead.
++            entry.releaseTimer = setTimeout(() => {
++                entry.releaseTimer = null;
++                if (markerOf(window.history.state)?.id === entry.id) {
++                    traverse("back");
++                }
++            }, 0);
++        },
++    };
++}
++
++// While `open` is true, back dismisses via `close` instead of
++// navigating. Closing any other way removes the history entry.
++// A surface already open at mount gets no entry: it was not opened
++// this session, and pushing on load would truncate restored
++// forward history. Pass `immediate` for surfaces that mount open.
++export function useBackDismiss(
++    open: () => boolean,
++    close: () => void,
++    immediate = false,
++) {
++    let handle: { release: () => void } | null = null;
++    watch(
++        open,
++        (isOpen) => {
++            if (isOpen && !handle) {
++                handle = registerBackDismiss(close);
++            } else if (!isOpen && handle) {
++                handle.release();
++                handle = null;
++            }
++        },
++        { immediate, flush: "sync" },
++    );
++    onUnmounted(() => handle?.release());
++}
++
++// Back dismissal for a modal dialog. Where close watchers exist
++// the browser already dismisses native modal dialogs on back, so
++// no entry is added; elsewhere an entry makes back close the
++// dialog before anything underneath it.
++export function useDialogBackDismiss(
++    open: () => boolean,
++    close: () => void,
++    immediate = false,
++) {
++    if ("CloseWatcher" in window) {
++        return;
++    }
++    useBackDismiss(open, close, immediate);
++}
++
++// Open-state tracking for an md-dialog, for useDialogBackDismiss.
++export function useDialogOpenState() {
++    const open = ref(false);
++    return {
++        open,
++        onOpen: () => {
++            open.value = true;
++        },
++        onClosed: () => {
++            open.value = false;
++        },
++    };
++}
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 1224ed8..2b2294b 100644
+index 1224ed8..ea15360 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
-@@ -1,10 +1,14 @@
+@@ -1,13 +1,25 @@
  <script setup lang="ts">
 -import { computed, toValue, useTemplateRef } from "vue";
 +import { computed, nextTick, toValue, useTemplateRef, watch } from "vue";
++import { useBackDismiss } from "@/back-dismiss";
  import { useDismiss, useViewportSize } from "@/composable";
  import type { RefOrGetter } from "@/types";
  
@@ -38,7 +533,17 @@ index 1224ed8..2b2294b 100644
  const show = defineModel("show", { required: true });
  
  const viewport = useViewportSize();
-@@ -15,6 +19,80 @@ useDismiss(
++// Back dismisses the menu instead of navigating away.
++useBackDismiss(
++    () => show.value === true,
++    () => {
++        show.value = false;
++    },
++);
+ useDismiss(
+     () => [container, props.el],
+     () => {
+@@ -15,6 +27,80 @@ useDismiss(
      },
  );
  
@@ -119,7 +624,7 @@ index 1224ed8..2b2294b 100644
  const menuPosition = computed(() => {
      const el = toValue(props.el);
  
-@@ -54,7 +132,17 @@ const menuPosition = computed(() => {
+@@ -54,7 +140,17 @@ const menuPosition = computed(() => {
  
  <template>
      <Teleport to="body">
@@ -138,7 +643,7 @@ index 1224ed8..2b2294b 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,43 +151,86 @@ const menuPosition = computed(() => {
+@@ -63,43 +159,86 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -864,14 +1369,28 @@ index f90269a..4584eb3 100644
      router: { install: () => {}, push: vi.fn() },
  }));
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 7ff4ce5..f48c5ab 100644
+index 7ff4ce5..15091c0 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
-@@ -1,3 +1,4 @@
+@@ -1,8 +1,10 @@
 +import "./material-web/labs/gb/styles/icon/md-gb-icon";
  import "@fontsource-variable/roboto-flex";
  import "virtual:mochi-theme.css";
  import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
++import { initBackDismiss } from "./back-dismiss";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+ import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+@@ -54,6 +56,7 @@ if (buildId) {
+     }, APP_VERSION_TTL_MS);
+ }
+ 
++initBackDismiss();
+ initTheme();
+ initRipple();
+ store.loadSettingsFromLocalStorage();
 -- 
 2.43.0
 

@@ -1,4 +1,4 @@
-From 259b57df98c7bb7b28ff51afe0b64a3f5e5d0ac8 Mon Sep 17 00:00:00 2001
+From 3900ea0dbee52a72fa16a7d3c333528037a4f945 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:56 -0500
 Subject: [PATCH 15/20] [M3] Restyle the favorites controls
@@ -8,8 +8,8 @@ Apply Material styles to favorites navigation and import.
 Assisted-By: OpenAI
 ---
  .../components/favorites/FavoritesHeader.vue  |  19 +-
- .../favorites/ImportGelbooruFavs.vue          | 165 +++++++++---------
- 2 files changed, 94 insertions(+), 90 deletions(-)
+ .../favorites/ImportGelbooruFavs.vue          | 170 +++++++++---------
+ 2 files changed, 99 insertions(+), 90 deletions(-)
 
 diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
 index c4b6e0b..177cfc6 100644
@@ -59,13 +59,14 @@ index c4b6e0b..177cfc6 100644
      display: block;
      margin: auto;
 diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
-index b9cbd2c..76b72b0 100644
+index b9cbd2c..ced3f2d 100644
 --- a/client/src/components/favorites/ImportGelbooruFavs.vue
 +++ b/client/src/components/favorites/ImportGelbooruFavs.vue
-@@ -1,11 +1,21 @@
+@@ -1,11 +1,26 @@
  <script setup lang="ts">
 -import { computed, onUnmounted, ref } from "vue";
 +import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import { useDialogBackDismiss } from "@/back-dismiss";
  import { delay } from "@/fetch";
  import store from "@/store";
 -import IconXLg from "~icons/bi/x-lg";
@@ -84,10 +85,14 @@ index b9cbd2c..76b72b0 100644
 +});
 +
 +onUnmounted(() => opener?.focus());
++
++// Mounted open; back dismisses where close watchers do not.
++useDialogBackDismiss(() => true, onClose, true);
++
  const input = ref("");
  const importing = ref(false);
  const importPageMax = ref(0);
-@@ -99,6 +109,7 @@ async function onSubmit() {
+@@ -99,6 +114,7 @@ async function onSubmit() {
  }
  
  function onClose() {
@@ -95,7 +100,7 @@ index b9cbd2c..76b72b0 100644
      importing.value = false;
      emit("close");
  }
-@@ -109,120 +120,108 @@ onUnmounted(() => {
+@@ -109,120 +125,108 @@ onUnmounted(() => {
  </script>
  
  <template>

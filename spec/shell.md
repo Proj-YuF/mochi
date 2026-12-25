@@ -69,3 +69,8 @@ viewport-minus-64 max-420 ruling withdrawn.
 Final ruling same day: drawer max width 306dp, keep current
 16px gap from screen edge. Width is viewport minus 16px,
 capped 306dp. Expanded rail and 420 rulings withdrawn.
+Back navigation (maintainer, 2026-12-24): browser/Android back
+MUST dismiss the topmost open menu, dialog, or mobile drawer
+before navigating away. Closing a surface from the UI MUST NOT
+leave a dead history entry in the normal flow, and forward MUST
+skip dismissed entries to the route beyond.
