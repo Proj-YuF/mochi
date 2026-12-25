@@ -1,4 +1,4 @@
-From acfce9999276e2bf6430d5d7af33f6c2e619fd21 Mon Sep 17 00:00:00 2001
+From 1edede62caf41d54fbcc26a2a23ed857afb4e112 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH 08/20] [M3] Style tag chips and their action menus
@@ -7,19 +7,31 @@ Retain grouped actions and semantic colors while removing chip reflow
 animation. New chips appear without the upstream jiggle animation;
 the jiggle prop stays accepted for upstream callers.
 
+The chip checks the current query itself for its check indicator,
+suppressed only in the search query list and on static chips. Menu
+groups are Remove with Include/Exclude, then Open in new tab,
+Favorite, and Hide tag with the visibility_off icon in normal
+colour.
+
 Assisted-By: OpenAI, Meta, Xiaomi
 ---
  client/src/back-dismiss.test.ts               | 194 ++++++++++++
- client/src/back-dismiss.ts                    | 284 ++++++++++++++++++
- client/src/components/DropdownMenu.vue        | 185 ++++++++++--
- client/src/components/tag-chip/Chip.vue       | 180 ++++++-----
+ client/src/back-dismiss.ts                    | 284 +++++++++++++++++
+ client/src/components/DropdownMenu.vue        | 185 +++++++++--
+ .../src/components/sidebar/main/SearchTab.vue |   2 +-
+ client/src/components/tag-chip/Chip.test.ts   |  93 ++++++
+ client/src/components/tag-chip/Chip.vue       | 187 ++++++-----
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
- .../components/tag-chip/ChipMenuOptions.vue   | 283 ++++++++++-------
+ .../tag-chip/ChipMenuOptions.test.ts          | 109 +++++++
+ .../components/tag-chip/ChipMenuOptions.vue   | 290 +++++++++++-------
  client/src/main.test.ts                       |   2 +
  client/src/main.ts                            |   3 +
- 8 files changed, 922 insertions(+), 210 deletions(-)
+ client/src/types.ts                           |   4 +
+ 12 files changed, 1141 insertions(+), 213 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
+ create mode 100644 client/src/components/tag-chip/Chip.test.ts
+ create mode 100644 client/src/components/tag-chip/ChipMenuOptions.test.ts
 
 diff --git a/client/src/back-dismiss.test.ts b/client/src/back-dismiss.test.ts
 new file mode 100644
@@ -750,8 +762,120 @@ index 1224ed8..ea15360 100644
 +    @include md-menu-item-last-child;
  }
  </style>
+diff --git a/client/src/components/sidebar/main/SearchTab.vue b/client/src/components/sidebar/main/SearchTab.vue
+index 39a08d3..52cda8e 100644
+--- a/client/src/components/sidebar/main/SearchTab.vue
++++ b/client/src/components/sidebar/main/SearchTab.vue
+@@ -66,7 +66,7 @@ const styledTags = computed(() => {
+             <TagList
+                 :jiggle="true"
+                 :tags="styledTags"
+-                :actions="{ edit: true }"
++                :actions="{ edit: true, hideCheck: true }"
+             />
+ 
+             <SearchFooterButtons />
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+new file mode 100644
+index 0000000..67fb5f3
+--- /dev/null
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -0,0 +1,93 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { nextTick } from "vue";
++import Chip from "@/components/tag-chip/Chip.vue";
++import { SearchQuery } from "@/search";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("vue-router", async (importOriginal) => {
++    const actual = await importOriginal<typeof import("vue-router")>();
++    return {
++        ...actual,
++        useRouter: () => ({
++            resolve: () => ({ path: "/search/1/dog" }),
++        }),
++    };
++});
++
++function mountChip(style: ChipStyle, actions?: ChipActions) {
++    return mount(Chip, {
++        props: { tag: { tag: makeTag("dog"), style }, actions },
++    });
++}
++
++function checkIcon(wrapper: ReturnType<typeof mountChip>) {
++    return wrapper
++        .findAll("md-gb-icon")
++        .some((icon) => icon.text() === "check");
++}
++
++describe("Chip check indicator", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    it("shows the check when the chip's tag is in the query", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default");
++
++        expect(checkIcon(wrapper)).toBe(true);
++        expect(wrapper.find(".chip").classes()).toContain("selected");
++    });
++
++    it("ignores a parent-passed checkmark style outside the query", () => {
++        store.query = new SearchQuery();
++
++        const wrapper = mountChip("checkmark");
++
++        expect(checkIcon(wrapper)).toBe(false);
++        expect(wrapper.find(".chip").classes()).not.toContain("selected");
++    });
++
++    it("tracks the query as it changes", async () => {
++        store.query = new SearchQuery();
++        const wrapper = mountChip("default");
++        expect(checkIcon(wrapper)).toBe(false);
++
++        store.query.includeTag(makeTag("dog"));
++        await nextTick();
++        expect(checkIcon(wrapper)).toBe(true);
++
++        store.query.removeTag(makeTag("dog"));
++        await nextTick();
++        expect(checkIcon(wrapper)).toBe(false);
++    });
++
++    it("suppresses the check in the search query list", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default", { edit: true, hideCheck: true });
++
++        expect(checkIcon(wrapper)).toBe(false);
++        expect(wrapper.find(".chip").classes()).not.toContain("selected");
++    });
++
++    it("suppresses the check on static illustration chips", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default", { static: true });
++
++        expect(checkIcon(wrapper)).toBe(false);
++    });
++
++    it("shows visibility_off for a hidden tag", () => {
++        const wrapper = mountChip("blacklist");
++
++        const icons = wrapper.findAll("md-gb-icon").map((i) => i.text());
++        expect(icons).toContain("visibility_off");
++        expect(icons).not.toContain("block");
++    });
++});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..e4e9bf0 100644
+index 5929345..5c42870 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,25 +1,21 @@
@@ -782,17 +906,29 @@ index 5929345..e4e9bf0 100644
  const chipRef = useTemplateRef("chip");
  
  const favTags = store.favoriteTags();
-@@ -29,8 +25,8 @@ const isFavorited = computed(
+@@ -27,10 +23,20 @@ const isFavorited = computed(
+     () => favTags.value.findIndex((t) => t.name === tag.tag.name) !== -1,
+ );
  
++// The chip checks the current query itself; parents do not pass
++// inclusion state. Static illustrations and the search query list
++// (where the check is redundant) never show it.
++const showCheck = computed(
++    () =>
++        !actions.static &&
++        !actions.hideCheck &&
++        store.query.isIncluded(tag.tag.name),
++);
++
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
-+    selected: tag.style === "checkmark",
++    selected: showCheck.value,
      strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
 -    jiggle: jiggle && !hasJiggled.value,
  }));
  
  const router = useRouter();
-@@ -75,30 +71,40 @@ function onClickLink(e: MouseEvent) {
+@@ -75,30 +81,37 @@ function onClickLink(e: MouseEvent) {
          e.preventDefault();
      }
  }
@@ -831,16 +967,13 @@ index 5929345..e4e9bf0 100644
 -                    class="bi"
 -                    v-if="tag.style === 'blacklist'" /><IconHeartFill
 -                    class="fav-heart bi"
-+                ><md-gb-icon
-+                    class="ui-icon"
-+                    v-if="tag.style === 'checkmark'"
-+                    aria-hidden="true"
++                ><md-gb-icon class="ui-icon" v-if="showCheck" aria-hidden="true"
 +                    >check</md-gb-icon
 +                ><md-gb-icon
 +                    class="ui-icon"
 +                    v-if="tag.style === 'blacklist'"
 +                    aria-hidden="true"
-+                    >block</md-gb-icon
++                    >visibility_off</md-gb-icon
 +                ><md-gb-icon
 +                    class="icon-filled fav-heart ui-icon"
                      v-if="showHeart && isFavorited"
@@ -852,7 +985,7 @@ index 5929345..e4e9bf0 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +114,95 @@ onMounted(() => {
+@@ -108,87 +121,95 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -871,15 +1004,11 @@ index 5929345..e4e9bf0 100644
 -    color: #fff;
 -    text-shadow: 0 0 2px black;
 -    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
- 
+-
 -    .warning {
 -        color: #f44;
 -    }
 -}
-+    // A collapsed icons span takes no gap before the label; the
-+    // deprecated warning keeps its spacing from the margin.
-+    &:has(> .icons:empty) {
-+        --gap-horizontal: 0px;
  
 -.icons:not(:empty) {
 -    display: inline-flex;
@@ -889,7 +1018,11 @@ index 5929345..e4e9bf0 100644
 -    position: relative;
 -    vertical-align: middle;
 -}
--
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
+ 
 -.strikethrough {
 -    filter: brightness(0.85);
 -    text-decoration: line-through;
@@ -1017,8 +1150,123 @@ index 5e0d401..680f63e 100644
          :el="() => toValue(store.chipMenu?.anchor) ?? null"
          v-model:show="show"
      >
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.test.ts b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+new file mode 100644
+index 0000000..d3fba88
+--- /dev/null
++++ b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+@@ -0,0 +1,109 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
++import { SearchQuery } from "@/search";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("vue-router", async (importOriginal) => {
++    const actual = await importOriginal<typeof import("vue-router")>();
++    return {
++        ...actual,
++        useRouter: () => ({
++            resolve: () => ({ path: "/search/1/dog" }),
++        }),
++    };
++});
++
++function mountMenu(actions?: ChipActions) {
++    return mount(ChipMenuOptions, {
++        props: { onClick: vi.fn(), tag: makeTag("dog"), actions },
++    });
++}
++
++// Visible menu items as "icon label", grouped as rendered.
++function groups(wrapper: ReturnType<typeof mountMenu>) {
++    return wrapper.findAll(".menu-group").map((group) =>
++        group
++            .findAll(".dropdown-option")
++            .filter(
++                (item) =>
++                    (item.element as HTMLElement).style.display !== "none",
++            )
++            .map((item) => item.text().replace(/\s+/g, " ").trim()),
++    );
++}
++
++describe("ChipMenuOptions vocabulary and order", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    it("groups Remove and Include/Exclude, then Open, Favorite, Hide", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        expect(groups(mountMenu())).toEqual([
++            ["close Remove", "remove Exclude"],
++            [
++                "open_in_new Open in new tab",
++                "favorite Favorite",
++                "visibility_off Hide tag",
++            ],
++        ]);
++    });
++
++    it("offers Include and Exclude for a tag outside the query", () => {
++        store.query = new SearchQuery();
++
++        expect(groups(mountMenu())).toEqual([
++            ["add Include", "remove Exclude"],
++            [
++                "open_in_new Open in new tab",
++                "favorite Favorite",
++                "visibility_off Hide tag",
++            ],
++        ]);
++    });
++
++    it("keeps Edit first where offered, before Remove", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        expect(groups(mountMenu({ edit: true }))[0]).toEqual([
++            "edit Edit",
++            "close Remove",
++            "remove Exclude",
++        ]);
++    });
++
++    it("never says blacklist and hides with normal colour", () => {
++        store.query = new SearchQuery();
++        const wrapper = mountMenu();
++
++        expect(wrapper.text().toLowerCase()).not.toContain("blacklist");
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        expect(hide?.classes()).not.toContain("blacklist");
++    });
++
++    it("confirms hiding, then offers Unhide tag", async () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++        const wrapper = mountMenu();
++
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        await hide?.trigger("click");
++        expect(groups(wrapper)[1]).toContain("visibility_off Confirm hide tag");
++
++        const confirm = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Confirm hide tag"));
++        await confirm?.trigger("click");
++
++        expect(store.blacklist().value.map((t) => t.name)).toContain("dog");
++        expect(store.query.isIncluded("dog")).toBe(false);
++        expect(groups(mountMenu())).toEqual([["visibility Unhide tag"]]);
++    });
++});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..5090df7 100644
+index e863c18..0d7748f 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
 @@ -1,16 +1,9 @@
@@ -1039,7 +1287,7 @@ index e863c18..5090df7 100644
  
  const showBlacklistConfirm = ref(false);
  const {
-@@ -40,11 +33,64 @@ const blacklistIndex = computed(() =>
+@@ -40,11 +33,67 @@ const blacklistIndex = computed(() =>
      blacklist.value.findIndex((t) => tag.name === t.name),
  );
  const isBlacklisted = computed(() => blacklistIndex.value !== -1);
@@ -1085,26 +1333,29 @@ index e863c18..5090df7 100644
 +    () => actions.value.favorite && !isBlacklisted.value,
 +);
 +
-+// The item groups, in order: edit and the include/exclude
-+// toggle (include takes the exclude slot when it renders
-+// instead), open in new tab and favorite, then remove and
-+// the blacklist actions. A group renders when any of its
-+// items does; the blacklist group also renders for the
-+// blacklist actions, whose items key off the action alone.
++// The item groups, in order: remove and the include/exclude
++// actions (edit first where offered), then open in new tab,
++// favorite, and hide tag. A group renders when any of its items
++// does; the second group also renders for the hide actions,
++// whose items key off the action alone.
 +const showQueryGroup = computed(
-+    () => showEdit.value || showInclude.value || showExclude.value,
++    () =>
++        showEdit.value ||
++        showRemove.value ||
++        showInclude.value ||
++        showExclude.value,
 +);
 +const showOpenGroup = computed(
-+    () => showOpenInNewTab.value || showFavorite.value,
-+);
-+const showRemoveGroup = computed(
-+    () => showRemove.value || (actions.value.blacklist && !policyManaged.value),
++    () =>
++        showOpenInNewTab.value ||
++        showFavorite.value ||
++        (actions.value.blacklist && !policyManaged.value),
 +);
 +
  const openInNewTabUrl = computed(() => {
      const router = useRouter();
      const url = router.resolve({
-@@ -64,6 +110,7 @@ function onBlacklist() {
+@@ -64,6 +113,7 @@ function onBlacklist() {
  }
  
  function onConfirmBlacklist() {
@@ -1112,7 +1363,7 @@ index e863c18..5090df7 100644
      store.addToBlacklist([tag]);
      store.query.removeTag(tag);
      onClick();
-@@ -95,101 +142,135 @@ function onUnfavorite() {
+@@ -95,101 +145,139 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
@@ -1178,7 +1429,17 @@ index e863c18..5090df7 100644
 +            @click="onEdit"
 +        >
 +            <md-gb-icon class="ui-icon" aria-hidden="true">edit</md-gb-icon>
-+            edit
++            Edit
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showRemove"
++            @click="onRemove"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++            Remove
          </button>
 -    </a>
 -    <button
@@ -1200,7 +1461,69 @@ index e863c18..5090df7 100644
 -        NOTE: Important to use v-show here to avoid the menu being hidden.
 -        If the button element is removed from the page the click event won't
 -        appear to have come from within the container
--        -->
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showInclude"
++            @click="onAdd"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">add</md-gb-icon>
++            Include
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showExclude"
++            @click="onExclude"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">remove</md-gb-icon>
++            Exclude
++        </button>
++    </div>
++    <div class="menu-group" role="presentation" v-if="showOpenGroup">
++        <a
++            :href="openInNewTabUrl"
++            target="_blank"
++            v-if="showOpenInNewTab"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            Open in new tab
++        </a>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showFavorite && !isFavorited"
++            @click="onFavorite"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">favorite</md-gb-icon>
++            Favorite
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showFavorite && isFavorited"
++            @click="onUnfavorite"
++        >
++            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                >favorite</md-gb-icon
++            >
++            Unfavorite
++        </button>
++
++        <!--
++            NOTE: Important to use v-show here to avoid the menu being hidden.
++            If the button element is removed from the page the click event won't
++            appear to have come from within the container
+         -->
 -    <button
 -        class="dropdown-option btn-primary blacklist"
 -        v-show="actions.blacklist && !isBlacklisted && !showBlacklistConfirm"
@@ -1226,81 +1549,6 @@ index e863c18..5090df7 100644
 +            class="dropdown-option btn-primary"
 +            role="menuitem"
 +            tabindex="-1"
-+            v-if="showInclude"
-+            @click="onAdd"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">add</md-gb-icon>
-+            include
-+        </button>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="showExclude"
-+            @click="onExclude"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">remove</md-gb-icon>
-+            exclude
-+        </button>
-+    </div>
-+    <div class="menu-group" role="presentation" v-if="showOpenGroup">
-+        <a
-+            :href="openInNewTabUrl"
-+            target="_blank"
-+            v-if="showOpenInNewTab"
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >open_in_new</md-gb-icon
-+            >
-+            open in new tab
-+        </a>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="actions.favorite && !isBlacklisted && !isFavorited"
-+            @click="onFavorite"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">favorite</md-gb-icon>
-+            favorite
-+        </button>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="actions.favorite && !isBlacklisted && isFavorited"
-+            @click="onUnfavorite"
-+        >
-+            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
-+                >favorite</md-gb-icon
-+            >
-+            unfavorite
-+        </button>
-+    </div>
-+    <div class="menu-group" role="presentation" v-if="showRemoveGroup">
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="showRemove"
-+            @click="onRemove"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
-+            remove
-+        </button>
-+
-+        <!--
-+            NOTE: Important to use v-show here to avoid the menu being hidden.
-+            If the button element is removed from the page the click event won't
-+            appear to have come from within the container
-+            -->
-+        <button
-+            class="dropdown-option btn-primary blacklist"
-+            role="menuitem"
-+            tabindex="-1"
 +            v-show="
 +                actions.blacklist &&
 +                !policyManaged &&
@@ -1309,18 +1557,22 @@ index e863c18..5090df7 100644
 +            "
 +            @click="onBlacklist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">block</md-gb-icon>
-+            exclude
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            Hide tag
 +        </button>
 +        <button
-+            class="dropdown-option btn-primary blacklist"
++            class="dropdown-option btn-primary"
 +            role="menuitem"
 +            tabindex="-1"
 +            v-if="!policyManaged && !isBlacklisted && showBlacklistConfirm"
 +            @click="onConfirmBlacklist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">block</md-gb-icon>
-+            confirm exclude
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            Confirm hide tag
 +        </button>
 +        <button
 +            class="dropdown-option btn-primary rounded"
@@ -1329,21 +1581,23 @@ index e863c18..5090df7 100644
 +            v-if="actions.blacklist && isBlacklisted && !policyManaged"
 +            @click="onWhitelist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
-+            remove from exclusions
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility</md-gb-icon
++            >
++            Unhide tag
 +        </button>
 +    </div>
  </template>
  
  <style lang="scss" scoped>
-@@ -198,16 +279,10 @@ function onWhitelist() {
+@@ -197,17 +285,7 @@ function onWhitelist() {
+ 
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  
- .blacklist {
+-.blacklist {
 -    color: #ff5d5d;
-+    color: var(--md-sys-color-error);
- }
- 
+-}
+-
  .rounded {
 -    border-radius: 4px;
 -}
@@ -1391,6 +1645,21 @@ index 7ff4ce5..15091c0 100644
  initTheme();
  initRipple();
  store.loadSettingsFromLocalStorage();
+diff --git a/client/src/types.ts b/client/src/types.ts
+index db7b49e..98ab85b 100644
+--- a/client/src/types.ts
++++ b/client/src/types.ts
+@@ -10,6 +10,10 @@ export interface ChipActions {
+ 
+     // if true, clicking the chip doesn't open a menu
+     static?: boolean;
++
++    // The search query list is the query, so a check there is
++    // redundant; the chip suppresses its own check indicator.
++    hideCheck?: boolean;
+ }
+ 
+ export type RefOrGetter<T> = Exclude<MaybeRefOrGetter<T>, T>;
 -- 
 2.43.0
 
