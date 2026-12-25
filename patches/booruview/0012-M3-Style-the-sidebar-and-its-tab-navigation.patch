@@ -1,4 +1,4 @@
-From ea2aa1cb288b724f8417d92e655008a5d51314e7 Mon Sep 17 00:00:00 2001
+From ecb276be7bf43486bfe4839b4b64f1c2a14f8ed8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH 12/20] Style the sidebar and its tab navigation
@@ -18,7 +18,7 @@ Assisted-By: OpenAI, Xiaomi
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..90f98ed 100644
+index 3a9be0f..882988a 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
 @@ -1,10 +1,48 @@
@@ -184,10 +184,10 @@ index 3a9be0f..90f98ed 100644
  
  .sidebar-container {
 +    --scrim-opacity: 32%;
-+    // Drawer width: 40 space units, capped to leave a
-+    // --md-sys-space-200 gap (with scrim) at the inline-end edge.
++    // Drawer width: at most 306px (38.25 space units), capped to
++    // leave a --md-sys-space-200 gap (with scrim) at the inline-end edge.
 +    --sidebar-drawer-inline-size: min(
-+        calc(var(--md-sys-space-unit) * 40),
++        calc(var(--md-sys-space-unit) * 38.25),
 +        calc(100vw - var(--md-sys-space-200))
 +    );
      display: flex;
