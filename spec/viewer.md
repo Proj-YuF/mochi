@@ -60,3 +60,6 @@ Lightbox.
 - Toolbar blur stays during movement.
 - A recent post whose optimized media is missing still
   renders from the original URL.
+Maintainer note 2026-12-24: swipe-down dismiss MUST be
+adjustable while entry animation is still running, gesture
+interrupts and takes over animation, no waiting for settle.
