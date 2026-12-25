@@ -1,4 +1,4 @@
-From 953f448ccad954348114af09046a67c41a4b1cf0 Mon Sep 17 00:00:00 2001
+From 73110f2e122e1320ca4d32b86c6a404d61ec816d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH 11/20] Restyle the viewer and preserve its interactions
@@ -11,20 +11,20 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
- .../fullscreen-view/ContentTab.test.ts        |   50 +-
- .../components/fullscreen-view/ContentTab.vue |  311 ++-
- .../fullscreen-view/FullscreenView.test.ts    |    6 +-
- .../fullscreen-view/FullscreenView.vue        |  406 ++--
+ .../fullscreen-view/ContentTab.test.ts        |   86 +-
+ .../components/fullscreen-view/ContentTab.vue |  327 +++-
+ .../fullscreen-view/FullscreenView.test.ts    |   30 +-
+ .../fullscreen-view/FullscreenView.vue        |  417 ++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
  .../fullscreen-view/shared-element.ts         |  358 ++++
- .../fullscreen-view/zoom-gestures.test.ts     |  408 ++++
- .../fullscreen-view/zoom-gestures.ts          | 1686 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     |  492 +++++
+ .../fullscreen-view/zoom-gestures.ts          | 1737 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/test-setup.ts                      |   43 +
  client/src/view-transition.ts                 |   48 +
- 16 files changed, 3220 insertions(+), 340 deletions(-)
+ 16 files changed, 3443 insertions(+), 339 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
@@ -281,7 +281,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..4427351 100644
+index d98a10a..abb054a 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
 @@ -4,18 +4,6 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
@@ -316,8 +316,7 @@ index d98a10a..4427351 100644
      });
  
 -    it("clicking the left nav button emits prev and the right emits next by default", async () => {
-+    it("does not render tap-left/right nav buttons", () => {
-         const w = mountContentTab(makePost(1));
+-        const w = mountContentTab(makePost(1));
 -        await w.find(".hidden-nav-left-btn").trigger("click");
 -        expect(w.emitted("prev")).toHaveLength(1);
 -        expect(w.emitted("next")).toBeUndefined();
@@ -329,7 +328,8 @@ index d98a10a..4427351 100644
 -
 -    it("swaps prev/next when swapLeftRightPostNavButtons is enabled", async () => {
 -        store.settings.swapLeftRightPostNavButtons = true;
--        const w = mountContentTab(makePost(1));
++    it("does not render tap-left/right nav buttons", () => {
+         const w = mountContentTab(makePost(1));
 -
 -        await w.find(".hidden-nav-left-btn").trigger("click");
 -        expect(w.emitted("next")).toHaveLength(1);
@@ -363,8 +363,49 @@ index d98a10a..4427351 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
+@@ -206,4 +162,40 @@ describe("ContentTab", () => {
+             "https://example.com/anim.gif",
+         );
+     });
++
++    it("pointercancel on the background resets the mouse start", () => {
++        const w = mountContentTab(makePost(1));
++        const bg = w.find(".content-tab").element;
++        const fire = (type: string) =>
++            bg.dispatchEvent(
++                new PointerEvent(type, {
++                    pointerId: 1,
++                    pointerType: "mouse",
++                    button: 0,
++                    clientX: 10,
++                    clientY: 10,
++                    bubbles: true,
++                }),
++            );
++        fire("pointerdown");
++        fire("pointercancel");
++        fire("pointerup");
++        expect(w.emitted("dismiss")).toBeUndefined();
++        // Release outside the background also clears the start.
++        fire("pointerdown");
++        window.dispatchEvent(
++            new PointerEvent("pointerup", {
++                pointerId: 1,
++                pointerType: "mouse",
++                clientX: 10,
++                clientY: 10,
++            }),
++        );
++        fire("pointerup");
++        expect(w.emitted("dismiss")).toBeUndefined();
++        // A fresh stationary click still dismisses.
++        fire("pointerdown");
++        fire("pointerup");
++        expect(w.emitted("dismiss")).toHaveLength(1);
++    });
+ });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..5d7ff59 100644
+index abd188a..2884822 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,34 @@
@@ -513,7 +554,7 @@ index abd188a..5d7ff59 100644
  
  function onNavLeftClick() {
      if (store.settings.swapLeftRightPostNavButtons) {
-@@ -59,24 +146,26 @@ function onNavRightClick() {
+@@ -59,96 +146,156 @@ function onNavRightClick() {
      }
  }
  
@@ -521,7 +562,18 @@ index abd188a..5d7ff59 100644
 -const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
 -    if (e.button !== 0) {
 -        return;
--    }
++let mouseStart: { id: number; x: number; y: number } | null = null;
++function onBackgroundPointerDown(e: PointerEvent) {
++    mouseStart =
++        e.pointerType === "mouse" && e.button === 0
++            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
++            : null;
++}
++
++function onBackgroundPointerCancel(e: PointerEvent) {
++    if (mouseStart?.id === e.pointerId) {
++        mouseStart = null;
+     }
 -    const x = e.clientX;
 -    const y = e.clientY;
 -    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
@@ -533,12 +585,6 @@ index abd188a..5d7ff59 100644
 -            el.click();
 -            return;
 -        }
-+let mouseStart: { id: number; x: number; y: number } | null = null;
-+function onBackgroundPointerDown(e: PointerEvent) {
-+    mouseStart =
-+        e.pointerType === "mouse" && e.button === 0
-+            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
-+            : null;
 +}
 +
 +function onBackgroundPointerUp(e: PointerEvent) {
@@ -556,8 +602,24 @@ index abd188a..5d7ff59 100644
 +}
  
  onMounted(() => {
++    // A release or cancel outside the background (or on a child)
++    // never reaches the .self handlers; clear the start so a
++    // later up cannot dismiss from a stale press.
++    window.addEventListener("pointerup", onBackgroundPointerCancel);
++    window.addEventListener("pointercancel", onBackgroundPointerCancel);
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -90,65 +179,105 @@ onUnmounted(() => {
+     // overscrolling the page (refresh by pulling down)
+     htmlRoot.classList.add(overscrollCssClass);
+ });
+ 
+ onUnmounted(() => {
++    window.removeEventListener("pointerup", onBackgroundPointerCancel);
++    window.removeEventListener(
++        "pointercancel",
++        onBackgroundPointerCancel,
++    );
+     htmlRoot.classList.remove(overscrollCssClass);
+ });
  </script>
  
  <template>
@@ -597,6 +659,7 @@ index abd188a..5d7ff59 100644
 +        class="content-tab"
 +        @pointerdown.self="onBackgroundPointerDown"
 +        @pointerup.self="onBackgroundPointerUp"
++        @pointercancel.self="onBackgroundPointerCancel"
 +    >
 +        <PreloaderWrapper />
 +
@@ -648,6 +711,7 @@ index abd188a..5d7ff59 100644
 +                v-else
 +                @pointerdown.self="onBackgroundPointerDown"
 +                @pointerup.self="onBackgroundPointerUp"
++                @pointercancel.self="onBackgroundPointerCancel"
 +            >
 +                <div class="fullscreen-image-box">
 +                    <ProgressiveImage
@@ -711,7 +775,7 @@ index abd188a..5d7ff59 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +285,12 @@ onUnmounted(() => {
+@@ -156,26 +303,12 @@ onUnmounted(() => {
      display: flex;
      justify-content: center;
      height: 100%;
@@ -743,7 +807,7 @@ index abd188a..5d7ff59 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..7cf7ead 100644
+index 67b84cb..32415b6 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -266,7 +266,11 @@ describe("FullscreenView", () => {
@@ -759,8 +823,37 @@ index 67b84cb..7cf7ead 100644
          const wrapper = mountView(0);
  
          await wrapper.find('button[title="favorite"]').trigger("click");
+@@ -399,4 +403,28 @@ describe("FullscreenView", () => {
+         pressKey("Escape");
+         expect(store.chipMenu).toBeNull();
+     });
++
++    it("pointercancel on the scrim resets the mouse start", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(0);
++        const tab = wrapper.find(".tab").element;
++        const fire = (type: string) =>
++            tab.dispatchEvent(
++                new PointerEvent(type, {
++                    pointerId: 1,
++                    pointerType: "mouse",
++                    button: 0,
++                    clientX: 5,
++                    clientY: 5,
++                    bubbles: true,
++                }),
++            );
++        fire("pointerdown");
++        fire("pointercancel");
++        fire("pointerup");
++        expect(store.fullscreenPostIndex).toBe(0);
++        fire("pointerdown");
++        fire("pointerup");
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
+ });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..c06c2c0 100644
+index 3341518..318c4f9 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -6,18 +6,11 @@ import {
@@ -924,7 +1017,7 @@ index 3341518..c06c2c0 100644
      let caught = false;
  
      if (e.key === "Escape") {
-@@ -136,7 +149,27 @@ const tabClasses = computed(() => {
+@@ -136,7 +149,33 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -936,6 +1029,12 @@ index 3341518..c06c2c0 100644
 +        e.pointerType === "mouse" && e.button === 0
 +            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
 +            : null;
++}
++
++function onScrimPointerCancel(e: PointerEvent) {
++    if (scrimPointerStart?.id === e.pointerId) {
++        scrimPointerStart = null;
++    }
 +}
 +
 +function onScrimPointerUp(e: PointerEvent) {
@@ -953,7 +1052,7 @@ index 3341518..c06c2c0 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +183,14 @@ async function showNextPost() {
+@@ -150,7 +189,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -969,7 +1068,7 @@ index 3341518..c06c2c0 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +209,12 @@ async function showPrevPost() {
+@@ -169,7 +215,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -983,7 +1082,7 @@ index 3341518..c06c2c0 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +224,87 @@ async function showPrevPost() {
+@@ -179,21 +230,87 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1076,7 +1175,25 @@ index 3341518..c06c2c0 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -235,22 +346,24 @@ onUnmounted(() => {
+@@ -206,6 +323,8 @@ const downloadUrl = useDownloadURL(() => post.value);
+ 
+ onMounted(() => {
+     document.addEventListener("keydown", onKeyDown, { capture: true });
++    window.addEventListener("pointerup", onScrimPointerCancel);
++    window.addEventListener("pointercancel", onScrimPointerCancel);
+ 
+     // Close the fullscreen view when the user hits the back button.
+     // We need to push a copy of the current route onto the stack since we
+@@ -223,6 +342,8 @@ onMounted(() => {
+ 
+ onUnmounted(() => {
+     document.removeEventListener("keydown", onKeyDown, { capture: true });
++    window.removeEventListener("pointerup", onScrimPointerCancel);
++    window.removeEventListener("pointercancel", onScrimPointerCancel);
+     window.removeEventListener("popstate", onBrowserBack);
+     mainContainer.value.focus();
+ 
+@@ -235,22 +356,25 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1091,6 +1208,7 @@ index 3341518..c06c2c0 100644
 -                @mouseup.self="tabHandler.mouseUp"
 +                @pointerdown.self="onScrimPointerDown"
 +                @pointerup.self="onScrimPointerUp"
++                @pointercancel.self="onScrimPointerCancel"
                  @dblclick.stop="(e) => e.stopImmediatePropagation()"
              >
                  <KeepAlive>
@@ -1104,7 +1222,7 @@ index 3341518..c06c2c0 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +375,32 @@ onUnmounted(() => {
+@@ -262,22 +386,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1139,7 +1257,7 @@ index 3341518..c06c2c0 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +408,30 @@ onUnmounted(() => {
+@@ -285,14 +419,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1174,7 +1292,7 @@ index 3341518..c06c2c0 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +439,44 @@ onUnmounted(() => {
+@@ -300,29 +450,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1222,7 +1340,7 @@ index 3341518..c06c2c0 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +487,7 @@ onUnmounted(() => {
+@@ -333,6 +498,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1230,7 +1348,7 @@ index 3341518..c06c2c0 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +504,7 @@ onUnmounted(() => {
+@@ -349,6 +515,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1238,7 +1356,7 @@ index 3341518..c06c2c0 100644
  }
  
  .tab {
-@@ -363,54 +519,75 @@ onUnmounted(() => {
+@@ -363,54 +530,75 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1345,7 +1463,7 @@ index 3341518..c06c2c0 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +601,17 @@ onUnmounted(() => {
+@@ -424,20 +612,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1936,10 +2054,10 @@ index 0000000..181028f
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..906e16d
+index 0000000..3854230
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,408 @@
+@@ -0,0 +1,492 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
@@ -1959,6 +2077,7 @@ index 0000000..906e16d
 +let onTap = vi.fn<(x: number, pointerType: string) => void>();
 +let onDismissCommit = vi.fn<() => void>();
 +let gestures: ZoomGestures;
++let captured: Set<number>;
 +
 +function rect(width: number, height: number): DOMRect {
 +    return {
@@ -1975,7 +2094,12 @@ index 0000000..906e16d
 +}
 +
 +function fire(
-+    type: "pointerdown" | "pointermove" | "pointerup",
++    type:
++        | "pointerdown"
++        | "pointermove"
++        | "pointerup"
++        | "pointercancel"
++        | "lostpointercapture",
 +    id: number,
 +    x: number,
 +    y: number,
@@ -2067,6 +2191,12 @@ index 0000000..906e16d
 +    vi.spyOn(stage, "getBoundingClientRect").mockReturnValue(rect(400, 800));
 +    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(400, 800));
 +
++    captured = new Set();
++    img.setPointerCapture = vi.fn((id: number) => captured.add(id));
++    img.hasPointerCapture = vi.fn((id: number) => captured.has(id));
++    img.releasePointerCapture = vi.fn((id: number) =>
++        captured.delete(id),
++    );
 +    onTap.mockClear();
 +    onDismissCommit.mockClear();
 +    gestures = createZoomGestures({
@@ -2347,13 +2477,85 @@ index 0000000..906e16d
 +        await sleep(800);
 +        expect(onDismissCommit).toHaveBeenCalledTimes(1);
 +    });
++
++    it("pointercancel mid-pan releases capture and unsticks the gesture", async () => {
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 200, 400);
++        fire("pointermove", 1, 180, 400);
++        expect(captured.has(1)).toBe(true);
++        fire("pointercancel", 1, 180, 400);
++        expect(captured.has(1)).toBe(false);
++        expect(img.releasePointerCapture).toHaveBeenCalledWith(1);
++        // No longer tracked: a stray move/up does nothing, and a
++        // fresh tap still registers instead of sticking.
++        const stuck = img.style.translate;
++        fire("pointermove", 1, 100, 400);
++        fire("pointerup", 1, 100, 400);
++        expect(img.style.translate).toBe(stuck);
++        await sleep(50);
++    });
++
++    it("pointercancel mid-pinch releases both captures, no tap", async () => {
++        fire("pointerdown", 1, 150, 400);
++        fire("pointerdown", 2, 250, 400);
++        fire("pointermove", 2, 280, 400);
++        fire("pointercancel", 1, 150, 400);
++        expect(captured.has(1)).toBe(false);
++        fire("pointercancel", 2, 280, 400);
++        expect(captured.size).toBe(0);
++        await sleep(50);
++        expect(onTap).not.toHaveBeenCalled();
++    });
++
++    it("lostpointercapture settles as cancel, repeat is a no-op", async () => {
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 200, 400);
++        fire("pointermove", 1, 180, 400);
++        captured.delete(1);
++        fire("lostpointercapture", 1, 180, 400);
++        const settled = img.style.translate;
++        fire("lostpointercapture", 1, 180, 400);
++        fire("pointermove", 1, 100, 400);
++        expect(img.style.translate).toBe(settled);
++        await sleep(50);
++        expect(onTap).not.toHaveBeenCalled();
++    });
++
++    it("pointerup releases capture explicitly", async () => {
++        fire("pointerdown", 1, 200, 400);
++        expect(captured.has(1)).toBe(true);
++        fire("pointerup", 1, 200, 400);
++        expect(captured.has(1)).toBe(false);
++        expect(img.releasePointerCapture).toHaveBeenCalledWith(1);
++        await sleep(50);
++    });
++
++    it("stationary pointercancel and lost capture never tap", async () => {
++        fire("pointerdown", 1, 200, 400);
++        fire("pointercancel", 1, 200, 400);
++        fire("pointerdown", 1, 200, 400);
++        captured.delete(1);
++        fire("lostpointercapture", 1, 200, 400);
++        await sleep(450);
++        expect(onTap).not.toHaveBeenCalled();
++        expect(gestures.getScale()).toBeCloseTo(1, 2);
++    });
++
++    it("cancelled second finger leaves no tap for the survivor", async () => {
++        fire("pointerdown", 1, 200, 400);
++        fire("pointerdown", 2, 260, 400);
++        fire("pointercancel", 2, 260, 400);
++        fire("pointerup", 1, 200, 400);
++        await sleep(450);
++        expect(onTap).not.toHaveBeenCalled();
++    });
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..36200dd
+index 0000000..30a5094
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,1686 @@
+@@ -0,0 +1,1737 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -3766,15 +3968,37 @@ index 0000000..36200dd
 +        return give * pinch.startPinchScale * pinchTracker.velocity(now).x;
 +    }
 +
++    function releaseCapture(pointerId: number) {
++        try {
++            if (el.hasPointerCapture?.(pointerId)) {
++                el.releasePointerCapture(pointerId);
++            }
++        } catch {
++            // Capture may already be gone (lostpointercapture).
++        }
++    }
++
 +    function onPointerUp(e: PointerEvent) {
++        handlePointerEnd(e, e.type === "pointerup");
++    }
++
++    function onLostPointerCapture(e: PointerEvent) {
++        // Capture vanished without an up/cancel (element removed,
++        // browser took the gesture): settle as a cancel so no
++        // pointer stays tracked. Idempotent: the lost event that
++        // follows a normal release finds nothing tracked.
++        handlePointerEnd(e, false);
++    }
++
++    function handlePointerEnd(e: PointerEvent, ended: boolean) {
 +        if (!pointers.has(e.pointerId) || !gesture) {
 +            return;
 +        }
-+        const ended = e.type === "pointerup";
 +        const now = eventTime(e);
 +        const g = gesture;
 +        const before = centroidActual();
 +        pointers.delete(e.pointerId);
++        releaseCapture(e.pointerId);
 +        if (pointers.size > 0) {
 +            const after = centroidActual();
 +            g.adjust = {
@@ -3784,6 +4008,11 @@ index 0000000..36200dd
 +        }
 +
 +        if (pointers.size > 0) {
++            if (!ended && g.mode === "dismiss") {
++                cancelDismiss({ x: 0, y: 0 });
++                g.mode = "rest";
++                return;
++            }
 +            if (g.mode === "pinch" && g.pinch?.begun && geom) {
 +                const pinch = g.pinch;
 +                const target = releaseTarget(geom, model, pinch.centroid);
@@ -3809,7 +4038,9 @@ index 0000000..36200dd
 +                return;
 +            }
 +            if (g.mode === "pinch-possible") {
-+                g.mode = g.pan ? "pan" : "possible";
++                // A cancelled finger must not leave the survivor
++                // able to register as a tap.
++                g.mode = g.pan ? "pan" : ended ? "possible" : "rest";
 +                g.pinch = null;
 +            }
 +            return;
@@ -3818,6 +4049,7 @@ index 0000000..36200dd
 +        gesture = null;
 +
 +        const tapCandidate =
++            ended &&
 +            g.mode === "possible" &&
 +            now - g.downTime < 400 &&
 +            Math.hypot(
@@ -3995,6 +4227,7 @@ index 0000000..36200dd
 +    el.addEventListener("pointermove", onPointerMove);
 +    el.addEventListener("pointerup", onPointerUp);
 +    el.addEventListener("pointercancel", onPointerUp);
++    el.addEventListener("lostpointercapture", onLostPointerCapture);
 +    el.addEventListener("dblclick", onDblClick);
 +    el.addEventListener("wheel", onWheel, { passive: false });
 +
@@ -4004,6 +4237,15 @@ index 0000000..36200dd
 +            el.removeEventListener("pointermove", onPointerMove);
 +            el.removeEventListener("pointerup", onPointerUp);
 +            el.removeEventListener("pointercancel", onPointerUp);
++            el.removeEventListener(
++                "lostpointercapture",
++                onLostPointerCapture,
++            );
++            for (const pointerId of pointers.keys()) {
++                releaseCapture(pointerId);
++            }
++            pointers.clear();
++            gesture = null;
 +            el.removeEventListener("dblclick", onDblClick);
 +            el.removeEventListener("wheel", onWheel);
 +            resizeObserver?.disconnect();
@@ -4024,10 +4266,21 @@ index 0000000..36200dd
 +        reset() {
 +            cancelAnimations();
 +            clearDismissChrome();
++            clearPendingTap();
++            lastTapUp = null;
++            if (wheelSettleTimer) {
++                clearTimeout(wheelSettleTimer);
++                wheelSettleTimer = null;
++            }
 +            model = { x: 0, y: 0, s: 1 };
 +            geom = measure();
++            const capturedIds = [...pointers.keys()];
 +            pointers.clear();
 +            gesture = null;
++            for (const pointerId of capturedIds) {
++                releaseCapture(pointerId);
++            }
++            maybeReleasePromotion();
 +            wheelRawScale = null;
 +            panTracker.reset();
 +            pinchTracker.reset();
