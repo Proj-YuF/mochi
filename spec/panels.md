@@ -48,3 +48,7 @@ and feedback surfaces, plus snackbar and error reporting.
   with the entry point hidden.
 - Errors show status plus readable message; the
   no-response and update wordings match exactly.
+
+Phase 2 delta (maintainer, 2026-12-24): settings items MUST
+render as segmented list items, gapped, switches matching the
+M3 list component. Shipped panels do not deliver this.
