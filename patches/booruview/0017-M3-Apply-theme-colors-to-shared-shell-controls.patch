@@ -1,7 +1,7 @@
-From 0700c1ac98e12fbc9f3a71401a96627dd06755db Mon Sep 17 00:00:00 2001
+From 1850b8a8f875b476331ff08fd7b1be8305bf7972 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:27 -0500
-Subject: [PATCH] [M3] Apply theme colors to shared shell controls
+Subject: [PATCH 17/20] [M3] Apply theme colors to shared shell controls
 
 Use Material colors and symbols for shared navigation, banners and
 footer controls.
@@ -213,5 +213,5 @@ index 7ab51d5..0ee66e8 100644
      min-width: 400px;
  
 -- 
-2.47.3
+2.43.0
 

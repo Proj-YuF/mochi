@@ -1,7 +1,7 @@
 From 7186e32b46ad01d68c6075f631c94d017eec81c9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:17 -0500
-Subject: [PATCH 04/10] [M3] Add Material Web component dependencies
+Subject: [PATCH 04/20] [M3] Add Material Web component dependencies
 
 Vendor the pinned components used by the Material interface and install
 their runtime dependencies.

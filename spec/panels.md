@@ -20,7 +20,8 @@ and feedback surfaces, plus snackbar and error reporting.
   Material styles. Favourites-import dismissal follows
   upstream.
 - Disclosures expand immediately.
-- Feedback surfaces are stubbed out, not deleted: early
+- Phase 2 delta: feedback surfaces are stubbed out, not
+  deleted: early
   return, minimum lines changed, entry point hidden, per
   the patch guidelines. They are wired to nothing and never
   checked, so no feedback UI is reachable. Upstream code

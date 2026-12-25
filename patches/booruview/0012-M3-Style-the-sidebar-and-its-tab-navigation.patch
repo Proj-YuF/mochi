@@ -1,7 +1,7 @@
-From 25fb9dad491e3ce24ecde63018b5f28c44a95fe8 Mon Sep 17 00:00:00 2001
+From ea2aa1cb288b724f8417d92e655008a5d51314e7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
-Subject: [PATCH] [M3] Style the sidebar and its tab navigation
+Subject: [PATCH 12/20] Style the sidebar and its tab navigation
 
 Retain keyboard navigation, focus behavior and sidebar transitions with
 the Material surfaces.
@@ -1152,5 +1152,5 @@ index 0000000..6922e90
 +    tabs[target]?.focus();
 +}
 -- 
-2.47.3
+2.43.0
 

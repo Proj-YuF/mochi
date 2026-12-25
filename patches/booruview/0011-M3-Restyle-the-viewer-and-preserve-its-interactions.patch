@@ -1,7 +1,7 @@
-From 2d616e98b81aa1730395bf3959d6315a5ad2a160 Mon Sep 17 00:00:00 2001
+From 953f448ccad954348114af09046a67c41a4b1cf0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
-Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
+Subject: [PATCH 11/20] Restyle the viewer and preserve its interactions
 
 Keep native toolbar controls and keyboard navigation while retaining
 media gestures, favorites and opening transitions.
@@ -11,7 +11,9 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
+ .../fullscreen-view/ContentTab.test.ts        |   50 +-
  .../components/fullscreen-view/ContentTab.vue |  311 ++-
+ .../fullscreen-view/FullscreenView.test.ts    |    6 +-
  .../fullscreen-view/FullscreenView.vue        |  406 ++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
@@ -20,8 +22,9 @@ Assisted-By: OpenAI, Meta, DeepSeek
  .../fullscreen-view/zoom-gestures.ts          | 1686 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
+ client/src/test-setup.ts                      |   43 +
  client/src/view-transition.ts                 |   48 +
- 13 files changed, 3169 insertions(+), 292 deletions(-)
+ 16 files changed, 3220 insertions(+), 340 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
@@ -277,6 +280,89 @@ index 0a9f084..5828f33 100644
      opacity: 0.9;
  
      &.blackout {
+diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
+index d98a10a..4427351 100644
+--- a/client/src/components/fullscreen-view/ContentTab.test.ts
++++ b/client/src/components/fullscreen-view/ContentTab.test.ts
+@@ -4,18 +4,6 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
+ import store from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+ 
+-const panzoomInstance = (...args: any[]) => ({
+-    dispose: vi.fn(),
+-    pause: vi.fn(),
+-    resume: vi.fn(),
+-});
+-
+-const createPanZoom = vi.fn(panzoomInstance);
+-
+-vi.mock("panzoom", () => ({
+-    default: (...args: any[]) => createPanZoom(...args),
+-}));
+-
+ const route = { name: "search", params: { page: "1", query: "" } };
+ const push = vi.fn();
+ 
+@@ -67,7 +55,6 @@ describe("ContentTab", () => {
+         store.settings.swapLeftRightPostNavButtons = false;
+         store.settings.favorites = [];
+         store.missingUrls.clear();
+-        createPanZoom.mockClear();
+     });
+ 
+     afterEach(() => {
+@@ -76,27 +63,10 @@ describe("ContentTab", () => {
+         vi.restoreAllMocks();
+     });
+ 
+-    it("clicking the left nav button emits prev and the right emits next by default", async () => {
++    it("does not render tap-left/right nav buttons", () => {
+         const w = mountContentTab(makePost(1));
+-        await w.find(".hidden-nav-left-btn").trigger("click");
+-        expect(w.emitted("prev")).toHaveLength(1);
+-        expect(w.emitted("next")).toBeUndefined();
+-
+-        await w.find(".hidden-nav-right-btn").trigger("click");
+-        expect(w.emitted("next")).toHaveLength(1);
+-        expect(w.emitted("prev")).toHaveLength(1);
+-    });
+-
+-    it("swaps prev/next when swapLeftRightPostNavButtons is enabled", async () => {
+-        store.settings.swapLeftRightPostNavButtons = true;
+-        const w = mountContentTab(makePost(1));
+-
+-        await w.find(".hidden-nav-left-btn").trigger("click");
+-        expect(w.emitted("next")).toHaveLength(1);
+-        expect(w.emitted("prev")).toBeUndefined();
+-
+-        await w.find(".hidden-nav-right-btn").trigger("click");
+-        expect(w.emitted("prev")).toHaveLength(1);
++        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
++        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
+     });
+ 
+     it("does not render the nav buttons when enableClickImageToChange is false", () => {
+@@ -141,20 +111,6 @@ describe("ContentTab", () => {
+         );
+     });
+ 
+-    it("attaches panzoom to the visible progressive image", () => {
+-        store.settings.enablePanZoom = true;
+-        store.settings.highResImages = true;
+-
+-        mountContentTab(makePost(1));
+-
+-        const panzoomTarget = createPanZoom.mock.lastCall?.[0] as HTMLElement;
+-        expect(panzoomTarget.classList.contains("progressive-image")).toBe(
+-            true,
+-        );
+-        expect(panzoomTarget.getAttribute("width")).toBe("100");
+-        expect(panzoomTarget.getAttribute("height")).toBe("100");
+-    });
+-
+     it("shows the low-res image without preloading when high-res images are disabled", () => {
+         const w = mountContentTab(
+             makePost(1, "https://example.com/img.jpg", {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
 index abd188a..5d7ff59 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
@@ -656,6 +742,23 @@ index abd188a..5d7ff59 100644
 -    right: 0;
 -}
  </style>
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 67b84cb..7cf7ead 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -266,7 +266,11 @@ describe("FullscreenView", () => {
+         store.fullscreenPostIndex = 0;
+         const addFav = vi
+             .spyOn(store, "addFavoritePosts")
+-            .mockResolvedValue(undefined);
++            .mockImplementation(async (posts) => {
++                store.settings.favorites = posts.concat(
++                    store.settings.favorites,
++                );
++            });
+         const wrapper = mountView(0);
+ 
+         await wrapper.find('button[title="favorite"]').trigger("click");
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
 index 3341518..c06c2c0 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
@@ -1268,20 +1371,20 @@ index 3341518..c06c2c0 100644
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index e91526a..d3a54cc 100644
+index 59d32c5..3caaab1 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
 @@ -2,7 +2,6 @@
- import { type CSSProperties, computed, ref, watchEffect } from "vue";
+ import { type CSSProperties, computed, ref, watch } from "vue";
  import { useDownloadURL } from "@/composable";
  import store from "@/store";
 -import IconDownload from "~icons/bi/download";
  import TagList from "../TagList.vue";
  import ViewSourceButton from "./ViewSourceButton.vue";
  
-@@ -17,32 +16,30 @@ watchEffect(() => {
-     });
- });
+@@ -25,32 +24,30 @@ watch(
+     { immediate: true },
+ );
  
 -// Add padding if the menu would cover part of the container
 +// Keep scroll targets clear of the overlaid toolbar without shrinking content.
@@ -1326,7 +1429,7 @@ index e91526a..d3a54cc 100644
  
  const styledTags = computed(() =>
      tags.value.map((t) => {
-@@ -55,9 +52,7 @@ const styledTags = computed(() =>
+@@ -63,9 +60,7 @@ const styledTags = computed(() =>
              ret.style = "checkmark";
          } else if (store.query.isExcluded(t.name)) {
              ret.style = "strikethrough";
@@ -1337,7 +1440,7 @@ index e91526a..d3a54cc 100644
              ret.style = "blacklist";
          }
  
-@@ -72,7 +67,10 @@ const styledTags = computed(() =>
+@@ -80,7 +75,10 @@ const styledTags = computed(() =>
              <ViewSourceButton :post="post" />
              <a :href="downloadUrl">
                  <button class="btn-primary btn-rounded download-btn">
@@ -3961,6 +4064,57 @@ index 0000000..e0c2ade
 +import { shallowRef } from "vue";
 +
 +export const openingSample = shallowRef<{ id: number; url: string; held: boolean } | null>(null);
+diff --git a/client/src/test-setup.ts b/client/src/test-setup.ts
+index 5e6e246..f79fc76 100644
+--- a/client/src/test-setup.ts
++++ b/client/src/test-setup.ts
+@@ -20,3 +20,46 @@ console.warn = vi.fn();
+ 
+ // Suppress "Not implemented: Window's scrollTo() method"
+ window.scrollTo = vi.fn();
++
++
++// jsdom gaps the material-web components (src/material-web) rely
++// on: the native dialog's showModal/close, IntersectionObserver,
++// the Web Animations API, and ElementInternals' form-association
++// methods. Stub the missing pieces minimally.
++if (typeof HTMLDialogElement.prototype.showModal !== "function") {
++    HTMLDialogElement.prototype.showModal = function () {
++        this.open = true;
++    };
++    HTMLDialogElement.prototype.close = function () {
++        this.open = false;
++    };
++}
++if (typeof IntersectionObserver !== "function") {
++    class StubIntersectionObserver {
++        observe() {}
++        unobserve() {}
++        disconnect() {}
++    }
++    globalThis.IntersectionObserver =
++        StubIntersectionObserver as unknown as typeof IntersectionObserver;
++}
++if (typeof Element.prototype.animate !== "function") {
++    Element.prototype.animate = function () {
++        return {
++            finished: Promise.resolve(),
++            cancel: () => {},
++        } as unknown as Animation;
++    };
++}
++{
++    const proto = ElementInternals.prototype as unknown as Record<
++        string,
++        unknown
++    >;
++    if (typeof proto.setFormValue !== "function") {
++        proto.setFormValue = () => {};
++    }
++    if (typeof proto.setValidity !== "function") {
++        proto.setValidity = () => {};
++    }
++}
 diff --git a/client/src/view-transition.ts b/client/src/view-transition.ts
 new file mode 100644
 index 0000000..5aa3175
@@ -4016,5 +4170,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.47.3
+2.43.0
 

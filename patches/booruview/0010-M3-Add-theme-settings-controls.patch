@@ -1,7 +1,7 @@
 From 80056ee841a09c9b1cade7e6cd1ad9ad4e478b7a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
-Subject: [PATCH 10/10] [M3] Add theme settings controls
+Subject: [PATCH 10/20] [M3] Add theme settings controls
 
 Expose presets, modes, styles and the freeform hue picker in settings.
 

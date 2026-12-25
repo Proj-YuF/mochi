@@ -1,7 +1,7 @@
-From 69f3b81b420823c9d3b0221cddba7e64fa88c4c6 Mon Sep 17 00:00:00 2001
+From 918f32586a5702651d14d30b3486373a46bd6110 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
-Subject: [PATCH] [M3] Restyle search controls and saved searches
+Subject: [PATCH 13/20] [M3] Restyle search controls and saved searches
 
 Use a Material submit button and retain native search actions and focus
 restoration.
@@ -9,12 +9,13 @@ restoration.
 Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
 ---
  .../src/components/search/QuickTagsButton.vue | 120 +++++++++++++-----
+ .../search/SearchFooterButtons.test.ts        |   6 +-
  .../components/search/SearchFooterButtons.vue |  58 ++++++---
  client/src/components/search/SearchForm.vue   |  83 ++++++------
  client/src/components/search/Suggestions.vue  |  56 ++++----
  .../src/components/sidebar/main/RecentTab.vue |  30 +++--
  .../src/components/sidebar/main/SavedTab.vue  |  45 ++++---
- 6 files changed, 239 insertions(+), 153 deletions(-)
+ 7 files changed, 242 insertions(+), 156 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
 index 1fc94c7..c1324a4 100644
@@ -213,6 +214,34 @@ index 1fc94c7..c1324a4 100644
  .chip-list {
      display: flex;
      flex-direction: column;
+diff --git a/client/src/components/search/SearchFooterButtons.test.ts b/client/src/components/search/SearchFooterButtons.test.ts
+index a30992d..80b5514 100644
+--- a/client/src/components/search/SearchFooterButtons.test.ts
++++ b/client/src/components/search/SearchFooterButtons.test.ts
+@@ -25,13 +25,13 @@ describe("SearchFooterButtons", () => {
+         wrapper = mount(SearchFooterButtons);
+ 
+         expect(store.canSaveSearches).toBe(false);
+-        expect(wrapper.find('button[title="save search"]').exists()).toBe(
++        expect(wrapper.find('button[title="Save search"]').exists()).toBe(
+             false,
+         );
+         expect(wrapper.find('button[title="unsave search"]').exists()).toBe(
+             false,
+         );
+-        expect(wrapper.find('button[title="clear tags"]').exists()).toBe(true);
++        expect(wrapper.find('button[title="Clear search"]').exists()).toBe(true);
+     });
+ 
+     it("shows the bookmark button on the search route", async () => {
+@@ -40,6 +40,6 @@ describe("SearchFooterButtons", () => {
+         wrapper = mount(SearchFooterButtons);
+ 
+         expect(store.canSaveSearches).toBe(true);
+-        expect(wrapper.find('button[title="save search"]').exists()).toBe(true);
++        expect(wrapper.find('button[title="Save search"]').exists()).toBe(true);
+     });
+ });
 diff --git a/client/src/components/search/SearchFooterButtons.vue b/client/src/components/search/SearchFooterButtons.vue
 index d858e51..173d442 100644
 --- a/client/src/components/search/SearchFooterButtons.vue
@@ -767,5 +796,5 @@ index 8bcba1c..1a2335e 100644
  }
  </style>
 -- 
-2.47.3
+2.43.0
 

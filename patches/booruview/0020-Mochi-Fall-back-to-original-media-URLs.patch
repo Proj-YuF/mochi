@@ -1,0 +1,65 @@
+From 1affb6083fe3da0d135d09c27d77bdb054dca2b3 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 25 Dec 2026 00:56:52 +0000
+Subject: [PATCH 20/20] [Mochi] Fall back to original media URLs
+
+Optimized media URLs are generated before the optimized files
+exist, so recent posts return 403 for both optimized variants
+and render blank. Add the original lowres and full URLs to the
+fallback chain after the optimized variants.
+
+Test adaptation: upstream PostContent tests assert the exact
+media chain, expectations updated to include the originals.
+
+Change-Id: I0000000000000000000000000000000000000020
+Assisted-By: Meta
+---
+ client/src/components/PostContent.test.ts |  3 +++
+ client/src/components/PostContent.vue     | 10 ++++++++++
+ 2 files changed, 13 insertions(+)
+
+diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
+index 83d6406..684bb5e 100644
+--- a/client/src/components/PostContent.test.ts
++++ b/client/src/components/PostContent.test.ts
+@@ -108,6 +108,8 @@ describe("PostContent", () => {
+         expect(imageUrls(wrapper)).toEqual([
+             "https://example.com/lo-opt.webp",
+             "https://example.com/img-opt.webp",
++            "https://example.com/lo.jpg",
++            "https://example.com/img.jpg",
+         ]);
+     });
+ 
+@@ -127,6 +129,7 @@ describe("PostContent", () => {
+ 
+             expect(imageUrls(wrapper)).toEqual([
+                 "https://example.com/img-opt.webp",
++                imageUrl,
+             ]);
+         },
+     );
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index cd39bb2..242d901 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -36,6 +36,16 @@ const media = computed(() => [
+         width: post.width,
+         height: post.height,
+     },
++    {
++        url: post.lowres_url,
++        width: post.lowres_width,
++        height: post.lowres_height,
++    },
++    {
++        url: post.image_url,
++        width: post.width,
++        height: post.height,
++    },
+ ]);
+ 
+ const showImage = ref(false);
+-- 
+2.43.0
+

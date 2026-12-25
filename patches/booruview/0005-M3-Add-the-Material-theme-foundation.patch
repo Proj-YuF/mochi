@@ -1,7 +1,7 @@
 From c75d708be6e364cb12323dbf1352ba6a4e678816 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:41 -0500
-Subject: [PATCH 05/10] [M3] Add the Material theme foundation
+Subject: [PATCH 05/20] [M3] Add the Material theme foundation
 
 Generate preset palettes and restore the selected theme before the
 first paint.

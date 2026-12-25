@@ -1,7 +1,7 @@
-From 92bb080173cdbc4c118c0a8b39c83e24906e0d21 Mon Sep 17 00:00:00 2001
+From 259b57df98c7bb7b28ff51afe0b64a3f5e5d0ac8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:56 -0500
-Subject: [PATCH] [M3] Restyle the favorites controls
+Subject: [PATCH 15/20] [M3] Restyle the favorites controls
 
 Apply Material styles to favorites navigation and import.
 
@@ -285,5 +285,5 @@ index b9cbd2c..76b72b0 100644
  }
  
 -- 
-2.47.3
+2.43.0
 
