@@ -1,4 +1,4 @@
-From 8badfecd2237bab0017a6bbc9eb11f8fbaf41617 Mon Sep 17 00:00:00 2001
+From 0c9c47dde8d25fac4cd88f5eaf3ae8c2506350d4 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH 13/20] [M3] Restyle search controls and saved searches
@@ -18,7 +18,7 @@ Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
  7 files changed, 233 insertions(+), 156 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
-index 1fc94c7..3208ee5 100644
+index 1fc94c7..1a7ec33 100644
 --- a/client/src/components/search/QuickTagsButton.vue
 +++ b/client/src/components/search/QuickTagsButton.vue
 @@ -2,13 +2,9 @@
@@ -115,7 +115,7 @@ index 1fc94c7..3208ee5 100644
 +    @include md-tabs-root;
 +    @include md-tabs-secondary;
 +    @include md-tabs-bar;
-+    --container-color: var(--md-sys-color-surface-container-low);
++    --container-color: var(--md-sys-color-surface-container-high);
 +    // The tabs sit flush with the top of the dropdown, as in labs/gb;
 +    // the horizontal padding stays so the labels line up with the
 +    // content below.
@@ -194,7 +194,7 @@ index 1fc94c7..3208ee5 100644
 -    padding: 0.8rem;
 -    background-color: #1c1c1c;
 +    padding: var(--md-sys-space-150);
-+    background-color: var(--md-sys-color-surface-container-low);
++    background-color: var(--md-sys-color-surface-container-high);
      overflow-y: auto;
      max-width: 300px;
      max-height: 350px;
@@ -462,7 +462,7 @@ index df520e5..d8b9dfa 100644
  }
  </style>
 diff --git a/client/src/components/search/Suggestions.vue b/client/src/components/search/Suggestions.vue
-index 49d3502..d645f29 100644
+index 49d3502..f9cf8cf 100644
 --- a/client/src/components/search/Suggestions.vue
 +++ b/client/src/components/search/Suggestions.vue
 @@ -6,7 +6,6 @@ import {
@@ -505,7 +505,7 @@ index 49d3502..d645f29 100644
 -    border: 1px solid $color-lightgray;
 -    color: #000;
 -    padding: 0.5em;
-+    background-color: var(--md-sys-color-surface-container-low);
++    background-color: var(--md-sys-color-surface-container-high);
 +    border: 1px solid var(--md-sys-color-outline-variant);
 +    color: var(--md-sys-color-on-surface);
 +    padding: var(--md-sys-space-100);
@@ -520,7 +520,7 @@ index 49d3502..d645f29 100644
 +        background-color: color-mix(
 +            in srgb,
 +            var(--md-sys-color-on-surface) 8%,
-+            var(--md-sys-color-surface-container-low)
++            var(--md-sys-color-surface-container-high)
 +        );
      }
  }

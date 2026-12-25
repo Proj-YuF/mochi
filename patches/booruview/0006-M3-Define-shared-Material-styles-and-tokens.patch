@@ -1,4 +1,4 @@
-From 0ad41da2f0ad2ce0c2cd8ef9a0ac4aa1359ea9a5 Mon Sep 17 00:00:00 2001
+From 3ec0c8e36106c77be878215de199d1495a54af10 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH 06/20] [M3] Define shared Material styles and tokens
@@ -18,14 +18,14 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
- client/src/assets/_md-menu.scss          | 132 +++++++++
+ client/src/assets/_md-menu.scss          | 134 +++++++++
  client/src/assets/_md-snackbar.scss      |  58 ++++
  client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
  client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2091 insertions(+), 37 deletions(-)
+ 18 files changed, 2093 insertions(+), 37 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -1323,10 +1323,10 @@ index 0000000..fef4d40
 +}
 diff --git a/client/src/assets/_md-menu.scss b/client/src/assets/_md-menu.scss
 new file mode 100644
-index 0000000..e84dae2
+index 0000000..032c3f9
 --- /dev/null
 +++ b/client/src/assets/_md-menu.scss
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,134 @@
 +// Material 3 menus, ported from labs/gb in material-web
 +// (components/menu/menu.scss and _menu-tokens.scss): the
 +// DropdownMenu container and its .dropdown-option items (the chip
@@ -1338,10 +1338,12 @@ index 0000000..e84dae2
 +// group is a distinct container and the stack is separated
 +// by the gap token, with no dividers.
 +
-+// Token mixins, from _menu-tokens.scss.
++// Token mixins, from _menu-tokens.scss. Container colour is
++// surface-container-high by maintainer ruling, deviating from
++// labs/gb surface-container-low.
 +
 +@mixin md-menu-root {
-+    --container-color: var(--md-sys-color-surface-container-low);
++    --container-color: var(--md-sys-color-surface-container-high);
 +    --container-elevation: var(--md-sys-elevation-shadow-2);
 +    --container-shape: var(--md-sys-shape-corner-lg);
 +    --gap: var(--md-sys-space-25);

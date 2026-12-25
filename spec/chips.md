@@ -72,3 +72,8 @@ tags render. One chip component is used everywhere.
   delta once it lands; the word "blacklist" appears nowhere.
 - Add a chip: it appears instantly, no jiggle or other add
   animation.
+
+Menu container colour (maintainer ruling 2026-12-24): all
+menu surfaces use surface-container-high, chip menu, dropdown,
+Quick Tags, autocomplete, view-source. Deliberate deviation
+from labs/gb menu surface-container-low.
