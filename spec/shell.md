@@ -82,3 +82,8 @@ logic, janky. Replacement spike separately: horizontal flick
 on main viewport left to right, inertial spring opening
 sidebar, well tuned, interruptible, polish in spike before
 app integration.
+Maintainer 2026-12-24: sidebar flick overbounce uses
+progressive contents stretch, unclipped. Drawer background
+fixed, content stretches beyond drawer edge, strongest at
+leading edge diminishing with distance, Android non-linear
+stretch model. Spike parameters pending maintainer tuning.
