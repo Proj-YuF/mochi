@@ -60,3 +60,6 @@ panel styling; panels split per domain (see panels.md).
 - Loading shows skeleton tiles, never a spinner overlay;
   reduced motion shows static tiles.
 - Icons are Material Symbols; brand logos unchanged.
+Drawer width (maintainer, 2026-12-24): viewport minus 64px,
+max width 420dp, whichever is smaller. Deliberate deviation
+from M3 fixed 360dp navigation drawer.
