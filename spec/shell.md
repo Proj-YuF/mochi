@@ -87,3 +87,7 @@ progressive contents stretch, unclipped. Drawer background
 fixed, content stretches beyond drawer edge, strongest at
 leading edge diminishing with distance, Android non-linear
 stretch model. Spike parameters pending maintainer tuning.
+Maintainer 2026-12-24: custom preference "Sidebar gestures"
+gates sidebar flick, progressive stretch, and haptic click.
+Swipe-to-change-page removal unconditional, preference off
+does not restore it.
