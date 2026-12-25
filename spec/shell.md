@@ -66,3 +66,6 @@ from M3 fixed 360dp navigation drawer.
 Superseded same day: expanded navigation rail, 220 to 360dp,
 M3 Expressive replacement for navigation drawer. Drawer
 viewport-minus-64 max-420 ruling withdrawn.
+Final ruling same day: drawer max width 306dp, keep current
+16px gap from screen edge. Width is viewport minus 16px,
+capped 306dp. Expanded rail and 420 rulings withdrawn.
