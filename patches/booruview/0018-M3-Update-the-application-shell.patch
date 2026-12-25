@@ -1,20 +1,25 @@
-From 9a925b5829c35e5622057fe1e6955dfce7579d32 Mon Sep 17 00:00:00 2001
+From 32b5fa80d8f7d1eaef17567aa68b01d70af0b897 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
-Subject: [PATCH 18/20] [M3] Update the application shell
+Subject: [PATCH] [M3] Update the application shell
 
 Preserve the streamlined loading experience and adapt the shell to the
 Material controls.
 
 Assisted-By: OpenAI, Meta
 ---
- client/src/App.vue                       | 128 ++++++++++++++---------
- client/src/components/LoadingResults.vue |  56 ----------
- 2 files changed, 77 insertions(+), 107 deletions(-)
+ client/src/App.vue                          | 130 ++++++++++++--------
+ client/src/components/LoadingResults.vue    |  56 ---------
+ client/src/components/PostContainer.test.ts |  43 ++++++-
+ client/src/components/PostContainer.vue     | 123 +++++++++++++++++-
+ client/src/views/FavoritesView.test.ts      |  14 ++-
+ client/src/views/FavoritesView.vue          |   9 +-
+ client/src/views/SearchResultsView.vue      |  10 +-
+ 7 files changed, 269 insertions(+), 116 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 2d16aa0..5a54c43 100644
+index 8179dd8..852b821 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -38,8 +43,8 @@ index 2d16aa0..5a54c43 100644
 +} from "./components/fullscreen-view/shared-element";
  import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue";
  import Toast from "./components/Toast.vue";
- import ChipMenu from "./components/tag-chip/ChipMenu.vue";
-@@ -79,55 +84,64 @@ onUnmounted(() =>
+ import ContentPreferences from "./components/sidebar/footer/ContentPreferences.vue";
+@@ -80,56 +85,65 @@ onUnmounted(() =>
  
  <template>
      <div class="app-outer">
@@ -96,6 +101,7 @@ index 2d16aa0..5a54c43 100644
                  />
 -                <Sidebar />
 -                <ChipMenu />
+-                <ContentPreferences auto-open />
 -                <main
 -                    id="scroll-container"
 -                    ref="main"
@@ -122,6 +128,7 @@ index 2d16aa0..5a54c43 100644
 +            </Transition>
 +            <Sidebar />
 +            <ChipMenu />
++            <ContentPreferences auto-open />
 +            <main
 +                id="scroll-container"
 +                ref="main"
@@ -147,7 +154,7 @@ index 2d16aa0..5a54c43 100644
      </div>
  </template>
  
-@@ -140,8 +154,15 @@ onUnmounted(() =>
+@@ -142,8 +156,15 @@ onUnmounted(() =>
      flex-direction: column;
      width: 100%;
      height: 100%;
@@ -164,7 +171,7 @@ index 2d16aa0..5a54c43 100644
  }
  
  .app {
-@@ -150,20 +171,25 @@ onUnmounted(() =>
+@@ -152,20 +173,25 @@ onUnmounted(() =>
      flex: 1;
      min-height: 0;
  
@@ -257,6 +264,311 @@ index 7ea941c..0000000
 -    }
 -}
 -</style>
+diff --git a/client/src/components/PostContainer.test.ts b/client/src/components/PostContainer.test.ts
+index a70d397..e24814c 100644
+--- a/client/src/components/PostContainer.test.ts
++++ b/client/src/components/PostContainer.test.ts
+@@ -31,9 +31,9 @@ let roCallback: () => void;
+ 
+ const scrollContainer = document.createElement("div");
+ 
+-function mountContainer(posts: Post[], keyed = false) {
++function mountContainer(posts: Post[], keyed = false, loading = false) {
+     return mount(PostContainer, {
+-        props: { posts, keyed, scrollContainer },
++        props: { posts, keyed, scrollContainer, loading },
+         global: { stubs: { PostContent: PostContentStub } },
+     });
+ }
+@@ -179,4 +179,43 @@ describe("PostContainer", () => {
+         const stubs = wrapper.findAllComponents(PostContentStub);
+         expect(stubs.every((s) => s.props("cropped") === false)).toBe(true);
+     });
++
++    it("shows skeleton tiles matching the grid columns while loading", async () => {
++        store.settings.columnSizing = "fixed";
++        store.settings.columnCount = 3;
++        const wrapper = mountContainer([], false, true);
++        await setWidth(wrapper, 1000);
++        const skeleton = wrapper.find(".skeleton");
++        expect(skeleton.exists()).toBe(true);
++        expect(skeleton.attributes("aria-busy")).toBe("true");
++        expect(skeleton.attributes("aria-hidden")).toBe("true");
++        expect(wrapper.findAll(".post-column")).toHaveLength(3);
++        expect(wrapper.findAll(".skeleton-tile")).toHaveLength(12);
++        expect(wrapper.find(".loading-status").text()).toBe("Loading posts");
++        expect(wrapper.findAll(".post-stub")).toHaveLength(0);
++    });
++
++    it("shows posts instead of the skeleton once they arrive", async () => {
++        const wrapper = mountContainer([], false, true);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(true);
++        await wrapper.setProps({ posts: [makePost(1, 100)], loading: false });
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.findAll(".post-stub")).toHaveLength(1);
++        expect(wrapper.find(".loading-status").text()).toBe("");
++    });
++
++    it("keeps showing posts while refetching a populated page", async () => {
++        const wrapper = mountContainer([makePost(1, 100)], false, true);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.findAll(".post-stub")).toHaveLength(1);
++    });
++
++    it("shows no skeleton when idle and empty", async () => {
++        const wrapper = mountContainer([]);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.find(".loading-status").text()).toBe("");
++    });
+ });
+diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
+index dc28d18..362b0b5 100644
+--- a/client/src/components/PostContainer.vue
++++ b/client/src/components/PostContainer.vue
+@@ -1,5 +1,12 @@
+ <script setup lang="ts">
+-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import {
++    computed,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import store from "@/store";
+ import PostContent from "./PostContent.vue";
+ 
+@@ -16,10 +23,16 @@ type ColumnDimensions = {
+     width: number;
+ };
+ 
+-const { posts, keyed, scrollContainer } = defineProps<{
++const {
++    posts,
++    keyed,
++    scrollContainer,
++    loading = false,
++} = defineProps<{
+     posts: Post[];
+     keyed: boolean;
+     scrollContainer: HTMLElement;
++    loading?: boolean;
+ }>();
+ 
+ const container = useTemplateRef("container");
+@@ -126,8 +139,38 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+     return ordered;
+ });
+ 
++// Skeleton tiles while loading with nothing to show yet. They use
++// the same columns and gaps as the post grid, so the layout does
++// not shift when posts arrive. Aspect ratios cycle per tile and
++// offset per column, like the masonry heights they stand in for.
++const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
++const showSkeleton = computed(() => loading && posts.length === 0);
++const skeletonColumns = computed<string[][]>(() => {
++    const count = columnDimensions.value?.count ?? 1;
++    return Array.from({ length: count }, (_, col) =>
++        Array.from(
++            { length: 4 },
++            (_, row) =>
++                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length],
++        ),
++    );
++});
++
+ const obs = new ResizeObserver(onResize);
+ 
++// The skeleton and the post grid are different elements sharing
++// one ref; move the observer across the swap or resizes after
++// loading would go unnoticed.
++watch(container, (el, prev) => {
++    if (prev) {
++        obs.unobserve(prev);
++    }
++    if (el) {
++        obs.observe(el);
++        onResize();
++    }
++});
++
+ onMounted(() => {
+     obs.observe(container.value!);
+     // This needs to be called so we can calculate the layout in time for
+@@ -141,7 +184,31 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div class="post-container" ref="container">
++    <p class="loading-status" role="status">
++        {{ showSkeleton ? "Loading posts" : "" }}
++    </p>
++    <div
++        v-if="showSkeleton"
++        class="post-container skeleton"
++        ref="container"
++        aria-busy="true"
++        aria-hidden="true"
++        inert
++    >
++        <div
++            class="post-column"
++            v-for="(col, colIndex) in skeletonColumns"
++            :key="colIndex"
++        >
++            <div
++                class="skeleton-tile"
++                v-for="(ratio, rowIndex) in col"
++                :key="rowIndex"
++                :style="{ aspectRatio: ratio }"
++            ></div>
++        </div>
++    </div>
++    <div v-else class="post-container" ref="container">
+         <div class="post-column" v-for="col in orderedPosts">
+             <PostContent
+                 v-for="post in col"
+@@ -158,6 +225,56 @@ onUnmounted(() => {
+ </template>
+ 
+ <style lang="scss" scoped>
++.loading-status {
++    position: absolute;
++    width: 1px;
++    height: 1px;
++    overflow: hidden;
++    clip-path: inset(50%);
++    white-space: nowrap;
++}
++
++.skeleton-tile {
++    border-radius: var(--md-sys-shape-corner-sm);
++    background-color: color-mix(
++        in oklab,
++        var(--md-sys-color-on-surface) 8%,
++        var(--md-sys-color-surface)
++    );
++
++    // 45 degree diagonal shimmer toward the bottom right, on a
++    // 1.2s cycle. The band is on-surface at 16 percent, derived
++    // from the token so it works in every theme. Shared fixed
++    // attachment keeps every tile sweeping in sync. Under reduced
++    // motion there is no shimmer: the tile stays a flat fill.
++    @media (prefers-reduced-motion: no-preference) {
++        background-image: linear-gradient(
++            45deg,
++            transparent 40%,
++            hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%,
++            transparent 60%
++        );
++        background-size: 250% 250%;
++        background-attachment: fixed;
++        animation: skeleton-shimmer 1.2s linear infinite;
++    }
++
++    @media (forced-colors: active) {
++        forced-color-adjust: none;
++        background-color: GrayText;
++        background-image: none;
++    }
++}
++
++@keyframes skeleton-shimmer {
++    from {
++        background-position: 100% 100%;
++    }
++    to {
++        background-position: 0% 0%;
++    }
++}
++
+ .post-container {
+     display: flex;
+     flex-direction: row;
+diff --git a/client/src/views/FavoritesView.test.ts b/client/src/views/FavoritesView.test.ts
+index fdee10f..735f146 100644
+--- a/client/src/views/FavoritesView.test.ts
++++ b/client/src/views/FavoritesView.test.ts
+@@ -9,7 +9,7 @@ import FavoritesView from "@/views/FavoritesView.vue";
+ 
+ const PostContainerStub = defineComponent({
+     name: "PostContainer",
+-    props: ["posts", "keyed", "scrollContainer"],
++    props: ["posts", "keyed", "scrollContainer", "loading"],
+     template: '<div class="pc-stub"></div>',
+ });
+ const FooterStub = defineComponent({
+@@ -98,6 +98,18 @@ describe("FavoritesView", () => {
+         expect(wrapper.findComponent(FooterStub).exists()).toBe(false);
+     });
+ 
++    it("renders the loading skeleton while account favorites load", () => {
++        store.fetchingAccountData = true;
++        wrapper = mountView();
++        const pc = wrapper.findComponent(PostContainerStub);
++        expect(pc.exists()).toBe(true);
++        expect(pc.props("loading")).toBe(true);
++        expect(pc.props("posts")).toEqual([]);
++        expect(wrapper.text()).not.toContain(
++            "you don't have any favorites yet",
++        );
++    });
++
+     it("renders the post container and footer when favorites exist", () => {
+         setFavorites(3);
+         wrapper = mountView();
+diff --git a/client/src/views/FavoritesView.vue b/client/src/views/FavoritesView.vue
+index 88c5ddf..acb12fc 100644
+--- a/client/src/views/FavoritesView.vue
++++ b/client/src/views/FavoritesView.vue
+@@ -42,7 +42,14 @@ useScrollRestoration();
+ <template>
+     <FavoritesHeader />
+     <div class="spacer"></div>
+-    <NoResults v-if="favPosts.length === 0">
++    <PostContainer
++        v-if="favPosts.length === 0 && store.fetchingAccountData"
++        :posts="[]"
++        :scroll-container="mainContainer"
++        :keyed="false"
++        :loading="true"
++    />
++    <NoResults v-else-if="favPosts.length === 0">
+         you don't have any favorites yet
+     </NoResults>
+     <NoResults v-else-if="store.totalPostCount === 0">
+diff --git a/client/src/views/SearchResultsView.vue b/client/src/views/SearchResultsView.vue
+index 4b7bb33..2f8d7f0 100644
+--- a/client/src/views/SearchResultsView.vue
++++ b/client/src/views/SearchResultsView.vue
+@@ -24,7 +24,14 @@ useScrollRestoration();
+         @prev="store.prevPage()"
+         @next="store.nextPage()"
+     />
+-    <NoResults v-if="store.totalPostCount === 0 && store.hasSearched">
++    <PostContainer
++        v-if="store.fetchingPosts && store.totalPostCount === 0"
++        :posts="[]"
++        :scroll-container="mainContainer"
++        :keyed="false"
++        :loading="true"
++    />
++    <NoResults v-else-if="store.totalPostCount === 0 && store.hasSearched">
+         no results :(
+     </NoResults>
+     <template v-else-if="store.totalPostCount > 0">
+@@ -33,6 +40,7 @@ useScrollRestoration();
+             :posts="store.postsForCurrentPage() || []"
+             :scroll-container="mainContainer"
+             :keyed="false"
++            :loading="store.fetchingPosts"
+         />
+         <p
+             v-if="store.maxPage() > 200 && store.currentPage >= 200"
 -- 
 2.43.0
 

@@ -1,20 +1,43 @@
-From a642016282aa0ab38705b68de7efe53a1fb0109d Mon Sep 17 00:00:00 2001
+From bee11ac32c47a607d9a8a0563e212278f8987cb1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:12 -0500
-Subject: [PATCH 09/20] [M3] Add the content preferences dialog
+Subject: [PATCH] [M3] Add the content preferences dialog
 
 Expose the local rating and exclusion preferences with confirmation and
 information dialogs.
 
 Assisted-By: OpenAI, Meta
 ---
- .../components/sidebar/footer/Blacklist.vue   | 124 +------
- .../sidebar/footer/ContentPreferences.vue     | 344 ++++++++++++++++++
- 2 files changed, 363 insertions(+), 105 deletions(-)
+ client/src/App.vue                            |   2 +
+ .../components/sidebar/footer/Blacklist.vue   | 124 +-----
+ .../sidebar/footer/ContentPreferences.test.ts |  73 ++++
+ .../sidebar/footer/ContentPreferences.vue     | 365 ++++++++++++++++++
+ 4 files changed, 459 insertions(+), 105 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/ContentPreferences.test.ts
  create mode 100644 client/src/components/sidebar/footer/ContentPreferences.vue
 
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 2d16aa0..8179dd8 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -18,6 +18,7 @@ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+ import LoadingResults from "./components/LoadingResults.vue";
+ import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue";
+ import Toast from "./components/Toast.vue";
++import ContentPreferences from "./components/sidebar/footer/ContentPreferences.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+ import { useDontShowAgain, useRelativeTime } from "./composable";
+ 
+@@ -105,6 +106,7 @@ onUnmounted(() =>
+                 />
+                 <Sidebar />
+                 <ChipMenu />
++                <ContentPreferences auto-open />
+                 <main
+                     id="scroll-container"
+                     ref="main"
 diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
-index be54d3b..3005c2d 100644
+index be54d3b..978532b 100644
 --- a/client/src/components/sidebar/footer/Blacklist.vue
 +++ b/client/src/components/sidebar/footer/Blacklist.vue
 @@ -1,100 +1,34 @@
@@ -41,8 +64,8 @@ index be54d3b..3005c2d 100644
 -// Consider NSFW enabled if the user hasn't blacklisted rating:explicit
 -const nsfwEnabled = computed(
 -    () => blacklist.value.findIndex((t) => t.name === "rating:explicit") === -1,
-+// Policy-managed tags (ratings, the mandatory exclusion, and the
-+// controversial preset while it is enabled) are not shown here; they
++// Policy-managed tags (ratings, and the controversial preset
++// while it is enabled) are not shown here; they
 +// are managed in Content preferences. Manual exclusions stay in force
 +// either way, and preset tags become editable again when the preset
 +// is disabled.
@@ -172,14 +195,93 @@ index be54d3b..3005c2d 100644
  .chips-container {
      margin-top: 1rem;
      display: flex;
+diff --git a/client/src/components/sidebar/footer/ContentPreferences.test.ts b/client/src/components/sidebar/footer/ContentPreferences.test.ts
+new file mode 100644
+index 0000000..5bf00b9
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ContentPreferences.test.ts
+@@ -0,0 +1,73 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { nextTick } from "vue";
++import ContentPreferences from "@/components/sidebar/footer/ContentPreferences.vue";
++import "@/material-web/dialog/dialog";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function dialogShowSpy() {
++    const dialog = wrapper!.find("md-dialog").element as HTMLElement & {
++        show: () => Promise<void>;
++    };
++    return vi.spyOn(dialog, "show").mockResolvedValue(undefined);
++}
++
++describe("ContentPreferences auto-open", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++        vi.restoreAllMocks();
++    });
++
++    it("opens on mount when a choice is needed, with no button", async () => {
++        store.contentPolicyNeedsChoice = true;
++        const proto = customElements.get("md-dialog")!.prototype as {
++            show: () => Promise<void>;
++        };
++        const show = vi.spyOn(proto, "show").mockResolvedValue(undefined);
++        wrapper = mount(ContentPreferences, { props: { autoOpen: true } });
++        await nextTick();
++        const buttons = wrapper
++            .findAll("md-gb-button")
++            .map((b) => b.text().trim());
++        expect(buttons).not.toContain("Content preferences");
++        expect(show).toHaveBeenCalledTimes(1);
++    });
++
++    it("stays closed when no choice is needed, then opens when one is", async () => {
++        wrapper = mount(ContentPreferences, { props: { autoOpen: true } });
++        const show = dialogShowSpy();
++        await nextTick();
++        expect(show).not.toHaveBeenCalled();
++        store.contentPolicyNeedsChoice = true;
++        await nextTick();
++        expect(show).toHaveBeenCalledTimes(1);
++    });
++
++    it("does not auto-open the Settings instance", async () => {
++        store.contentPolicyNeedsChoice = true;
++        wrapper = mount(ContentPreferences);
++        const show = dialogShowSpy();
++        await nextTick();
++        expect(show).not.toHaveBeenCalled();
++        const buttons = wrapper
++            .findAll("md-gb-button")
++            .map((b) => b.text().trim());
++        expect(buttons).toContain("Content preferences");
++    });
++
++    it("lists real_life among the controversial exclusions", () => {
++        wrapper = mount(ContentPreferences);
++        const items = wrapper.findAll("li").map((li) => li.text());
++        expect(items).toContain("real_life");
++        expect(items).toContain("guro");
++        expect(items).toContain("scat");
++    });
++});
 diff --git a/client/src/components/sidebar/footer/ContentPreferences.vue b/client/src/components/sidebar/footer/ContentPreferences.vue
 new file mode 100644
-index 0000000..6e72662
+index 0000000..7db44c0
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ContentPreferences.vue
-@@ -0,0 +1,344 @@
+@@ -0,0 +1,365 @@
 +<script setup lang="ts">
-+import { ref, useTemplateRef } from "vue";
++import { onMounted, ref, useTemplateRef, watch } from "vue";
 +import { useDialogBackDismiss, useDialogOpenState } from "@/back-dismiss";
 +import { contentRatings } from "@/blacklist";
 +import { controversialExclusions } from "@/content-policy";
@@ -193,6 +295,12 @@ index 0000000..6e72662
 +// The slice of the md-dialog element API this component uses, as in
 +// ThemeSettings.
 +type DialogElement = HTMLElementTagNameMap["md-dialog"];
++
++// With autoOpen the component renders no button and opens itself
++// whenever the stored preferences need a (new) choice: first
++// visit, existing users who never confirmed, or malformed stored
++// data. The Settings instance leaves it off and opens on click.
++const { autoOpen = false } = defineProps<{ autoOpen?: boolean }>();
 +
 +const parentDialog = useTemplateRef<DialogElement>("parentDialog");
 +const confirmationDialog = useTemplateRef<DialogElement>("confirmationDialog");
@@ -268,6 +376,21 @@ index 0000000..6e72662
 +    void parentDialog.value?.show();
 +}
 +
++onMounted(() => {
++    if (autoOpen && store.contentPolicyNeedsChoice) {
++        open();
++    }
++});
++
++watch(
++    () => store.contentPolicyNeedsChoice,
++    (needsChoice) => {
++        if (autoOpen && needsChoice && !parentOpen.open.value) {
++            open();
++        }
++    },
++);
++
 +function onAdditionalToggle(event: Event) {
 +    additionalOpen.value = (event.target as HTMLDetailsElement).open;
 +}
@@ -319,7 +442,7 @@ index 0000000..6e72662
 +</script>
 +
 +<template>
-+    <md-gb-button type="button" color="text" @click="open">
++    <md-gb-button v-if="!autoOpen" type="button" color="text" @click="open">
 +        Content preferences
 +    </md-gb-button>
 +

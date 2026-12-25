@@ -1,7 +1,7 @@
-From 58b8ef93bdd6170ab500ca5022e5ca8a230f89e6 Mon Sep 17 00:00:00 2001
+From bd941f1459bdce84f9ee641ca0669f8dc00c936f Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
-Subject: [PATCH 03/20] Enforce locally stored content preferences
+Subject: [PATCH] Enforce locally stored content preferences
 
 Assisted-By: OpenAI, Meta
 ---
@@ -12,13 +12,16 @@ Assisted-By: OpenAI, Meta
  client/src/components/ContentWarning.vue      | 220 ------------------
  .../fullscreen-view/FullscreenView.vue        |  22 +-
  client/src/components/search/SearchForm.vue   |  20 +-
- client/src/content-policy.ts                  | 125 ++++++++++
+ client/src/content-policy.test.ts             | 163 +++++++++++++
+ client/src/content-policy.ts                  |  89 +++++++
  client/src/router.test.ts                     |   7 +-
  client/src/searchable-route.ts                |  80 +++++--
- client/src/store.ts                           | 123 +++++++++-
- 11 files changed, 355 insertions(+), 404 deletions(-)
+ client/src/store.ts                           | 134 ++++++++++-
+ client/src/test-helpers.ts                    |   2 +
+ 13 files changed, 495 insertions(+), 404 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
+ create mode 100644 client/src/content-policy.test.ts
  create mode 100644 client/src/content-policy.ts
 
 diff --git a/client/src/App.test.ts b/client/src/App.test.ts
@@ -561,12 +564,181 @@ index ca8d737..df520e5 100644
  function doTagSearch(query: string) {
      if (smartSuggestionValue.value.length === 0) {
          return;
+diff --git a/client/src/content-policy.test.ts b/client/src/content-policy.test.ts
+new file mode 100644
+index 0000000..0de1b75
+--- /dev/null
++++ b/client/src/content-policy.test.ts
+@@ -0,0 +1,163 @@
++import { beforeEach, describe, expect, it } from "vitest";
++import {
++    controversialExclusions,
++    effectiveExclusions,
++    isPolicyManaged,
++} from "@/content-policy";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++
++function exclusionNames(
++    cap: Rating,
++    controversial: boolean,
++    manual: Tag[] = [],
++): string[] {
++    return effectiveExclusions(cap, controversial, manual).map(
++        (tag) => tag.name,
++    );
++}
++
++describe("controversial preset", () => {
++    it("includes real_life in the optional preset", () => {
++        expect(controversialExclusions).toContain("real_life");
++        expect(exclusionNames("explicit", true)).toContain("real_life");
++    });
++
++    it("does not exclude real_life when the preset is disabled", () => {
++        expect(exclusionNames("explicit", false)).not.toContain("real_life");
++        expect(isPolicyManaged("real_life", false)).toBe(false);
++        expect(isPolicyManaged("real_life", true)).toBe(true);
++    });
++
++    it("keeps a manual real_life exclusion while the preset is disabled", () => {
++        expect(
++            exclusionNames("explicit", false, [makeTag("real_life")]),
++        ).toContain("real_life");
++    });
++
++    it("does not auto-exclude guro or scat at a General cap", () => {
++        const names = exclusionNames("general", false);
++        expect(names).not.toContain("guro");
++        expect(names).not.toContain("scat");
++        expect(names).toContain("rating:sensitive");
++    });
++
++    it("excludes guro and scat only through the preset", () => {
++        const names = exclusionNames("general", true);
++        expect(names).toContain("guro");
++        expect(names).toContain("scat");
++    });
++});
++
++describe("loadContentPolicy", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    it("needs a choice when nothing is stored, without persisting", () => {
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++        expect(localStorage.getItem("contentPolicy")).toBeNull();
++    });
++
++    it("does not migrate a legacy rating blacklist", () => {
++        localStorage.setItem("consented", "true");
++        store.settings.blacklist = [makeTag("rating:explicit")];
++        store.loadContentPolicy();
++        // No legacy mapping: the restrictive default stands and the
++        // dialog shows for a fresh choice.
++        expect(store.contentPolicy.rating).toBe("general");
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++    });
++
++    it("needs a choice for stored values never confirmed in the dialog", () => {
++        localStorage.setItem(
++            "contentPolicy",
++            JSON.stringify({ rating: "explicit", controversial: false }),
++        );
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "explicit",
++            controversial: false,
++        });
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++    });
++
++    it("accepts a confirmed stored choice", () => {
++        localStorage.setItem(
++            "contentPolicy",
++            JSON.stringify({
++                rating: "sensitive",
++                controversial: false,
++                confirmed: true,
++            }),
++        );
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "sensitive",
++            controversial: false,
++        });
++        expect(store.contentPolicyNeedsChoice).toBe(false);
++    });
++
++    it.each([
++        ["not json", "{oops"],
++        ["a bare string", JSON.stringify("general")],
++        [
++            "an invalid rating",
++            JSON.stringify({
++                rating: "x",
++                controversial: true,
++                confirmed: true,
++            }),
++        ],
++        [
++            "a non-boolean preset",
++            JSON.stringify({
++                rating: "general",
++                controversial: "yes",
++                confirmed: true,
++            }),
++        ],
++        ["null", "null"],
++    ])("needs a choice again for malformed stored data: %s", (_label, raw) => {
++        localStorage.setItem("contentPolicy", raw);
++        store.loadContentPolicy();
++        expect(store.contentPolicy).toEqual({
++            rating: "general",
++            controversial: true,
++        });
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++        // The malformed value is not silently overwritten.
++        expect(localStorage.getItem("contentPolicy")).toBe(raw);
++    });
++
++    it("needs a choice again for malformed stored manual exclusions", () => {
++        localStorage.setItem(
++            "contentPolicy",
++            JSON.stringify({
++                rating: "general",
++                controversial: true,
++                confirmed: true,
++            }),
++        );
++        store.settings.blacklist = [{ name: 42 }] as unknown as Tag[];
++        store.loadContentPolicy();
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++        expect(store.contentExclusions()).toBeNull();
++    });
++
++    it("save confirms the choice and clears the flag", () => {
++        store.loadContentPolicy();
++        expect(store.contentPolicyNeedsChoice).toBe(true);
++        store.saveContentPolicy({ rating: "sensitive", controversial: true });
++        expect(store.contentPolicyNeedsChoice).toBe(false);
++        store.loadContentPolicy();
++        expect(store.contentPolicyNeedsChoice).toBe(false);
++        expect(store.contentPolicy.rating).toBe("sensitive");
++    });
++});
 diff --git a/client/src/content-policy.ts b/client/src/content-policy.ts
 new file mode 100644
-index 0000000..cb1f39d
+index 0000000..5c6609e
 --- /dev/null
 +++ b/client/src/content-policy.ts
-@@ -0,0 +1,125 @@
+@@ -0,0 +1,89 @@
 +import { contentRatings, defaultNSFWBlacklist, ratingTag } from "./blacklist";
 +
 +export const ratings: Rating[] = [...contentRatings];
@@ -576,11 +748,13 @@ index 0000000..cb1f39d
 +    controversial: boolean;
 +};
 +
-+const mandatoryExcludedTag = "real_life";
-+
-+export const controversialExclusions: string[] = defaultNSFWBlacklist().map(
-+    (tag) => tag.name,
-+);
++// The optional controversial preset. `real_life` belongs to the
++// preset, not to a hardcoded mandatory exclusion, and no tag is
++// auto-excluded merely because the rating cap is General.
++export const controversialExclusions: string[] = [
++    ...defaultNSFWBlacklist().map((tag) => tag.name),
++    "real_life",
++];
 +
 +function isRatingTagName(name: string): boolean {
 +    return contentRatings.some((rating) => name === ratingTag(rating));
@@ -591,60 +765,24 @@ index 0000000..cb1f39d
 +}
 +
 +// Tags the content preferences own: ratings are decided by the local
-+// maximum rating, `real_life` is always excluded, and the controversial
-+// preset tags are managed while the preset is enabled. Manual entries
-+// for preset tags stay editable while the preset is disabled.
++// maximum rating, and the controversial preset tags (including
++// `real_life`) are managed while the preset is enabled. Manual
++// entries for preset tags stay editable while the preset is
++// disabled.
 +export function isPolicyManaged(
 +    name: string,
 +    controversialEnabled: boolean,
 +): boolean {
 +    return (
 +        isRatingTagName(name) ||
-+        name === mandatoryExcludedTag ||
 +        (controversialEnabled && isControversialTagName(name))
 +    );
 +}
 +
-+function validTagNames(manual: unknown): string[] | null {
-+    if (!Array.isArray(manual)) {
-+        return null;
-+    }
-+    if (
-+        !manual.every(
-+            (tag) => tag != null && typeof (tag as Tag).name === "string",
-+        )
-+    ) {
-+        return null;
-+    }
-+    return manual.map((tag) => (tag as Tag).name);
-+}
-+
-+// Map a legacy blacklist (which stored one `rating:<rating>` tag per
-+// disallowed rating) to a maximum rating. The result never newly
-+// includes a rating the legacy list excluded: it is the rating just
-+// below the lowest excluded one. Unrecorded, malformed, or ambiguous
-+// legacy choices (no rating tags at all) start at General.
-+export function legacyRating(recorded: boolean, manual: unknown): Rating {
-+    const names = validTagNames(manual);
-+    if (!recorded || names == null) {
-+        return "general";
-+    }
-+    const excluded = new Set(names);
-+    if (!contentRatings.some((rating) => excluded.has(ratingTag(rating)))) {
-+        return "general";
-+    }
-+    for (let i = 0; i < contentRatings.length; i++) {
-+        if (excluded.has(ratingTag(contentRatings[i]))) {
-+            return contentRatings[i - 1] ?? "general";
-+        }
-+    }
-+    return "general";
-+}
-+
-+// The exclusions in force: manual exclusions (with legacy rating tags
-+// dropped, since the local maximum rating replaces them), the always
-+// enforced `real_life`, every rating above the maximum, and the
-+// controversial preset while it is enabled.
++// The exclusions in force: manual exclusions (with rating tags
++// dropped, since the local maximum rating replaces them), every
++// rating above the maximum, and the controversial preset while it
++// is enabled.
 +export function effectiveExclusions(
 +    cap: Rating,
 +    controversialEnabled: boolean,
@@ -653,8 +791,6 @@ index 0000000..cb1f39d
 +    const names = new Set(
 +        manual.map((tag) => tag.name).filter((name) => !isRatingTagName(name)),
 +    );
-+    names.add(mandatoryExcludedTag);
-+
 +    const capIndex = ratings.indexOf(cap);
 +    for (const rating of ratings.slice(capIndex < 0 ? 0 : capIndex + 1)) {
 +        names.add(ratingTag(rating));
@@ -855,24 +991,23 @@ index 0973895..e364fc1 100644
  
      return Object.assign(state, {
 diff --git a/client/src/store.ts b/client/src/store.ts
-index db234ea..aac483b 100644
+index db234ea..aed0671 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
-@@ -1,6 +1,13 @@
+@@ -1,6 +1,12 @@
  import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
  import type { RouteLocation } from "vue-router";
  import { TAG_FETCH_DEBOUNCE_MS } from "./config";
 +import {
 +    type ContentPreferences,
 +    effectiveExclusions,
-+    legacyRating,
 +    postAllowed,
 +    ratings,
 +} from "./content-policy";
  import {
      CURRENT_ACCOUNT_DATA_VERSION,
      migrateAccountData,
-@@ -160,7 +167,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+@@ -160,7 +166,20 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
  
  export type ColumnSizing = "fixed" | "dynamic";
  
@@ -880,6 +1015,12 @@ index db234ea..aac483b 100644
 +
  type Store = {
 +    contentPolicy: ContentPreferences;
++    // True when the stored preferences are missing, were never
++    // confirmed in the dialog, or are malformed or invalid, and
++    // when stored manual exclusions are malformed. The content
++    // preferences dialog must show again so the user re-chooses;
++    // there is no silent fallback.
++    contentPolicyNeedsChoice: boolean;
 +    loadContentPolicy(): void;
 +    saveContentPolicy(policy: ContentPreferences): void;
 +    contentExclusions(): Tag[] | null;
@@ -887,11 +1028,12 @@ index db234ea..aac483b 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -355,6 +369,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -355,6 +374,104 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
  
  const store = reactive<Store>({
      account: readAccountFromLocalStorage(),
 +    contentPolicy: { rating: "general", controversial: true },
++    contentPolicyNeedsChoice: false,
 +
 +    loadContentPolicy() {
 +        const fallback: ContentPreferences = {
@@ -899,6 +1041,7 @@ index db234ea..aac483b 100644
 +            controversial: true,
 +        };
 +        let policy: ContentPreferences = { ...fallback };
++        let needsChoice = true;
 +
 +        try {
 +            const raw = localStorage.getItem(CONTENT_POLICY_KEY);
@@ -913,35 +1056,37 @@ index db234ea..aac483b 100644
 +                        rating: saved.rating,
 +                        controversial: saved.controversial,
 +                    };
++                    // Only a save from the dialog confirms the
++                    // choice. Values persisted without one (first
++                    // visit, existing users, a legacy seed) and
++                    // malformed or invalid values show the dialog
++                    // again instead of silently falling back.
++                    needsChoice = saved.confirmed !== true;
 +                }
-+            } else {
-+                // Seed the local maximum rating from a clearly recorded
-+                // legacy choice, without touching stored exclusions.
-+                // Guest exclusions are available synchronously; an
-+                // account whose data has not loaded yet keeps the
-+                // restrictive default rather than guessing.
-+                const recorded = localStorage.getItem("consented") === "true";
-+                const manual = this.account?.data
-+                    ? this.account.data.blacklist
-+                    : !this.account
-+                      ? this.settings.blacklist
-+                      : null;
-+                if (manual == null) {
-+                    this.contentPolicy = policy;
-+                    return;
-+                }
-+                policy.rating = legacyRating(recorded, manual);
 +            }
 +        } catch {
 +            policy = { ...fallback };
++            needsChoice = true;
++        }
++
++        // Malformed stored manual exclusions also bring the dialog
++        // back. Only judge the list that is actually in force:
++        // guest settings, or account data once it has loaded.
++        const manual = !this.account
++            ? this.settings.blacklist
++            : this.account.data?.blacklist;
++        if (
++            manual !== undefined &&
++            (!Array.isArray(manual) ||
++                !manual.every(
++                    (tag) => tag != null && typeof tag.name === "string",
++                ))
++        ) {
++            needsChoice = true;
 +        }
 +
 +        this.contentPolicy = policy;
-+        try {
-+            localStorage.setItem(CONTENT_POLICY_KEY, JSON.stringify(policy));
-+        } catch {
-+            // The resolved preferences still apply for this session.
-+        }
++        this.contentPolicyNeedsChoice = needsChoice;
 +    },
 +
 +    saveContentPolicy(policy: ContentPreferences) {
@@ -957,12 +1102,14 @@ index db234ea..aac483b 100644
 +            JSON.stringify({
 +                rating: policy.rating,
 +                controversial: policy.controversial,
++                confirmed: true,
 +            }),
 +        );
 +        this.contentPolicy = {
 +            rating: policy.rating,
 +            controversial: policy.controversial,
 +        };
++        this.contentPolicyNeedsChoice = false;
 +    },
 +
 +    contentExclusions(): Tag[] | null {
@@ -986,7 +1133,7 @@ index db234ea..aac483b 100644
      fetchingAccountData: false,
      missingUrls: new Set(),
  
-@@ -591,6 +697,7 @@ const store = reactive<Store>({
+@@ -591,6 +708,7 @@ const store = reactive<Store>({
                  ...this.parseAccountDataFromAPI(preloadedData),
              };
              await this.applySettingsFromAccount(preloadedData.settings ?? null);
@@ -994,7 +1141,7 @@ index db234ea..aac483b 100644
              return;
          }
  
-@@ -668,6 +775,7 @@ const store = reactive<Store>({
+@@ -668,6 +786,7 @@ const store = reactive<Store>({
                  };
                  throw err;
              }
@@ -1002,18 +1149,18 @@ index db234ea..aac483b 100644
          } finally {
              this.fetchingAccountData = false;
          }
-@@ -1045,6 +1153,10 @@ const store = reactive<Store>({
+@@ -1045,6 +1164,10 @@ const store = reactive<Store>({
          }
  
          this.settingsAlreadyLoaded = true;
 +
-+        // After the settings loop so the guest blacklist it loaded is
-+        // available for the one-time legacy rating mapping.
++        // After the settings loop so the guest blacklist it loaded
++        // can be checked for malformed stored exclusions.
 +        this.loadContentPolicy();
      },
  
      saveSettingsToLocalStorage() {
-@@ -1542,7 +1654,7 @@ function getRoutes(): Store["routes"] {
+@@ -1542,7 +1665,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -1022,7 +1169,7 @@ index db234ea..aac483b 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1563,7 +1675,14 @@ function getRoutes(): Store["routes"] {
+@@ -1563,7 +1686,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,
@@ -1038,6 +1185,19 @@ index db234ea..aac483b 100644
              tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
              saveSettings: () => store.saveSettings(),
              settings: () => store.settings,
+diff --git a/client/src/test-helpers.ts b/client/src/test-helpers.ts
+index a674a45..79e98e6 100644
+--- a/client/src/test-helpers.ts
++++ b/client/src/test-helpers.ts
+@@ -48,6 +48,8 @@ export const errJson = (status: number, body: unknown) => {
+ export const resetStore = () => {
+     store.account = null;
+     store.fetchingAccountData = false;
++    store.contentPolicy = { rating: "general", controversial: true };
++    store.contentPolicyNeedsChoice = false;
+     store.fullscreenPostIndex = null;
+     store.routes.search.reset();
+     store.routes.favorites.reset();
 -- 
 2.43.0
 
