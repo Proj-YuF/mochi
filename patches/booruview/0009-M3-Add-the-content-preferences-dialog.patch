@@ -1,7 +1,7 @@
-From b58ab449df752d36cacd7249c8c54f4a09df09c9 Mon Sep 17 00:00:00 2001
+From f49e65699835bf1cb11989bc1b35a3775b86b267 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:12 -0500
-Subject: [PATCH] [M3] Add the content preferences dialog
+Subject: [PATCH 09/10] [M3] Add the content preferences dialog
 
 Expose the local rating and exclusion preferences with confirmation and
 information dialogs.
@@ -486,5 +486,5 @@ index 0000000..59b9725
 +}
 +</style>
 -- 
-2.47.3
+2.43.0
 

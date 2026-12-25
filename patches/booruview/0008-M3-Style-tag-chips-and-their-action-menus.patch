@@ -1,7 +1,7 @@
-From 6a40d3f3113a0a44b73715fc1e4940cee8d64660 Mon Sep 17 00:00:00 2001
+From 09cf3e14538fe4c6e1870847e5c2b6cded0dc0e0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
-Subject: [PATCH] [M3] Style tag chips and their action menus
+Subject: [PATCH 08/10] [M3] Style tag chips and their action menus
 
 Retain grouped actions and semantic colors while removing chip reflow
 animation.
@@ -245,7 +245,7 @@ index 1224ed8..2b2294b 100644
  }
  </style>
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 73f455b..f740df7 100644
+index 5929345..c88a5bf 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -3,9 +3,6 @@ import { computed, onMounted, ref, toValue, useTemplateRef } from "vue";
@@ -264,7 +264,7 @@ index 73f455b..f740df7 100644
      [`tag-${tag.tag.type}`]: true,
 +    selected: tag.style === "checkmark",
      strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
-     jiggle: jiggle && !hasJiggled,
+     jiggle: jiggle && !hasJiggled.value,
  }));
 @@ -88,17 +86,37 @@ onMounted(() => {
  </script>
@@ -800,10 +800,10 @@ index e863c18..5090df7 100644
  }
  </style>
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index ce4274d..2b14f30 100644
+index f90269a..4584eb3 100644
 --- a/client/src/main.test.ts
 +++ b/client/src/main.test.ts
-@@ -22,6 +22,8 @@ vi.mock("./ripple/ripple", () => ({
+@@ -26,6 +26,8 @@ vi.mock("./ripple/ripple", () => ({
      initRipple: vi.fn(),
  }));
  
@@ -813,7 +813,7 @@ index ce4274d..2b14f30 100644
      router: { install: () => {}, push: vi.fn() },
  }));
 diff --git a/client/src/main.ts b/client/src/main.ts
-index cd5bce4..300b54b 100644
+index 7ff4ce5..f48c5ab 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
 @@ -1,3 +1,4 @@
@@ -822,5 +822,5 @@ index cd5bce4..300b54b 100644
  import "virtual:mochi-theme.css";
  import "./ripple/ripple.scss";
 -- 
-2.47.3
+2.43.0
 

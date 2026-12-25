@@ -12,7 +12,7 @@ set -euo pipefail
 repo_root="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
 booruview_url="https://codeberg.org/jessienyan/booruview.git"
-booruview_pin="a7c0163c2a3d736d854ba23dab41ec402544fc48"
+booruview_pin="dabf6606b50488476fbedce6a86dce4c49ec6ace"
 material_web_url="https://github.com/material-components/material-web.git"
 material_web_pin="46a045119726ee955824676abef18d1d7f355c4a"
 

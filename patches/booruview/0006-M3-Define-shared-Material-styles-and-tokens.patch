@@ -1,7 +1,7 @@
-From 807b5d9647680d39434facac002c012d3a118273 Mon Sep 17 00:00:00 2001
+From 0ad41da2f0ad2ce0c2cd8ef9a0ac4aa1359ea9a5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
-Subject: [PATCH] [M3] Define shared Material styles and tokens
+Subject: [PATCH 06/10] [M3] Define shared Material styles and tokens
 
 Provide reusable component styles and system tokens for the interface.
 
@@ -43,7 +43,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  create mode 100644 client/src/assets/material-symbols.woff2
 
 diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
-index 5986587..a846e77 100644
+index c923003..a846e77 100644
 --- a/client/src/assets/_buttons.scss
 +++ b/client/src/assets/_buttons.scss
 @@ -1,5 +1,8 @@
@@ -55,31 +55,31 @@ index 5986587..a846e77 100644
  .btn-primary {
      $bg: $color-primary;
      $border: $color-primary-lighter;
-@@ -9,11 +12,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
+@@ -13,11 +16,6 @@
+         cursor: default;
+         filter: brightness(0.75) grayscale(0.2);
+     }
+-
 -    &:not(:disabled):hover {
 -        background-color: lighten($bg, 2.5%);
 -        border-color: lighten($border, 2.5%);
 -    }
--
-     &:disabled {
+ }
+ 
+ .btn-primary-darker {
+@@ -33,11 +31,6 @@
          cursor: default;
          filter: brightness(0.75) grayscale(0.2);
-@@ -29,11 +27,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
+     }
+-
 -    &:not(:disabled):hover {
 -        background-color: lighten($bg, 2.5%);
 -        border-color: lighten($border, 2.5%);
 -    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75) grayscale(0.2);
-@@ -46,14 +39,9 @@
+ }
+ 
+ .btn-gray {
+@@ -46,38 +39,28 @@
  
      background-color: $bg;
      border: 1px solid $border;
@@ -87,15 +87,15 @@ index 5986587..a846e77 100644
 +    color: var(--md-sys-color-on-surface);
      cursor: pointer;
  
+     &:disabled {
+         cursor: default;
+         filter: brightness(0.75);
+     }
+-
 -    &:not(:disabled):hover {
 -        background-color: lighten($bg, 2.5%);
 -        border-color: lighten($border, 2.5%);
 -    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75);
-@@ -61,19 +49,14 @@
  }
  
  .btn-danger {
@@ -110,14 +110,18 @@ index 5986587..a846e77 100644
 +    color: var(--md-sys-color-on-error-container);
      cursor: pointer;
  
+     &:disabled {
+         cursor: default;
+         filter: contrast(0.5) brightness(0.5);
+     }
+-
 -    &:not(:disabled):hover {
 -        background-color: lighten($bg, 2.5%);
 -        border-color: lighten($border, 2.5%);
 -    }
--
-     &:disabled {
-         cursor: default;
-         filter: contrast(0.5) brightness(0.5);
+ }
+ 
+ .btn-rounded {
 @@ -89,3 +72,6 @@
      width: 100%;
      margin: 1em 0;
@@ -2523,5 +2527,5 @@ literal 0
 HcmV?d00001
 
 -- 
-2.47.3
+2.43.0
 

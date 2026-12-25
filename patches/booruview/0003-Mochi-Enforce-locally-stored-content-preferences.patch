@@ -1,7 +1,7 @@
-From 9e3c479922b48bcc7526d0d064c6b6d998ebaba9 Mon Sep 17 00:00:00 2001
+From 58b8ef93bdd6170ab500ca5022e5ca8a230f89e6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
-Subject: [PATCH] [Mochi] Enforce locally stored content preferences
+Subject: [PATCH 03/10] Enforce locally stored content preferences
 
 Assisted-By: OpenAI, Meta
 ---
@@ -34,7 +34,7 @@ index 6e50755..239543b 100644
                  ChipMenu: true,
                  FullscreenView: true,
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 5694ce1..f8f8439 100644
+index 124501f..2d16aa0 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -13,7 +13,6 @@ import { RouterView, useRoute } from "vue-router";
@@ -73,9 +73,9 @@ index 5694ce1..f8f8439 100644
 -
 -        <template v-else>
              <NightlyMaintenanceBanner />
- 
              <!-- banners go here -->
-@@ -146,7 +129,6 @@ onUnmounted(() =>
+ 
+@@ -145,7 +128,6 @@ onUnmounted(() =>
                      />
                  </Teleport>
              </div>
@@ -693,7 +693,7 @@ index 0000000..cb1f39d
 +    );
 +}
 diff --git a/client/src/router.test.ts b/client/src/router.test.ts
-index 296674f..c2b6dc5 100644
+index 925d235..919d1b5 100644
 --- a/client/src/router.test.ts
 +++ b/client/src/router.test.ts
 @@ -74,8 +74,9 @@ describe("router", () => {
@@ -719,7 +719,7 @@ index 296674f..c2b6dc5 100644
  
      it("overwrites the stored query only when the URL query changed", async () => {
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
-index 928b694..4adeb08 100644
+index 0973895..e364fc1 100644
 --- a/client/src/searchable-route.ts
 +++ b/client/src/searchable-route.ts
 @@ -7,6 +7,7 @@ import type {
@@ -855,7 +855,7 @@ index 928b694..4adeb08 100644
  
      return Object.assign(state, {
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 7f87473..026c452 100644
+index db234ea..aac483b 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
 @@ -1,6 +1,13 @@
@@ -870,9 +870,9 @@ index 7f87473..026c452 100644
 +    ratings,
 +} from "./content-policy";
  import {
-     ACCOUNT_DATA_KEYS,
      CURRENT_ACCOUNT_DATA_VERSION,
-@@ -138,7 +145,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+     migrateAccountData,
+@@ -160,7 +167,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
  
  export type ColumnSizing = "fixed" | "dynamic";
  
@@ -887,10 +887,10 @@ index 7f87473..026c452 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -308,6 +322,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
- }
+@@ -355,6 +369,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
  
  const store = reactive<Store>({
+     account: readAccountFromLocalStorage(),
 +    contentPolicy: { rating: "general", controversial: true },
 +
 +    loadContentPolicy() {
@@ -983,37 +983,37 @@ index 7f87473..026c452 100644
 +        );
 +    },
 +
-     account: JSON.parse(localStorage.getItem("account") || "null"),
      fetchingAccountData: false,
-     accountDataVersionNewer: false,
-@@ -515,6 +621,7 @@ const store = reactive<Store>({
-                 saved_searches: [],
+     missingUrls: new Set(),
+ 
+@@ -591,6 +697,7 @@ const store = reactive<Store>({
                  ...this.parseAccountDataFromAPI(preloadedData),
              };
+             await this.applySettingsFromAccount(preloadedData.settings ?? null);
 +            this.loadContentPolicy();
              return;
          }
  
-@@ -555,6 +662,7 @@ const store = reactive<Store>({
-                 saved_searches: [],
-                 ...this.parseAccountDataFromAPI(data),
-             };
+@@ -668,6 +775,7 @@ const store = reactive<Store>({
+                 };
+                 throw err;
+             }
 +            this.loadContentPolicy();
-         } catch (e) {
-             console.error(e);
-             this.toast = {
-@@ -813,6 +921,10 @@ const store = reactive<Store>({
+         } finally {
+             this.fetchingAccountData = false;
+         }
+@@ -1045,6 +1153,10 @@ const store = reactive<Store>({
+         }
  
-         // Make the version explicit. Data without a marker is v1.
-         storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
+         this.settingsAlreadyLoaded = true;
 +
 +        // After the settings loop so the guest blacklist it loaded is
 +        // available for the one-time legacy rating mapping.
 +        this.loadContentPolicy();
      },
  
-     saveSettings() {
-@@ -1275,7 +1387,7 @@ function getRoutes(): Store["routes"] {
+     saveSettingsToLocalStorage() {
+@@ -1542,7 +1654,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -1022,7 +1022,7 @@ index 7f87473..026c452 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1296,7 +1408,14 @@ function getRoutes(): Store["routes"] {
+@@ -1563,7 +1675,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,
@@ -1039,5 +1039,5 @@ index 7f87473..026c452 100644
              saveSettings: () => store.saveSettings(),
              settings: () => store.settings,
 -- 
-2.47.3
+2.43.0
 

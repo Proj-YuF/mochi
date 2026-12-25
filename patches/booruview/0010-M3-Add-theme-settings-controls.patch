@@ -1,19 +1,19 @@
-From ebd04a15d779e32ef70a9f314559783daf02f135 Mon Sep 17 00:00:00 2001
+From 80056ee841a09c9b1cade7e6cd1ad9ad4e478b7a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
-Subject: [PATCH] [M3] Add theme settings controls
+Subject: [PATCH 10/10] [M3] Add theme settings controls
 
 Expose presets, modes, styles and the freeform hue picker in settings.
 
 Assisted-By: OpenAI
 ---
- .../components/sidebar/footer/SettingsTab.vue | 603 +++++++------
+ .../components/sidebar/footer/SettingsTab.vue | 611 +++++++------
  .../sidebar/footer/ThemeSettings.vue          | 800 ++++++++++++++++++
- 2 files changed, 1157 insertions(+), 246 deletions(-)
+ 2 files changed, 1161 insertions(+), 250 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
 
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index 4fded15..8823360 100644
+index aa72f03..d22aa90 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
 +++ b/client/src/components/sidebar/footer/SettingsTab.vue
 @@ -4,8 +4,8 @@ import store, {
@@ -44,17 +44,12 @@ index 4fded15..8823360 100644
  function onChangePostHeight(e: Event) {
      const $el = e.target as HTMLInputElement;
  
-@@ -254,244 +265,277 @@ function importData() {
+@@ -266,20 +277,26 @@ function importData() {
  
  <template>
      <div class="settings-container">
+-        <h2>app</h2>
 +        <h2>theme</h2>
-+
-+        <div class="settings-group">
-+            <ThemeSettings class="settings-item" />
-+        </div>
-+
-         <h2>app</h2>
  
 -        <div class="input-group">
 -            <label>
@@ -66,6 +61,13 @@ index 4fded15..8823360 100644
 -                periodically check for updates</label
 -            >
 +        <div class="settings-group">
++            <ThemeSettings class="settings-item" />
+         </div>
+ 
+-        <div class="input-group" v-if="store.account">
++        <h2>app</h2>
++
++        <div class="settings-group">
 +            <div class="input-group">
 +                <label>
 +                    <input
@@ -75,6 +77,21 @@ index 4fded15..8823360 100644
 +                    />
 +                    periodically check for updates</label
 +                >
++            </div>
++            <div class="input-group" v-if="store.account">
+             <label>
+                 <input
+                     type="checkbox"
+@@ -289,236 +306,263 @@ function importData() {
+                 sync settings to account on this device</label
+             >
+             <p class="text-pink">
+-                <IconInfoCircle class="bi" /> this checkbox is local to your
+-                device so you can opt-opt on specific devices, e.g. your phone.
++                <md-gb-icon class="ui-icon" aria-hidden="true">info</md-gb-icon>
++                this checkbox is local to your device so you can opt-opt on
++                specific devices, e.g. your phone.
+             </p>
 +            </div>
          </div>
  
@@ -513,7 +530,7 @@ index 4fded15..8823360 100644
          </p>
  
          <p>
-@@ -499,52 +543,55 @@ function importData() {
+@@ -526,52 +570,55 @@ function importData() {
              another device, enter the code and click import.
          </p>
  
@@ -611,7 +628,7 @@ index 4fded15..8823360 100644
              </div>
          </div>
      </div>
-@@ -553,36 +600,101 @@ function importData() {
+@@ -580,36 +627,101 @@ function importData() {
  <style lang="scss" scoped>
  @import "@/assets/buttons";
  @import "@/assets/form";
@@ -723,7 +740,7 @@ index 4fded15..8823360 100644
  }
  
  label {
-@@ -598,8 +710,7 @@ label {
+@@ -625,8 +737,7 @@ label {
      button {
          border-top-right-radius: 5px;
          border-bottom-right-radius: 5px;
@@ -1540,5 +1557,5 @@ index 0000000..ca788dd
 +}
 +</style>
 -- 
-2.47.3
+2.43.0
 

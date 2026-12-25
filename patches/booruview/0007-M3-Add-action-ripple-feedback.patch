@@ -1,7 +1,7 @@
-From 1c12246c8dd084e2365ae9ef5e66b55ed1987f99 Mon Sep 17 00:00:00 2001
+From 77591cbee3e81ac3bda20e2faff38f46e25610b6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:28 -0500
-Subject: [PATCH] [M3] Add action ripple feedback
+Subject: [PATCH 07/10] [M3] Add action ripple feedback
 
 Apply the ripple to actionable controls while avoiding duplicate and
 disabled targets.
@@ -17,10 +17,10 @@ Assisted-By: OpenAI, Xiaomi
  create mode 100644 client/src/ripple/ripple.ts
 
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index 7064da9..ce4274d 100644
+index 7fdd772..f90269a 100644
 --- a/client/src/main.test.ts
 +++ b/client/src/main.test.ts
-@@ -18,6 +18,10 @@ vi.mock("./theme/store", () => ({
+@@ -22,6 +22,10 @@ vi.mock("./theme/store", () => ({
      initTheme: vi.fn(),
  }));
  
@@ -32,7 +32,7 @@ index 7064da9..ce4274d 100644
      router: { install: () => {}, push: vi.fn() },
  }));
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 86202e4..cd5bce4 100644
+index 76b9321..7ff4ce5 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
 @@ -1,8 +1,10 @@
@@ -41,19 +41,19 @@ index 86202e4..cd5bce4 100644
 +import "./ripple/ripple.scss";
  import { createApp } from "vue";
  import App from "./App.vue";
- import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
 +import { initRipple } from "./ripple/ripple";
- import { isStaleSchemaVersionEvent } from "./migrations";
  import { router } from "./router";
- import store, { APP_VERSION_TTL_MS, STALE_CLIENT_MSG } from "./store";
-@@ -52,6 +54,7 @@ if (buildId) {
+ import { installScrollRestoration } from "./scroll-restore";
+ import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
+@@ -53,6 +55,7 @@ if (buildId) {
  }
  
  initTheme();
 +initRipple();
- store.loadSettings();
- store.fetchAccountData();
- 
+ store.loadSettingsFromLocalStorage();
+ // fetchAccountData reports its own failures via toast
+ store.fetchAccountData().catch(() => {});
 diff --git a/client/src/ripple/ripple.scss b/client/src/ripple/ripple.scss
 new file mode 100644
 index 0000000..29c9348
@@ -419,5 +419,5 @@ index 0000000..19985ce
 +    });
 +}
 -- 
-2.47.3
+2.43.0
 

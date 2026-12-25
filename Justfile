@@ -3,7 +3,7 @@
 # are cloned at pinned revisions and composed at build time.
 #
 # Pins (full commit SHAs):
-#   booruview    a7c0163c2a3d736d854ba23dab41ec402544fc48
+#   booruview    dabf6606b50488476fbedce6a86dce4c49ec6ace
 #   material-web 46a045119726ee955824676abef18d1d7f355c4a
 # The pins also live in scripts/compose.sh, which is the single place
 # that performs the cloning; keep the two in sync when a pin moves.
