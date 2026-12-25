@@ -147,3 +147,7 @@ being changed.
 | 0018 application shell | shell.md |
 | 0019 Material Symbols | shell.md |
 | 0020 original media fallback | viewer.md, shell.md |
+Maintainer direction 2026-12-24: a big UI revamp with wide
+reaching changes is coming soon. Until then, changes on top of
+upstream MUST be minimally invasive, SCSS-first, small diffs,
+easy to drop or rework when revamp lands.
