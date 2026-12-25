@@ -67,3 +67,6 @@ tags render. One chip component is used everywhere.
 - Semantic colours present in every scheme, light and dark.
 - Menu groups, vocabulary, and icons match the phase 2
   delta once it lands; the word "blacklist" appears nowhere.
+Maintainer 2026-12-24: no animation when a new tag chip is
+added. FLIP applies to toggle reflow of existing chips only,
+new chip appears instantly.
