@@ -52,3 +52,6 @@ and feedback surfaces, plus snackbar and error reporting.
 Phase 2 delta (maintainer, 2026-12-24): settings items MUST
 render as segmented list items, gapped, switches matching the
 M3 list component. Shipped panels do not deliver this.
+Maintainer clarification: shipped switches and list items do
+not match the Material 3 specification. Phase 2 MUST bring
+both to spec, gb list and switch styles, not approximations.
