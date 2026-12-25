@@ -77,3 +77,8 @@ skip dismissed entries to the route beyond.
 Bottom gap outcome 2026-12-24: shell height 100dvh, no bottom
 safe-area padding on shell, grid bleeds under gesture bar,
 main keeps bottom inset as scroll end clearance.
+Maintainer 2026-12-24: remove current swipe-to-change-page
+logic, janky. Replacement spike separately: horizontal flick
+on main viewport left to right, inertial spring opening
+sidebar, well tuned, interruptible, polish in spike before
+app integration.
