@@ -1,4 +1,4 @@
-From 38cab41c575153a1c4b0e70df01d5aa129977abf Mon Sep 17 00:00:00 2001
+From cfd0d9bdd0f553cd7728f0bfc23c70c42b0321e3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] Restyle the viewer and preserve its interactions
@@ -11,21 +11,27 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
- .../fullscreen-view/ContentTab.test.ts        |   86 +-
- .../components/fullscreen-view/ContentTab.vue |  370 +++-
+ .../fullscreen-view/ContentTab.test.ts        |  144 +-
+ .../components/fullscreen-view/ContentTab.vue |  525 +++-
  .../fullscreen-view/FullscreenView.test.ts    |   57 +-
- .../fullscreen-view/FullscreenView.vue        |  489 +++--
+ .../fullscreen-view/FullscreenView.vue        |  513 +++-
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
+ .../components/fullscreen-view/Preloader.vue  |   23 -
+ .../fullscreen-view/PreloaderWrapper.vue      |   18 -
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
  .../fullscreen-view/shared-element.test.ts    |  104 +
- .../fullscreen-view/shared-element.ts         |  371 ++++
- .../fullscreen-view/zoom-gestures.test.ts     |  545 +++++
- .../fullscreen-view/zoom-gestures.ts          | 1855 +++++++++++++++++
+ .../fullscreen-view/shared-element.ts         |  371 +++
+ .../fullscreen-view/zoom-gestures.test.ts     |  831 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2116 +++++++++++++++++
+ .../sidebar/footer/SettingsTab.test.ts        |   10 +
+ .../components/sidebar/footer/SettingsTab.vue |   42 -
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/test-setup.ts                      |   43 +
  client/src/view-transition.ts                 |   48 +
- 17 files changed, 3869 insertions(+), 343 deletions(-)
+ 21 files changed, 4645 insertions(+), 444 deletions(-)
+ delete mode 100644 client/src/components/fullscreen-view/Preloader.vue
+ delete mode 100644 client/src/components/fullscreen-view/PreloaderWrapper.vue
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
@@ -283,7 +289,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..abb054a 100644
+index d98a10a..95d8323 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
 @@ -4,18 +4,6 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
@@ -305,7 +311,22 @@ index d98a10a..abb054a 100644
  const route = { name: "search", params: { page: "1", query: "" } };
  const push = vi.fn();
  
-@@ -67,7 +55,6 @@ describe("ContentTab", () => {
+@@ -46,9 +34,12 @@ const makePost = (
+ 
+ let wrapper: ReturnType<typeof mount> | null = null;
+ 
+-function mountContentTab(post: Post) {
++function mountContentTab(
++    post: Post,
++    props: Record<string, unknown> = {},
++) {
+     const w = mount(ContentTab, {
+-        props: { post },
++        props: { post, ...props },
+     });
+     wrapper = w;
+     return w;
+@@ -67,7 +58,6 @@ describe("ContentTab", () => {
          store.settings.swapLeftRightPostNavButtons = false;
          store.settings.favorites = [];
          store.missingUrls.clear();
@@ -313,12 +334,13 @@ index d98a10a..abb054a 100644
      });
  
      afterEach(() => {
-@@ -76,27 +63,10 @@ describe("ContentTab", () => {
+@@ -76,34 +66,66 @@ describe("ContentTab", () => {
          vi.restoreAllMocks();
      });
  
 -    it("clicking the left nav button emits prev and the right emits next by default", async () => {
--        const w = mountContentTab(makePost(1));
++    it("does not render tap-left/right nav buttons", () => {
+         const w = mountContentTab(makePost(1));
 -        await w.find(".hidden-nav-left-btn").trigger("click");
 -        expect(w.emitted("prev")).toHaveLength(1);
 -        expect(w.emitted("next")).toBeUndefined();
@@ -326,25 +348,81 @@ index d98a10a..abb054a 100644
 -        await w.find(".hidden-nav-right-btn").trigger("click");
 -        expect(w.emitted("next")).toHaveLength(1);
 -        expect(w.emitted("prev")).toHaveLength(1);
--    });
--
--    it("swaps prev/next when swapLeftRightPostNavButtons is enabled", async () => {
--        store.settings.swapLeftRightPostNavButtons = true;
-+    it("does not render tap-left/right nav buttons", () => {
-         const w = mountContentTab(makePost(1));
--
--        await w.find(".hidden-nav-left-btn").trigger("click");
--        expect(w.emitted("next")).toHaveLength(1);
--        expect(w.emitted("prev")).toBeUndefined();
--
--        await w.find(".hidden-nav-right-btn").trigger("click");
--        expect(w.emitted("prev")).toHaveLength(1);
 +        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
 +        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
      });
  
-     it("does not render the nav buttons when enableClickImageToChange is false", () => {
-@@ -141,20 +111,6 @@ describe("ContentTab", () => {
+-    it("swaps prev/next when swapLeftRightPostNavButtons is enabled", async () => {
+-        store.settings.swapLeftRightPostNavButtons = true;
+-        const w = mountContentTab(makePost(1));
++    it("renders inert aria-hidden neighbor slides either side", () => {
++        const w = mountContentTab(makePost(2), {
++            prevPost: makePost(1, "https://example.com/prev.jpg", {
++                lowres_url_optimized: "https://example.com/prev.webp",
++            }),
++            nextPost: makePost(3, "https://example.com/next.jpg", {
++                lowres_url_optimized: "https://example.com/next.webp",
++            }),
++            canPrev: true,
++            canNext: true,
++        });
++        const prev = w.find(".pager-slide-prev");
++        const next = w.find(".pager-slide-next");
++        for (const slide of [prev, next]) {
++            expect(slide.attributes("aria-hidden")).toBe("true");
++            expect(slide.attributes("inert")).toBeDefined();
++        }
++        expect(prev.find("img").attributes("src")).toContain("prev.webp");
++        expect(next.find("img").attributes("src")).toContain("next.webp");
++        expect(w.find(".pager-slide-current").exists()).toBe(true);
++    });
+ 
+-        await w.find(".hidden-nav-left-btn").trigger("click");
+-        expect(w.emitted("next")).toHaveLength(1);
+-        expect(w.emitted("prev")).toBeUndefined();
++    it("shows a poster, not a video, for a video neighbor", () => {
++        const w = mountContentTab(makePost(1), {
++            nextPost: makePost(2, "https://example.com/movie.mp4", {
++                lowres_url_optimized: "https://example.com/poster.webp",
++            }),
++            canNext: true,
++        });
++        const next = w.find(".pager-slide-next");
++        expect(next.find("video").exists()).toBe(false);
++        expect(next.find("img").attributes("src")).toBe(
++            "https://example.com/poster.webp",
++        );
++    });
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
+-        expect(w.emitted("prev")).toHaveLength(1);
++    it("keeps an empty neighbor slide across a page boundary", () => {
++        const w = mountContentTab(makePost(1), {
++            nextPost: null,
++            canNext: true,
++        });
++        const next = w.find(".pager-slide-next");
++        expect(next.classes()).toContain("pager-slide-empty");
++        expect(next.find("img").exists()).toBe(false);
+     });
+ 
+-    it("does not render the nav buttons when enableClickImageToChange is false", () => {
+-        store.settings.enableClickImageToChange = false;
+-        const w = mountContentTab(makePost(1));
+-        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
+-        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
++    it("wraps the current video for paging gestures", () => {
++        const w = mountContentTab(
++            makePost(1, "https://example.com/movie.mp4"),
++        );
++        expect(
++            w.find(".pager-slide-current .fullscreen-video-box video")
++                .exists(),
++        ).toBe(true);
+     });
+ 
+     it("renders a video element for a video post", () => {
+@@ -141,20 +163,6 @@ describe("ContentTab", () => {
          );
      });
  
@@ -365,7 +443,7 @@ index d98a10a..abb054a 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
-@@ -206,4 +162,40 @@ describe("ContentTab", () => {
+@@ -206,4 +214,40 @@ describe("ContentTab", () => {
              "https://example.com/anim.gif",
          );
      });
@@ -407,10 +485,10 @@ index d98a10a..abb054a 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..845f6ae 100644
+index abd188a..c0cb571 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,37 @@
+@@ -1,24 +1,54 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -439,43 +517,108 @@ index abd188a..845f6ae 100644
 +    suppressNextLeaveAnimation,
 +} from "./shared-element";
  import store from "@/store";
- import PreloaderWrapper from "./PreloaderWrapper.vue";
+-import PreloaderWrapper from "./PreloaderWrapper.vue";
  
  const imgRef = useTemplateRef("imgRef");
 -const leftNavBtn = useTemplateRef("leftNavBtn");
 -const rightNavBtn = useTemplateRef("rightNavBtn");
 -const { post } = defineProps<{ post: Post }>();
-+const { post, slideFrom = "right" } = defineProps<{
++const videoWrapRef = useTemplateRef("videoWrapRef");
++const trackRef = useTemplateRef("trackRef");
++const {
++    post,
++    prevPost = null,
++    nextPost = null,
++    canPrev = false,
++    canNext = false,
++    slideFrom = "right",
++    navigate,
++} = defineProps<{
 +    post: Post;
++    // Same-page neighbors for the pager track; null across a page
++    // boundary (the slide stays empty and navigation loads async)
++    // or at the ends.
++    prevPost?: Post | null;
++    nextPost?: Post | null;
++    canPrev?: boolean;
++    canNext?: boolean;
 +    slideFrom?: "left" | "right";
++    navigate?: (dir: -1 | 1) => Promise<void>;
 +}>();
 +const contentTab = useTemplateRef("contentTab");
  const htmlRoot = document.body.parentElement as HTMLElement;
  const overscrollCssClass = "mobile-noscroll";
  const isVideo = useIsVideo(() => post);
 -const emit = defineEmits(["prev", "next"]);
-+const emit = defineEmits(["prev", "next", "dismiss"]);
++const emit = defineEmits(["dismiss"]);
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +43,57 @@ const media = computed(() => [
+@@ -30,6 +60,104 @@ const media = computed(() => [
      },
  ]);
  
++function neighborData(getPost: () => Post | null) {
++    const neighborContent = useFullscreenMediaURLs(() => getPost() ?? post);
++    const neighborIsVideo = useIsVideo(() => getPost() ?? post);
++    return computed(() => {
++        const neighbor = getPost();
++        if (!neighbor) {
++            return null;
++        }
++        return {
++            post: neighbor,
++            isVideo: neighborIsVideo.value,
++            poster:
++                neighbor.lowres_url_optimized || neighbor.lowres_url,
++            media: [
++                {
++                    url: neighborContent.value.url,
++                    width: neighborContent.value.width,
++                    height: neighborContent.value.height,
++                },
++            ],
++            previewUrls: neighbor.lowres_url_optimized
++                ? [neighbor.lowres_url_optimized]
++                : [],
++        };
++    });
++}
++const prevNeighbor = neighborData(() => prevPost);
++const nextNeighbor = neighborData(() => nextPost);
++
++// A gesture commit settles the track onto the neighbor slide,
++// then navigation swaps the post; the track resets with no
++// animation. Button/keyboard navigation instead slides the
++// track from the neighbor (the post just left) to the new post.
++let commitPending = false;
 +let slideAnimation: Animation | null = null;
 +watch(
 +    () => post.id,
 +    async () => {
-+        await nextTick();
-+        const el = contentTab.value;
-+        if (!el || matchMedia("(prefers-reduced-motion: reduce)").matches) {
++        zoomGestures?.reset();
++        if (commitPending) {
++            commitPending = false;
 +            return;
 +        }
++        await nextTick();
++        const track = trackRef.value;
++        const stage = contentTab.value;
++        if (
++            !track ||
++            !stage ||
++            matchMedia("(prefers-reduced-motion: reduce)").matches
++        ) {
++            return;
++        }
++        const stride = stage.clientWidth + 40;
 +        slideAnimation?.cancel();
-+        slideAnimation = el.animate(
++        slideAnimation = track.animate(
 +            [
-+                { translate: slideFrom === "right" ? "100% 0" : "-100% 0" },
-+                { translate: "0 0" },
++                {
++                    transform: `translateX(${slideFrom === "right" ? stride : -stride}px)`,
++                },
++                { transform: "translateX(0px)" },
 +            ],
 +            {
 +                duration: 240,
@@ -516,7 +659,7 @@ index abd188a..845f6ae 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,11 +101,75 @@ const previewUrls = computed(() => {
+@@ -37,145 +165,322 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -525,22 +668,25 @@ index abd188a..845f6ae 100644
 -    el: () => imgRef.value?.img ?? null,
 -    key: () => post.id,
 -});
-+// Astryx-modelled pan/zoom gestures (zoom-gestures.ts) replace the
-+// panzoom library: pinch/double-tap zoom-to-point with overshoot,
-+// touch momentum coast and rubber-banding, and drag-to-dismiss at
-+// fitted size. Tap-to-change-post is preserved through the
-+// controller's tap callback (delayed only so a double-tap can zoom).
++// Astryx-modelled gestures (zoom-gestures.ts): pinch/double-tap
++// zoom-to-point with overshoot, touch momentum coast and
++// rubber-banding, drag-to-dismiss at fitted size, and the
++// 3-slide pager. Paging and dismiss run on the video wrapper
++// too, and with pan/zoom disabled; only zoom is gated by the
++// setting. No tap-left/right navigation.
 +let zoomGestures: ZoomGestures | null = null;
++let mounted = true;
 +watch(
-+    () => imgRef.value?.img ?? null,
-+    (img) => {
++    () => imgRef.value?.img ?? videoWrapRef.value ?? null,
++    (el) => {
 +        zoomGestures?.dispose();
 +        zoomGestures = null;
-+        if (!img || isVideo.value) {
++        const track = trackRef.value;
++        if (!el || !track) {
 +            return;
 +        }
 +        zoomGestures = createZoomGestures({
-+            el: img,
++            el,
 +            enabled: () => store.settings.enablePanZoom && !isVideo.value,
 +            isBusy: () =>
 +                contentTab.value
@@ -557,23 +703,33 @@ index abd188a..845f6ae 100644
 +                    cancelViewerEnter(viewer);
 +                }
 +            },
-+            onTap: (x, pointerType) => {
-+                if (
-+                    pointerType === "mouse" ||
-+                    !store.settings.enableClickImageToChange ||
-+                    (zoomGestures?.getScale() ?? 1) > 1.01
-+                ) {
-+                    return;
-+                }
-+                if (x < window.innerWidth / 2) {
-+                    onNavLeftClick();
-+                } else {
-+                    onNavRightClick();
-+                }
-+            },
 +            onDismissCommit: () => {
 +                suppressNextLeaveAnimation();
 +                emit("dismiss");
++            },
++            // Native video controls own the bottom 48px.
++            excludeBottomPx: isVideo.value ? 48 : undefined,
++            page: {
++                track,
++                canPrev: () => canPrev,
++                canNext: () => canNext,
++                onCommit: async (dir) => {
++                    commitPending = true;
++                    const fromId = post.id;
++                    try {
++                        await navigate?.(dir);
++                    } catch {
++                        // Fall through to the springback below.
++                    }
++                    await nextTick();
++                    // Navigation did not land (load failed or the
++                    // post stayed): spring the track back instead
++                    // of stranding it on the neighbor/empty slide.
++                    if (mounted && commitPending && post.id === fromId) {
++                        commitPending = false;
++                        zoomGestures?.returnPage();
++                    }
++                },
 +            },
 +            chrome: () => {
 +                const viewer = contentTab.value?.closest(".fullscreen-viewer");
@@ -590,14 +746,29 @@ index abd188a..845f6ae 100644
 +    },
 +    { flush: "post" },
 +);
-+watch(
-+    () => post.id,
-+    () => zoomGestures?.reset(),
-+);
  
- function onNavLeftClick() {
-     if (store.settings.swapLeftRightPostNavButtons) {
-@@ -59,96 +187,158 @@ function onNavRightClick() {
+-function onNavLeftClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("next");
+-    } else {
+-        emit("prev");
+-    }
++let mouseStart: { id: number; x: number; y: number } | null = null;
++function onBackgroundPointerDown(e: PointerEvent) {
++    mouseStart =
++        e.pointerType === "mouse" && e.button === 0
++            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
++            : null;
+ }
+ 
+-function onNavRightClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("prev");
+-    } else {
+-        emit("next");
++function onBackgroundPointerCancel(e: PointerEvent) {
++    if (mouseStart?.id === e.pointerId) {
++        mouseStart = null;
      }
  }
  
@@ -605,17 +776,16 @@ index abd188a..845f6ae 100644
 -const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
 -    if (e.button !== 0) {
 -        return;
-+let mouseStart: { id: number; x: number; y: number } | null = null;
-+function onBackgroundPointerDown(e: PointerEvent) {
-+    mouseStart =
-+        e.pointerType === "mouse" && e.button === 0
-+            ? { id: e.pointerId, x: e.clientX, y: e.clientY }
-+            : null;
-+}
-+
-+function onBackgroundPointerCancel(e: PointerEvent) {
-+    if (mouseStart?.id === e.pointerId) {
-+        mouseStart = null;
++function onBackgroundPointerUp(e: PointerEvent) {
++    const start = mouseStart;
++    mouseStart = null;
++    if (
++        start &&
++        start.id === e.pointerId &&
++        e.pointerType === "mouse" &&
++        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10
++    ) {
++        emit("dismiss");
      }
 -    const x = e.clientX;
 -    const y = e.clientY;
@@ -628,19 +798,7 @@ index abd188a..845f6ae 100644
 -            el.click();
 -            return;
 -        }
-+}
-+
-+function onBackgroundPointerUp(e: PointerEvent) {
-+    const start = mouseStart;
-+    mouseStart = null;
-+    if (
-+        start &&
-+        start.id === e.pointerId &&
-+        e.pointerType === "mouse" &&
-+        Math.hypot(e.clientX - start.x, e.clientY - start.y) <= 10
-+    ) {
-+        emit("dismiss");
-     }
+-    }
 -});
 +}
  
@@ -656,6 +814,9 @@ index abd188a..845f6ae 100644
  });
  
  onUnmounted(() => {
++    mounted = false;
++    zoomGestures?.dispose();
++    zoomGestures = null;
 +    window.removeEventListener("pointerup", onBackgroundPointerCancel);
 +    window.removeEventListener(
 +        "pointercancel",
@@ -674,7 +835,14 @@ index abd188a..845f6ae 100644
 -            class="hidden-nav-btn hidden-nav-left-btn"
 -            @click="onNavLeftClick"
 -        ></div>
--        <div
++    <div
++        ref="contentTab"
++        class="content-tab"
++        @pointerdown.self="onBackgroundPointerDown"
++        @pointerup.self="onBackgroundPointerUp"
++        @pointercancel.self="onBackgroundPointerCancel"
++    >
+         <div
 -            ref="rightNavBtn"
 -            class="hidden-nav-btn hidden-nav-right-btn"
 -            @click="onNavRightClick"
@@ -697,32 +865,15 @@ index abd188a..845f6ae 100644
 -        <ProgressiveImage
 -            v-if="store.settings.enablePanZoom"
 -            ref="imgRef"
-+    <div
-+        ref="contentTab"
-+        class="content-tab"
-+        @pointerdown.self="onBackgroundPointerDown"
-+        @pointerup.self="onBackgroundPointerUp"
-+        @pointercancel.self="onBackgroundPointerCancel"
-+    >
-+        <PreloaderWrapper />
-+
-+        <FallbackVideo
-+            v-if="isVideo"
-             class="fullscreen-content"
-             :media="media"
+-            class="fullscreen-content"
+-            :media="media"
 -            :previewUrls="previewUrls"
 -            :width="content.width"
 -            :height="content.height"
 -            :key="post.id"
 -            @mousedown="onImageStationaryClick.mouseDown"
 -            @mouseup="onImageStationaryClick.mouseUp"
-+            :posterUrls="[post.lowres_url_optimized]"
-+            :autoplay="store.settings.autoplayVideo"
-+            :muted="store.settings.muteVideo"
-+            :key="`video-${post.id}`"
-+            controls
-+            loop
-         />
+-        />
 -        <div class="fill-container" v-else>
 -            <ProgressiveImage
 -                ref="imgRef"
@@ -732,32 +883,59 @@ index abd188a..845f6ae 100644
 -                @mousedown="onImageStationaryClick.mouseDown"
 -                @mouseup="onImageStationaryClick.mouseUp"
 -            />
--        </div>
--    </template>
-+
-+        <template v-else>
-+            <div v-if="store.settings.enablePanZoom" class="fullscreen-image-box">
++            ref="trackRef"
++            class="pager-track"
++            @pointerdown.self="onBackgroundPointerDown"
++            @pointerup.self="onBackgroundPointerUp"
++            @pointercancel.self="onBackgroundPointerCancel"
++        >
++            <div
++                class="pager-slide pager-slide-prev"
++                :class="{ 'pager-slide-empty': !prevNeighbor }"
++                aria-hidden="true"
++                inert
++            >
++                <img
++                    v-if="prevNeighbor?.isVideo && prevNeighbor.poster"
++                    class="pager-neighbor-media"
++                    :src="prevNeighbor.poster"
++                    alt=""
++                />
 +                <ProgressiveImage
-+                    ref="imgRef"
-+                    class="fullscreen-content"
-+                    :media="media"
-+                    :previewUrls="previewUrls"
-+                    :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
-+                    :holdSample="openingSample?.id === post.id && openingSample.held"
-+                    :width="content.width"
-+                    :height="content.height"
-+                    :key="post.id"
-+                    :alt="imageAlt"
++                    v-else-if="prevNeighbor && !prevNeighbor.isVideo"
++                    class="pager-neighbor-media"
++                    :media="prevNeighbor.media"
++                    :previewUrls="prevNeighbor.previewUrls"
++                    alt=""
 +                />
 +            </div>
++
 +            <div
-+                class="fill-container"
-+                v-else
++                class="pager-slide pager-slide-current"
 +                @pointerdown.self="onBackgroundPointerDown"
 +                @pointerup.self="onBackgroundPointerUp"
 +                @pointercancel.self="onBackgroundPointerCancel"
 +            >
-+                <div class="fullscreen-image-box">
++                <div
++                    v-if="isVideo"
++                    ref="videoWrapRef"
++                    class="fullscreen-video-box"
++                    @pointerdown.self="onBackgroundPointerDown"
++                    @pointerup.self="onBackgroundPointerUp"
++                    @pointercancel.self="onBackgroundPointerCancel"
++                >
++                    <FallbackVideo
++                        class="fullscreen-content"
++                        :media="media"
++                        :posterUrls="[post.lowres_url_optimized]"
++                        :autoplay="store.settings.autoplayVideo"
++                        :muted="store.settings.muteVideo"
++                        :key="`video-${post.id}`"
++                        controls
++                        loop
++                    />
++                </div>
++                <div v-else class="fullscreen-image-box">
 +                    <ProgressiveImage
 +                        ref="imgRef"
 +                        class="fullscreen-content"
@@ -765,11 +943,36 @@ index abd188a..845f6ae 100644
 +                        :previewUrls="previewUrls"
 +                        :openingSample="openingSample?.id === post.id ? openingSample.url : undefined"
 +                        :holdSample="openingSample?.id === post.id && openingSample.held"
++                        :width="content.width"
++                        :height="content.height"
++                        :key="post.id"
 +                        :alt="imageAlt"
 +                    />
 +                </div>
 +            </div>
-+        </template>
++
++            <div
++                class="pager-slide pager-slide-next"
++                :class="{ 'pager-slide-empty': !nextNeighbor }"
++                aria-hidden="true"
++                inert
++            >
++                <img
++                    v-if="nextNeighbor?.isVideo && nextNeighbor.poster"
++                    class="pager-neighbor-media"
++                    :src="nextNeighbor.poster"
++                    alt=""
++                />
++                <ProgressiveImage
++                    v-else-if="nextNeighbor && !nextNeighbor.isVideo"
++                    class="pager-neighbor-media"
++                    :media="nextNeighbor.media"
++                    :previewUrls="nextNeighbor.previewUrls"
++                    alt=""
++                />
++            </div>
+         </div>
+-    </template>
 +    </div>
  </template>
  
@@ -820,27 +1023,33 @@ index abd188a..845f6ae 100644
  </style>
  
  <style lang="scss" scoped>
-@@ -156,26 +346,12 @@ onUnmounted(() => {
-     display: flex;
-     justify-content: center;
+-.fill-container {
+-    display: flex;
+-    justify-content: center;
++.content-tab {
      height: 100%;
++    width: 100%;
 +    position: relative;
  }
  
 -.hidden-nav-btn {
 -    z-index: 1;
--    position: absolute;
++/* 3-slide pager: neighbors sit one stride (stage width + 40px
++   gap) either side; zoom-gestures translates the track. */
++.pager-track {
+     position: absolute;
 -    top: 0;
 -    bottom: 0;
--}
--
++    inset: 0;
+ }
+ 
 -.hidden-nav-left-btn {
 -    /* left button takes up 33% of the screen */
 -    left: 0;
 -    right: 67%;
-+.content-tab {
-+    height: 100%;
-+    position: relative;
++.pager-slide {
++    position: absolute;
++    inset: 0;
  }
  
 -.hidden-nav-right-btn {
@@ -849,7 +1058,28 @@ index abd188a..845f6ae 100644
 -    */
 -    left: 33%;
 -    right: 0;
--}
++.pager-slide-prev {
++    transform: translateX(calc(-100% - 40px));
++}
++
++.pager-slide-next {
++    transform: translateX(calc(100% + 40px));
++}
++
++.pager-neighbor-media {
++    inline-size: 100%;
++    block-size: 100%;
++    object-fit: contain;
++}
++
++.fullscreen-video-box {
++    position: absolute;
++    inset: 0;
++    display: flex;
++    justify-content: center;
++    align-items: center;
++    touch-action: none;
+ }
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
 index 67b84cb..ade0e6d 100644
@@ -925,7 +1155,7 @@ index 67b84cb..ade0e6d 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..4a679ae 100644
+index 3341518..fc40f5d 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,25 +1,31 @@
@@ -970,16 +1200,34 @@ index 3341518..4a679ae 100644
  import InfoTab from "./InfoTab.vue";
  
  type Tab = "content" | "info";
-@@ -38,80 +44,144 @@ const viewPosts = ref<Post[]>(posts.value);
+@@ -37,81 +43,162 @@ const { posts, page, nextPost, prevPost } = usePostList();
+ const viewPosts = ref<Post[]>(posts.value);
  const post = computed(() => viewPosts.value[postIndex]);
  
- const currentTab = ref<Tab>("content");
+-const currentTab = ref<Tab>("content");
+-const favAnimation = ref(false);
++// Pager neighbors: same-page posts only. Across a page boundary
++// the slide stays empty and a committed swipe loads async.
++const prevNeighbor = computed<Post | null>(() =>
++    prevPost.value && prevPost.value.page === page.value
++        ? (viewPosts.value[prevPost.value.index] ?? null)
++        : null,
++);
++const nextNeighbor = computed<Post | null>(() =>
++    nextPost.value && nextPost.value.page === page.value
++        ? (viewPosts.value[nextPost.value.index] ?? null)
++        : null,
++);
+ 
+-const borderRadius = "15px";
++function navigate(dir: -1 | 1): Promise<void> {
++    return dir < 0 ? showPrevPost() : showNextPost();
++}
+ 
++const currentTab = ref<Tab>("content");
 +const contentTabRef =
 +    useTemplateRef<InstanceType<typeof ContentTab>>("contentTabRef");
- const favAnimation = ref(false);
--
--const borderRadius = "15px";
--
++const favAnimation = ref(false);
 +const slideFrom = ref<"left" | "right">("right");
 +const favoriteTargets = ref(new Map<number, boolean>());
 +const favoriteRequests = new Map<number, Promise<void>>();
@@ -1166,7 +1414,7 @@ index 3341518..4a679ae 100644
          caught = true;
          showNextPost();
      } else if (e.key.toUpperCase() === "F") {
-@@ -136,7 +206,33 @@ const tabClasses = computed(() => {
+@@ -136,7 +223,33 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -1201,7 +1449,7 @@ index 3341518..4a679ae 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +246,14 @@ async function showNextPost() {
+@@ -150,7 +263,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1217,7 +1465,7 @@ index 3341518..4a679ae 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +272,12 @@ async function showPrevPost() {
+@@ -169,7 +289,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1231,7 +1479,7 @@ index 3341518..4a679ae 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,25 +287,96 @@ async function showPrevPost() {
+@@ -179,25 +304,96 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1334,7 +1582,7 @@ index 3341518..4a679ae 100644
      wasClosedFromBackButton.value = true;
      close();
  }
-@@ -206,6 +385,8 @@ const downloadUrl = useDownloadURL(() => post.value);
+@@ -206,6 +402,8 @@ const downloadUrl = useDownloadURL(() => post.value);
  
  onMounted(() => {
      document.addEventListener("keydown", onKeyDown, { capture: true });
@@ -1343,7 +1591,7 @@ index 3341518..4a679ae 100644
  
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
-@@ -223,6 +404,8 @@ onMounted(() => {
+@@ -223,6 +421,8 @@ onMounted(() => {
  
  onUnmounted(() => {
      document.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -1352,7 +1600,7 @@ index 3341518..4a679ae 100644
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
  
-@@ -235,22 +418,31 @@ onUnmounted(() => {
+@@ -235,22 +435,34 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1380,14 +1628,19 @@ index 3341518..4a679ae 100644
 +                        ref="contentTabRef"
                          v-if="currentTab == 'content'"
                          :post="post"
+-                        @prev="showPrevPost"
+-                        @next="showNextPost"
++                        :prev-post="prevNeighbor"
++                        :next-post="nextNeighbor"
++                        :can-prev="prevPost !== null"
++                        :can-next="nextPost !== null"
 +                        :slide-from="slideFrom"
-                         @prev="showPrevPost"
-                         @next="showNextPost"
++                        :navigate="navigate"
 +                        @dismiss="close"
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +454,32 @@ onUnmounted(() => {
+@@ -262,22 +474,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1422,7 +1675,7 @@ index 3341518..4a679ae 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +487,30 @@ onUnmounted(() => {
+@@ -285,14 +507,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1457,7 +1710,7 @@ index 3341518..4a679ae 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +518,44 @@ onUnmounted(() => {
+@@ -300,29 +538,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1505,7 +1758,7 @@ index 3341518..4a679ae 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +566,7 @@ onUnmounted(() => {
+@@ -333,6 +586,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1513,7 +1766,7 @@ index 3341518..4a679ae 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +583,7 @@ onUnmounted(() => {
+@@ -349,6 +603,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1521,7 +1774,7 @@ index 3341518..4a679ae 100644
  }
  
  .tab {
-@@ -363,54 +598,71 @@ onUnmounted(() => {
+@@ -363,54 +618,71 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1624,7 +1877,7 @@ index 3341518..4a679ae 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +676,17 @@ onUnmounted(() => {
+@@ -424,20 +696,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -1731,6 +1984,59 @@ index 59d32c5..3caaab1 100644
                  </button>
              </a>
          </div>
+diff --git a/client/src/components/fullscreen-view/Preloader.vue b/client/src/components/fullscreen-view/Preloader.vue
+deleted file mode 100644
+index e9c51d5..0000000
+--- a/client/src/components/fullscreen-view/Preloader.vue
++++ /dev/null
+@@ -1,23 +0,0 @@
+-<script setup lang="ts">
+-import { computed } from "vue";
+-import { useFullscreenMediaURLs, useIsVideo } from "@/composable";
+-import FallbackImage from "../FallbackImage.vue";
+-import FallbackVideo from "../FallbackVideo.vue";
+-
+-const { post } = defineProps<{ post: Post }>();
+-const content = useFullscreenMediaURLs(() => post);
+-const isVideo = useIsVideo(() => post);
+-
+-const media = computed(() => [
+-    {
+-        url: content.value.url,
+-        width: content.value.width,
+-        height: content.value.height,
+-    },
+-]);
+-</script>
+-
+-<template>
+-    <FallbackImage v-if="!isVideo" :media="media" />
+-    <FallbackVideo v-else :media="media" :posterUrls="[]" />
+-</template>
+diff --git a/client/src/components/fullscreen-view/PreloaderWrapper.vue b/client/src/components/fullscreen-view/PreloaderWrapper.vue
+deleted file mode 100644
+index 5b7cce1..0000000
+--- a/client/src/components/fullscreen-view/PreloaderWrapper.vue
++++ /dev/null
+@@ -1,18 +0,0 @@
+-<script setup lang="ts">
+-import { computed } from "vue";
+-import { usePostList } from "@/composable";
+-import Preloader from "./Preloader.vue";
+-
+-const postList = usePostList();
+-const nextPost = computed<Post | null>(() => {
+-    if (postList.nextPost.value == null) {
+-        return null;
+-    }
+-    return postList.posts.value[postList.nextPost.value.index];
+-});
+-</script>
+-
+-<template>
+-    <!-- wrapping this with a null guard cause I CBA to constantly check it -->
+-    <Preloader v-if="nextPost != null" :post="nextPost" style="display: none" />
+-</template>
 diff --git a/client/src/components/fullscreen-view/ViewSourceButton.vue b/client/src/components/fullscreen-view/ViewSourceButton.vue
 index 9f464b0..19937aa 100644
 --- a/client/src/components/fullscreen-view/ViewSourceButton.vue
@@ -2338,10 +2644,10 @@ index 0000000..d045cb5
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..f8a3371
+index 0000000..056ca7b
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,545 @@
+@@ -0,0 +1,831 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
@@ -2358,7 +2664,6 @@ index 0000000..f8a3371
 +let img: HTMLImageElement;
 +let scrim: HTMLElement;
 +let bar: HTMLElement;
-+let onTap = vi.fn<(x: number, pointerType: string) => void>();
 +let onDismissCommit = vi.fn<() => void>();
 +let gestures: ZoomGestures;
 +let captured: Set<number>;
@@ -2481,13 +2786,11 @@ index 0000000..f8a3371
 +    img.releasePointerCapture = vi.fn((id: number) =>
 +        captured.delete(id),
 +    );
-+    onTap.mockClear();
 +    onDismissCommit.mockClear();
 +    gestures = createZoomGestures({
 +        el: img,
 +        enabled: () => true,
 +        isBusy: () => false,
-+        onTap,
 +        onDismissCommit,
 +        chrome: () => ({ scrim, bar }),
 +    });
@@ -2703,8 +3006,7 @@ index 0000000..f8a3371
 +            el: img,
 +            enabled: () => true,
 +            isBusy: () => false,
-+            onTap,
-+            onDismissCommit,
++                onDismissCommit,
 +            chrome: chromeSpy,
 +        });
 +        fire("pointerdown", 1, 200, 300);
@@ -2800,7 +3102,7 @@ index 0000000..f8a3371
 +        await sleep(50);
 +    });
 +
-+    it("pointercancel mid-pinch releases both captures, no tap", async () => {
++    it("pointercancel mid-pinch releases both captures, no zoom", async () => {
 +        fire("pointerdown", 1, 150, 400);
 +        fire("pointerdown", 2, 250, 400);
 +        fire("pointermove", 2, 280, 400);
@@ -2809,7 +3111,6 @@ index 0000000..f8a3371
 +        fire("pointercancel", 2, 280, 400);
 +        expect(captured.size).toBe(0);
 +        await sleep(50);
-+        expect(onTap).not.toHaveBeenCalled();
 +    });
 +
 +    it("lostpointercapture settles as cancel, repeat is a no-op", async () => {
@@ -2823,7 +3124,7 @@ index 0000000..f8a3371
 +        fire("pointermove", 1, 100, 400);
 +        expect(img.style.transform).toBe(settled);
 +        await sleep(50);
-+        expect(onTap).not.toHaveBeenCalled();
++        expect(gestures.getScale()).toBeCloseTo(2, 2);
 +    });
 +
 +    it("pointerup releases capture explicitly", async () => {
@@ -2835,24 +3136,23 @@ index 0000000..f8a3371
 +        await sleep(50);
 +    });
 +
-+    it("stationary pointercancel and lost capture never tap", async () => {
++    it("stationary pointercancel and lost capture never zoom", async () => {
 +        fire("pointerdown", 1, 200, 400);
 +        fire("pointercancel", 1, 200, 400);
 +        fire("pointerdown", 1, 200, 400);
 +        captured.delete(1);
 +        fire("lostpointercapture", 1, 200, 400);
 +        await sleep(450);
-+        expect(onTap).not.toHaveBeenCalled();
 +        expect(gestures.getScale()).toBeCloseTo(1, 2);
 +    });
 +
-+    it("cancelled second finger leaves no tap for the survivor", async () => {
++    it("cancelled second finger leaves no zoom for the survivor", async () => {
 +        fire("pointerdown", 1, 200, 400);
 +        fire("pointerdown", 2, 260, 400);
 +        fire("pointercancel", 2, 260, 400);
 +        fire("pointerup", 1, 200, 400);
 +        await sleep(450);
-+        expect(onTap).not.toHaveBeenCalled();
++        expect(gestures.getScale()).toBeCloseTo(1, 2);
 +    });
 +
 +    it("keyboard zoomBy, panBy and resetZoom drive the model", async () => {
@@ -2877,8 +3177,7 @@ index 0000000..f8a3371
 +            isBusy: () => false,
 +            isEntering: () => true,
 +            onGrab,
-+            onTap,
-+            onDismissCommit,
++                onDismissCommit,
 +            chrome: () => ({ scrim, bar }),
 +        });
 +        fire("pointerdown", 1, 200, 300);
@@ -2886,13 +3185,306 @@ index 0000000..f8a3371
 +        expect(viewer.classList.contains("viewer-gesturing")).toBe(true);
 +        fire("pointerup", 1, 200, 300);
 +    });
++
++    // --- Pager (stage 400 wide, stride 440, half-stride 220) ---
++
++    function withPager(opts: {
++        canPrev?: boolean;
++        canNext?: boolean;
++        enabled?: boolean;
++        excludeBottomPx?: number;
++    } = {}) {
++        gestures.dispose();
++        const track = document.createElement("div");
++        viewer.append(track);
++        const onCommit = vi.fn<(dir: -1 | 1) => void>();
++        gestures = createZoomGestures({
++            el: img,
++            enabled: () => opts.enabled ?? true,
++            isBusy: () => false,
++            onDismissCommit,
++            chrome: () => ({ scrim, bar }),
++            excludeBottomPx: opts.excludeBottomPx,
++            page: {
++                track,
++                canPrev: () => opts.canPrev ?? true,
++                canNext: () => opts.canNext ?? true,
++                onCommit,
++            },
++        });
++        return { track, onCommit };
++    }
++
++    function trackX(track: HTMLElement): number {
++        return parseTranslate(track.style.transform)[0];
++    }
++
++    it("fitted horizontal drag pages 1:1 after the 10px hysteresis and commits past half stride", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 295, 400);
++        expect(trackX(track)).toBe(0);
++        fire("pointermove", 1, 190, 400);
++        expect(trackX(track)).toBeCloseTo(-100, 0);
++        fire("pointermove", 1, 40, 400);
++        await sleep(80);
++        fire("pointerup", 1, 40, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(-440, 0);
++        expect(onCommit).toHaveBeenCalledWith(1);
++    });
++
++    it("a short slow page drag springs back without committing", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 200, 400);
++        await sleep(80);
++        fire("pointerup", 1, 200, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(0, 0);
++        expect(onCommit).not.toHaveBeenCalled();
++    });
++
++    it("a fast flick commits by 0.998 projection before half stride", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400);
++        for (const x of [270, 240, 210]) {
++            fire("pointermove", 1, x, 400);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 210, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(-440, 0);
++        expect(onCommit).toHaveBeenCalledWith(1);
++    });
++
++    it("dragging past the last post rubber-bands and never commits", async () => {
++        const { track, onCommit } = withPager({ canNext: false });
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 100, 400);
++        expect(trackX(track)).toBeLessThan(0);
++        expect(trackX(track)).toBeGreaterThan(-190);
++        await sleep(80);
++        fire("pointerup", 1, 100, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(0, 0);
++        expect(onCommit).not.toHaveBeenCalled();
++    });
++
++    it("pointercancel mid-page springs back without committing", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 40, 400);
++        fire("pointercancel", 1, 40, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(0, 0);
++        expect(onCommit).not.toHaveBeenCalled();
++        expect(captured.size).toBe(0);
++    });
++
++    it("a second finger interrupts paging with a springback", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 100, 400);
++        expect(trackX(track)).toBeCloseTo(-190, 0);
++        fire("pointerdown", 2, 200, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(0, 0);
++        fire("pointerup", 2, 200, 400);
++        fire("pointerup", 1, 100, 400);
++        await sleep(50);
++        expect(onCommit).not.toHaveBeenCalled();
++    });
++
++    it("mouse drags never page, pen drags do", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 300, 400, "mouse");
++        fire("pointermove", 1, 40, 400, "mouse");
++        fire("pointerup", 1, 40, 400, "mouse");
++        await sleep(50);
++        expect(trackX(track)).toBe(0);
++        expect(onCommit).not.toHaveBeenCalled();
++        fire("pointerdown", 1, 100, 400, "pen");
++        fire("pointermove", 1, 360, 400, "pen");
++        await sleep(80);
++        fire("pointerup", 1, 360, 400, "pen");
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(440, 0);
++        expect(onCommit).toHaveBeenCalledWith(-1);
++    });
++
++    it("paging and dismiss work while panzoom is disabled", async () => {
++        const { track, onCommit } = withPager({ enabled: false });
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 40, 400);
++        await sleep(80);
++        fire("pointerup", 1, 40, 400);
++        await sleep(50);
++        expect(onCommit).toHaveBeenCalledWith(1);
++        expect(trackX(track)).toBeCloseTo(-440, 0);
++        gestures.reset();
++        expect(trackX(track)).toBe(0);
++        fire("pointerdown", 1, 200, 300);
++        for (const y of [340, 400, 470, 545]) {
++            fire("pointermove", 1, 200, y);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 200, 545);
++        await sleep(800);
++        expect(onDismissCommit).toHaveBeenCalledTimes(1);
++    });
++
++    it("zoomed at the edge at finger-down hands off to paging; mid-pan edge contact does not", async () => {
++        const { track, onCommit } = withPager();
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 60, 400);
++        await sleep(80);
++        fire("pointerup", 1, 60, 400);
++        await sleep(800);
++        expect(trackX(track)).toBe(0);
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 100, 400);
++        expect(trackX(track)).toBeCloseTo(-190, 0);
++        await sleep(80);
++        fire("pointerup", 1, 100, 400);
++        await sleep(50);
++        expect(trackX(track)).toBeCloseTo(0, 0);
++        expect(onCommit).not.toHaveBeenCalled();
++    });
++
++    it("reduced motion settles a page commit instantly", async () => {
++        vi.stubGlobal("matchMedia", (query: string) => ({
++            matches:
++                query.includes("pointer: coarse") ||
++                query.includes("prefers-reduced-motion"),
++            media: query,
++            onchange: null,
++            addListener() {},
++            removeListener() {},
++            addEventListener() {},
++            removeEventListener() {},
++            dispatchEvent: () => false,
++        }));
++        const { track, onCommit } = withPager();
++        const animate = vi.fn(() => ({
++            finished: Promise.resolve(),
++            cancel: () => {},
++        })) as unknown as typeof track.animate;
++        track.animate = animate;
++        fire("pointerdown", 1, 300, 400);
++        fire("pointermove", 1, 40, 400);
++        await sleep(80);
++        fire("pointerup", 1, 40, 400);
++        expect(trackX(track)).toBeCloseTo(-440, 0);
++        expect(onCommit).toHaveBeenCalledWith(1);
++        expect(animate).not.toHaveBeenCalled();
++    });
++
++    it("pointerdown in the excluded bottom band is left to native controls", async () => {
++        const { track, onCommit } = withPager({ excludeBottomPx: 48 });
++        fire("pointerdown", 1, 300, 780);
++        expect(captured.size).toBe(0);
++        fire("pointermove", 1, 40, 780);
++        fire("pointerup", 1, 40, 780);
++        await sleep(50);
++        expect(trackX(track)).toBe(0);
++        expect(onCommit).not.toHaveBeenCalled();
++        fire("pointerdown", 1, 300, 700);
++        fire("pointermove", 1, 40, 700);
++        expect(trackX(track)).toBeCloseTo(-250, 0);
++        fire("pointercancel", 1, 40, 700);
++        await sleep(50);
++    });
++
++    it("release direction follows the projection, not the final offset sign", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 200, 400);
++        fire("pointermove", 1, 260, 400);
++        await sleep(16);
++        // Flick back left hard, ending still right of center.
++        fire("pointermove", 1, 230, 400);
++        await sleep(16);
++        fire("pointermove", 1, 205, 400);
++        fire("pointerup", 1, 205, 400);
++        await sleep(50);
++        expect(onCommit).toHaveBeenCalledWith(1);
++        expect(trackX(track)).toBeCloseTo(-440, 0);
++    });
++
++    it("video wrapper tap is not captured; capture starts when paging begins", async () => {
++        gestures.dispose();
++        const wrap = document.createElement("div");
++        const video = document.createElement("video");
++        wrap.append(video);
++        stage.append(wrap);
++        vi.spyOn(wrap, "getBoundingClientRect").mockReturnValue(
++            rect(400, 800),
++        );
++        vi.spyOn(video, "getBoundingClientRect").mockReturnValue(
++            rect(400, 800),
++        );
++        const wrapCaptured = new Set<number>();
++        wrap.setPointerCapture = vi.fn((id: number) =>
++            wrapCaptured.add(id),
++        );
++        wrap.hasPointerCapture = vi.fn((id: number) =>
++            wrapCaptured.has(id),
++        );
++        wrap.releasePointerCapture = vi.fn((id: number) =>
++            wrapCaptured.delete(id),
++        );
++        const track = document.createElement("div");
++        viewer.append(track);
++        const onCommit = vi.fn<(dir: -1 | 1) => void>();
++        gestures = createZoomGestures({
++            el: wrap,
++            enabled: () => false,
++            isBusy: () => false,
++            onDismissCommit,
++            chrome: () => ({ scrim, bar }),
++            excludeBottomPx: 48,
++            page: {
++                track,
++                canPrev: () => true,
++                canNext: () => true,
++                onCommit,
++            },
++        });
++        const fireWrap = (
++            type: string,
++            x: number,
++            y: number,
++        ) =>
++            wrap.dispatchEvent(
++                new PointerEvent(type, {
++                    pointerId: 1,
++                    pointerType: "touch",
++                    clientX: x,
++                    clientY: y,
++                    bubbles: true,
++                    isPrimary: true,
++                }),
++            );
++        fireWrap("pointerdown", 200, 400);
++        expect(wrapCaptured.size).toBe(0);
++        fireWrap("pointerup", 200, 400);
++        expect(wrapCaptured.size).toBe(0);
++        fireWrap("pointerdown", 300, 400);
++        fireWrap("pointermove", 100, 400);
++        expect(wrapCaptured.has(1)).toBe(true);
++        expect(trackX(track)).toBeCloseTo(-190, 0);
++        fireWrap("pointercancel", 100, 400);
++        await sleep(50);
++        expect(onCommit).not.toHaveBeenCalled();
++    });
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..5bf4ba7
+index 0000000..e771d3c
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,1855 @@
+@@ -0,0 +1,2116 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -2923,6 +3515,14 @@ index 0000000..5bf4ba7
 +//   a committed/returning drag-to-dismiss, which plays Photos'
 +//   measured dismiss springs (k=918.09/c=60.60 position,
 +//   k=947.14/c=61.55 size).
++// - Pager (touch/pen, fitted size, horizontal): the 3-slide track
++//   follows the finger 1:1 past the same 10px hysteresis, ends
++//   rubber-band, and the release projects the offset at the 0.998
++//   decay rate against half the stride (stage width + 40px gap)
++//   to commit or spring back. A zoomed photo hands off to the
++//   pager only when it already rests at the drag-side edge at
++//   finger-down; reaching an edge mid-pan never pages. A pinch
++//   interrupts paging (and dismiss) with a springback.
 +// - Drag-to-dismiss (touch presentation, fitted size, downward):
 +//   the photo follows the finger and shrinks quadratically, scrim
 +//   and toolbar fade by Photos' formulas, and the release is judged
@@ -2935,7 +3535,9 @@ index 0000000..5bf4ba7
 +//   does and as Astryx's coast notes.
 +
 +export type ZoomGesturesOptions = {
-+    el: HTMLImageElement;
++    // The image, or a wrapper (video) whose fitted box is the stage.
++    el: HTMLElement;
++    // Pan/zoom only: paging and dismiss work with it off.
 +    enabled: () => boolean;
 +    isBusy: () => boolean;
 +    // Entry travel is interruptible: a grab during enter cancels
@@ -2943,8 +3545,16 @@ index 0000000..5bf4ba7
 +    // included). Wheel/double-click still wait for enter to settle.
 +    isEntering?: () => boolean;
 +    onGrab?: () => void;
-+    onTap?: (x: number, pointerType: string) => void;
 +    onDismissCommit?: () => void;
++    // Bottom band left to native video controls: a pointerdown
++    // there is not captured or tracked at all.
++    excludeBottomPx?: number;
++    page?: {
++        track: HTMLElement;
++        canPrev: () => boolean;
++        canNext: () => boolean;
++        onCommit: (dir: -1 | 1) => void;
++    };
 +    chrome?: () => {
 +        scrim: HTMLElement | null;
 +        bar: HTMLElement | null;
@@ -2959,6 +3569,8 @@ index 0000000..5bf4ba7
 +    dispose: () => void;
 +    reset: () => void;
 +    getScale: () => number;
++    // Spring a committed page back (navigation did not land).
++    returnPage: () => void;
 +    zoomBy: (factor: number) => void;
 +    resetZoom: () => void;
 +    panBy: (dx: number, dy: number) => void;
@@ -2989,6 +3601,7 @@ index 0000000..5bf4ba7
 +const RUBBER_C = 0.55;
 +const LIMIT_FACTOR = 2;
 +const PAN_HYSTERESIS = 10;
++const PAGE_GAP_PX = 40;
 +const PINCH_HYSTERESIS = 8;
 +const STILLNESS_MS = 40;
 +const ZOOMED_EPSILON = 0.001;
@@ -3262,7 +3875,14 @@ index 0000000..5bf4ba7
 +        centroid: Point;
 +    };
 +    type Gesture = {
-+        mode: "possible" | "pan" | "pinch-possible" | "pinch" | "dismiss" | "rest";
++        mode:
++            | "possible"
++            | "pan"
++            | "pinch-possible"
++            | "pinch"
++            | "dismiss"
++            | "page"
++            | "rest";
 +        firstPointerType: string;
 +        downTime: number;
 +        downPoint: Point;
@@ -3273,14 +3893,22 @@ index 0000000..5bf4ba7
 +        pinch: PinchSession | null;
 +        dismissAnchor: Point | null;
 +        lastDismissTrans: Point;
++        pageAnchorX: number;
++        pageOffset: number;
++        pageBase: number;
++        // Zoomed x-range edges at finger-down (page handoff gate).
++        edgeAtDown: { left: boolean; right: boolean };
++        restAfterPinch: boolean;
 +    };
 +    let gesture: Gesture | null = null;
 +    let wheelRawScale: number | null = null;
 +
 +    function measure(): Geom | null {
 +        const rect = stage.getBoundingClientRect();
-+        const naturalW = el.naturalWidth;
-+        const naturalH = el.naturalHeight;
++        const naturalW =
++            el instanceof HTMLImageElement ? el.naturalWidth : rect.width;
++        const naturalH =
++            el instanceof HTMLImageElement ? el.naturalHeight : rect.height;
 +        if (!rect.width || !rect.height || !naturalW || !naturalH) {
 +            return null;
 +        }
@@ -3977,22 +4605,145 @@ index 0000000..5bf4ba7
 +        settle();
 +    }
 +
-+    // --- Tap / double-tap ---
++    // --- Pager track ---
 +
-+    let pendingTap: {
-+        timer: ReturnType<typeof setTimeout>;
-+        x: number;
-+        pointerType: string;
-+    } | null = null;
-+    let lastTapUp: { t: number; x: number; y: number } | null = null;
-+    let lastToggleAt = 0;
++    let pageOffset = 0;
++    let pageAnim: Animation | null = null;
++    let pageCurve: SpringCurve | null = null;
 +
-+    function clearPendingTap() {
-+        if (pendingTap) {
-+            clearTimeout(pendingTap.timer);
-+            pendingTap = null;
++    function pageStride(): number {
++        return (geom?.stageW ?? stage.clientWidth) + PAGE_GAP_PX;
++    }
++
++    function renderPage(offset: number) {
++        pageOffset = offset;
++        const track = opts.page?.track;
++        if (!track) {
++            return;
++        }
++        track.style.willChange = offset === 0 ? "" : "transform";
++        track.style.transform =
++            offset === 0 ? "" : `translateX(${offset}px)`;
++    }
++
++    function cancelPageAnim() {
++        pageAnim?.cancel();
++        pageAnim = null;
++        pageCurve = null;
++    }
++
++    // Catch a settling track at its shown offset; a caught commit
++    // settle never fires its commit.
++    function catchPage() {
++        if (!pageCurve) {
++            return;
++        }
++        const curve = pageCurve;
++        cancelPageAnim();
++        renderPage(evaluateCurve(curve, performance.now()).value);
++    }
++
++    function settlePage(target: number, vel: number, onDone?: () => void) {
++        cancelPageAnim();
++        if (reduced() || pageOffset === target) {
++            renderPage(target);
++            onDone?.();
++            return;
++        }
++        const track = opts.page?.track;
++        if (!track) {
++            renderPage(target);
++            onDone?.();
++            return;
++        }
++        const curve: SpringCurve = {
++            kind: "spring",
++            from: pageOffset,
++            vel,
++            target,
++            ...SETTLE,
++            t0: performance.now(),
++        };
++        pageCurve = curve;
++        const total =
++            springSettleTime(curve.from, vel, target, SETTLE.k, 0.05) * 1000;
++        if (!(total > 0) || !Number.isFinite(total)) {
++            pageCurve = null;
++            renderPage(target);
++            onDone?.();
++            return;
++        }
++        const frames: Keyframe[] = [];
++        const stepCount = Math.max(2, Math.ceil(total / 16));
++        for (let i = 0; i <= stepCount; i++) {
++            const t = (i / stepCount) * (total / 1000);
++            frames.push({
++                transform: `translateX(${springValueAt(curve.from, vel, target, SETTLE.k, t)}px)`,
++                offset: i / stepCount,
++            });
++        }
++        track.style.willChange = "transform";
++        const anim = track.animate(frames, {
++            duration: total,
++            easing: "linear",
++            fill: "forwards",
++        });
++        pageAnim = anim;
++        void anim.finished.then(
++            () => {
++                if (pageCurve === curve) {
++                    pageCurve = null;
++                    pageAnim = null;
++                    renderPage(target);
++                    anim.cancel();
++                    onDone?.();
++                }
++            },
++            () => {
++                if (pageCurve === curve) {
++                    pageCurve = null;
++                    pageAnim = null;
++                }
++            },
++        );
++    }
++
++    function pageOffsetFor(raw: number): number {
++        const stride = pageStride();
++        const stageW = geom?.stageW ?? stride - PAGE_GAP_PX;
++        if (raw > 0) {
++            return opts.page?.canPrev()
++                ? Math.min(raw, stride)
++                : rubberBand(raw, stageW);
++        }
++        if (raw < 0) {
++            return opts.page?.canNext()
++                ? Math.max(raw, -stride)
++                : rubberBand(raw, stageW);
++        }
++        return 0;
++    }
++
++    function releasePage(ended: boolean, now: number) {
++        const stride = pageStride();
++        const vel = ended ? panTracker.scrollVelocity(now).x : 0;
++        // Project at the 0.998/ms decay rate, as the coast does.
++        const projected = pageOffset + vel / DECAY_LAMBDA;
++        const dir = projected > 0 ? -1 : 1;
++        const can = dir < 0 ? opts.page?.canPrev() : opts.page?.canNext();
++        if (ended && can && Math.abs(projected) > stride / 2) {
++            settlePage(dir < 0 ? stride : -stride, vel, () =>
++                opts.page?.onCommit(dir as -1 | 1),
++            );
++        } else {
++            settlePage(0, ended ? vel : 0);
 +        }
 +    }
++
++    // --- Tap / double-tap ---
++
++    let lastTapUp: { t: number; x: number; y: number } | null = null;
++    let lastToggleAt = 0;
 +
 +    function isDoubleTap(e: { clientX: number; clientY: number; pointerType: string }, now: number): boolean {
 +        return !!(
@@ -4057,22 +4808,8 @@ index 0000000..5bf4ba7
 +            suppressTapAfterEntryGrab = false;
 +            return;
 +        }
-+        if (e.pointerType === "mouse") {
-+            return;
-+        }
-+        const emitTap = () => {
-+            pendingTap = null;
-+            opts.onTap?.(e.clientX, e.pointerType);
-+        };
-+        if (opts.enabled() && !reduced()) {
-+            pendingTap = {
-+                timer: setTimeout(emitTap, 300),
-+                x: e.clientX,
-+                pointerType: e.pointerType,
-+            };
-+        } else {
-+            emitTap();
-+        }
++        // A single tap does nothing: no tap-left/right navigation.
++        // lastTapUp above is only the double-tap zoom window.
 +    }
 +
 +    // --- Pointer handling ---
@@ -4080,6 +4817,17 @@ index 0000000..5bf4ba7
 +    function onPointerDown(e: PointerEvent) {
 +        if (opts.isBusy()) {
 +            return;
++        }
++        if (opts.excludeBottomPx && pointers.size === 0) {
++            const controls =
++                el.querySelector("video")?.getBoundingClientRect() ??
++                el.getBoundingClientRect();
++            if (
++                e.clientY >= controls.bottom - opts.excludeBottomPx &&
++                e.clientY <= controls.bottom
++            ) {
++                return;
++            }
 +        }
 +        if (
 +            pointers.size === 0 &&
@@ -4096,6 +4844,7 @@ index 0000000..5bf4ba7
 +        if (pointers.size === 0) {
 +            geom = measure();
 +            caught = catchFlight(now);
++            catchPage();
 +            beginPromotion();
 +        }
 +        const point = stagePoint(e);
@@ -4120,16 +4869,34 @@ index 0000000..5bf4ba7
 +                anchor: after,
 +                centroid: after,
 +            };
-+            if (gesture.mode === "possible" || gesture.mode === "pan") {
++            if (gesture.mode === "page") {
++                // Pinch interrupts paging: spring back, and the
++                // surviving finger rests instead of re-paging.
++                settlePage(0, 0);
++                gesture.restAfterPinch = true;
++                gesture.mode = "pinch-possible";
++            } else if (gesture.mode === "dismiss") {
++                cancelDismiss({ x: 0, y: 0 });
++                gesture.restAfterPinch = true;
++                gesture.mode = "pinch-possible";
++            } else if (
++                gesture.mode === "possible" ||
++                gesture.mode === "pan"
++            ) {
 +                gesture.mode = "pinch-possible";
 +            }
 +        } else {
 +            pointers.set(e.pointerId, { ...point, pointerType: e.pointerType });
 +        }
-+        try {
-+            el.setPointerCapture(e.pointerId);
-+        } catch {
-+            // Synthetic events may not be capturable.
++        // The video wrapper delays capture until a gesture
++        // begins, so a stationary tap still reaches the native
++        // controls (play/pause, showing the control bar).
++        if (el instanceof HTMLImageElement) {
++            try {
++                el.setPointerCapture(e.pointerId);
++            } catch {
++                // Synthetic events may not be capturable.
++            }
 +        }
 +        if (pointers.size === 1) {
 +            panTracker.reset();
@@ -4147,6 +4914,20 @@ index 0000000..5bf4ba7
 +                pinch: null,
 +                dismissAnchor: null,
 +                lastDismissTrans: { x: 0, y: 0 },
++                pageAnchorX: 0,
++                pageOffset: 0,
++                pageBase: 0,
++                edgeAtDown: (() => {
++                    if (!geom || !isZoomed(model)) {
++                        return { left: false, right: false };
++                    }
++                    const range = restRange(geom, model.s).x;
++                    return {
++                        left: model.x >= range.max - 0.5,
++                        right: model.x <= range.min + 0.5,
++                    };
++                })(),
++                restAfterPinch: false,
 +            };
 +        }
 +    }
@@ -4274,9 +5055,6 @@ index 0000000..5bf4ba7
 +        }
 +
 +        if (gesture.mode === "possible") {
-+            if (!opts.enabled()) {
-+                return;
-+            }
 +            const total = {
 +                x: virtual.x - gesture.origin.x,
 +                y: virtual.y - gesture.origin.y,
@@ -4289,24 +5067,78 @@ index 0000000..5bf4ba7
 +                return;
 +            }
 +            const hasGive = coarse();
-+            if (isZoomed(model)) {
-+                beginPan(total, hysteresis, hasGive);
++            const touchOrPen = gesture.firstPointerType !== "mouse";
++            const horizontal = Math.abs(total.x) > Math.abs(total.y);
++            const capturePointers = () => {
++                for (const id of pointers.keys()) {
++                    try {
++                        el.setPointerCapture(id);
++                    } catch {
++                        // Synthetic events may not be capturable.
++                    }
++                }
++            };
++            const g = gesture;
++            const beginPage = () => {
++                capturePointers();
++                g.pageAnchorX =
++                    g.origin.x +
++                    Math.sign(total.x) *
++                        Math.min(PAN_HYSTERESIS, Math.abs(total.x));
++                g.pageBase = pageOffset;
++                g.mode = "page";
++                g.pageOffset = pageOffsetFor(
++                    g.pageBase + virtual.x - g.pageAnchorX,
++                );
++                renderPage(g.pageOffset);
++            };
++            if (isZoomed(model) && opts.enabled()) {
++                // Edge handoff only from rest at the edge: a pan
++                // that reaches an edge mid-gesture stays a pan.
++                if (
++                    opts.page &&
++                    touchOrPen &&
++                    horizontal &&
++                    ((total.x > 0 && gesture.edgeAtDown.left) ||
++                        (total.x < 0 && gesture.edgeAtDown.right))
++                ) {
++                    beginPage();
++                } else {
++                    beginPan(total, hysteresis, hasGive);
++                }
 +            } else if (
-+                hasGive &&
++                opts.page &&
++                touchOrPen &&
++                horizontal &&
++                !isZoomed(model)
++            ) {
++                beginPage();
++            } else if (
++                (hasGive || touchOrPen) &&
 +                total.y > 0 &&
-+                total.y >= Math.abs(total.x)
++                total.y >= Math.abs(total.x) &&
++                !isZoomed(model)
 +            ) {
 +                const swallowed = swallowedFor(total, hysteresis);
++                capturePointers();
 +                gesture.dismissAnchor = {
 +                    x: gesture.origin.x + swallowed.x,
 +                    y: gesture.origin.y + swallowed.y,
 +                };
 +                gesture.mode = "dismiss";
 +            } else {
-+                // Fitted photo, sideways drag: neither the zoom pan
-+                // nor the dismiss pan begins; stay possible.
++                // Neither pan, page, nor dismiss begins; stay
++                // possible so a later direction can still begin.
 +                return;
 +            }
++        }
++
++        if (gesture.mode === "page") {
++            gesture.pageOffset = pageOffsetFor(
++                gesture.pageBase + virtual.x - gesture.pageAnchorX,
++            );
++            renderPage(gesture.pageOffset);
++            return;
 +        }
 +
 +        if (gesture.mode === "pan") {
@@ -4317,7 +5149,7 @@ index 0000000..5bf4ba7
 +        }
 +
 +        if (gesture.mode === "dismiss") {
-+            if (!gesture.dismissAnchor || !opts.enabled()) {
++            if (!gesture.dismissAnchor) {
 +                return;
 +            }
 +            const trans = {
@@ -4429,8 +5261,15 @@ index 0000000..5bf4ba7
 +            }
 +            if (g.mode === "pinch-possible") {
 +                // A cancelled finger must not leave the survivor
-+                // able to register as a tap.
-+                g.mode = g.pan ? "pan" : ended ? "possible" : "rest";
++                // able to register as a tap, and a pinch that
++                // interrupted paging/dismiss leaves it resting.
++                g.mode = g.restAfterPinch
++                    ? "rest"
++                    : g.pan
++                      ? "pan"
++                      : ended
++                        ? "possible"
++                        : "rest";
 +                g.pinch = null;
 +            }
 +            return;
@@ -4474,6 +5313,12 @@ index 0000000..5bf4ba7
 +            return;
 +        }
 +
++        if (g.mode === "page") {
++            releasePage(ended, now);
++            maybeReleasePromotion();
++            return;
++        }
++
 +        if (g.mode === "dismiss") {
 +            const vel = ended
 +                ? panTracker.velocity(now)
@@ -4490,7 +5335,6 @@ index 0000000..5bf4ba7
 +
 +        if (tapCandidate) {
 +            if (isDoubleTap(e, now) && opts.enabled() && !opts.isBusy()) {
-+                clearPendingTap();
 +                lastTapUp = null;
 +                toggleZoomAt(stagePoint(e), e.pointerType, now);
 +            } else if (g.caught) {
@@ -4574,6 +5418,10 @@ index 0000000..5bf4ba7
 +        if (opts.isBusy() || activeCurves) {
 +            return;
 +        }
++        if (pageOffset !== 0 && !pageCurve && pointers.size === 0) {
++            geom = measure();
++            renderPage(Math.sign(pageOffset) * pageStride());
++        }
 +        const prevGeom = geom;
 +        const nextGeom = measure();
 +        if (!prevGeom || !nextGeom) {
@@ -4639,7 +5487,8 @@ index 0000000..5bf4ba7
 +            el.removeEventListener("dblclick", onDblClick);
 +            el.removeEventListener("wheel", onWheel);
 +            resizeObserver?.disconnect();
-+            clearPendingTap();
++            cancelPageAnim();
++            renderPage(0);
 +            if (wheelSettleTimer) {
 +                clearTimeout(wheelSettleTimer);
 +            }
@@ -4656,8 +5505,9 @@ index 0000000..5bf4ba7
 +        },
 +        reset() {
 +            cancelAnimations();
++            cancelPageAnim();
++            renderPage(0);
 +            clearDismissChrome();
-+            clearPendingTap();
 +            lastTapUp = null;
 +            if (wheelSettleTimer) {
 +                clearTimeout(wheelSettleTimer);
@@ -4684,7 +5534,10 @@ index 0000000..5bf4ba7
 +            return targetModel?.s ?? model.s;
 +        },
 +        isActive() {
-+            return pointers.size > 0;
++            return pointers.size > 0 || pageCurve !== null;
++        },
++        returnPage() {
++            settlePage(0, 0);
 +        },
 +        zoomBy(factor: number) {
 +            if (!opts.enabled() || opts.isBusy() || opts.isEntering?.() || pointers.size > 0) {
@@ -4748,6 +5601,87 @@ index 0000000..5bf4ba7
 +        },
 +    };
 +}
+diff --git a/client/src/components/sidebar/footer/SettingsTab.test.ts b/client/src/components/sidebar/footer/SettingsTab.test.ts
+index 7a9c4d6..84585f1 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.test.ts
++++ b/client/src/components/sidebar/footer/SettingsTab.test.ts
+@@ -28,6 +28,16 @@ describe("SettingsTab", () => {
+         return label?.find("input");
+     }
+ 
++    it("has no tap-left/right navigation checkboxes", () => {
++        wrapper = mount(SettingsTab);
++        const text = wrapper.text();
++        expect(text).not.toContain("clicking left/right of image");
++        expect(text).not.toContain("swap left/right buttons");
++        // The stored fields stay, inert, for sync compatibility.
++        expect(store.settings.enableClickImageToChange).toBeDefined();
++        expect(store.settings.swapLeftRightPostNavButtons).toBeDefined();
++    });
++
+     it("shows the sync checkbox when logged in", () => {
+         store.account = { username: "alice" };
+ 
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index d22aa90..a9e022b 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -139,20 +139,6 @@ function onChangeEnablePanZoom(e: Event) {
+     store.saveSettings();
+ }
+ 
+-function onChangeClickImageToChange(e: Event) {
+-    store.settings.enableClickImageToChange = (
+-        e.target as HTMLInputElement
+-    ).checked;
+-    store.saveSettings();
+-}
+-
+-function onChangeSwapLeftRightPostNavButtons(e: Event) {
+-    store.settings.swapLeftRightPostNavButtons = (
+-        e.target as HTMLInputElement
+-    ).checked;
+-    store.saveSettings();
+-}
+-
+ const exportCode = ref("");
+ const exportCodeRef = useTemplateRef("export-code");
+ const canGenerate = ref(true);
+@@ -494,34 +480,6 @@ function importData() {
+                 >
+             </div>
+ 
+-            <div class="input-group">
+-                <label>
+-                    <input
+-                        type="checkbox"
+-                        :checked="store.settings.enableClickImageToChange"
+-                        @change="onChangeClickImageToChange"
+-                    />
+-                    clicking left/right of image changes posts</label
+-                >
+-            </div>
+-
+-            <div
+-                class="input-group indent"
+-                :class="{
+-                    'input-group-disabled':
+-                        !store.settings.enableClickImageToChange,
+-                }"
+-            >
+-                <label>
+-                    <input
+-                        type="checkbox"
+-                        :checked="store.settings.swapLeftRightPostNavButtons"
+-                        @change="onChangeSwapLeftRightPostNavButtons"
+-                        :disabled="!store.settings.enableClickImageToChange"
+-                    />
+-                    swap left/right buttons (left = next, right = prev)</label
+-                >
+-            </div>
+         </div>
+ 
+         <h2>search</h2>
 diff --git a/client/src/composable.ts b/client/src/composable.ts
 index 8060174..2506ea1 100644
 --- a/client/src/composable.ts
