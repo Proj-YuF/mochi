@@ -1,21 +1,24 @@
-From 0c9c47dde8d25fac4cd88f5eaf3ae8c2506350d4 Mon Sep 17 00:00:00 2001
+From 819369da9f0dca5080c75f5848669445ff7abf0b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH 13/20] [M3] Restyle search controls and saved searches
 
-Use a Material submit button and retain native search actions and focus
-restoration.
+Use a Material submit button and retain native search actions
+and focus restoration. Tab autocompletes only from the input
+when completion changes the text, so focus is never trapped
+in the search box or on the tags button; regression tested.
 
 Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
 ---
  .../src/components/search/QuickTagsButton.vue | 111 +++++++++++++-----
  .../search/SearchFooterButtons.test.ts        |   6 +-
  .../components/search/SearchFooterButtons.vue |  58 +++++----
- client/src/components/search/SearchForm.vue   |  83 +++++++------
+ .../src/components/search/SearchForm.test.ts  |  61 ++++++++++
+ client/src/components/search/SearchForm.vue   | 108 ++++++++++-------
  client/src/components/search/Suggestions.vue  |  56 ++++-----
  .../src/components/sidebar/main/RecentTab.vue |  30 ++---
  .../src/components/sidebar/main/SavedTab.vue  |  45 ++++---
- 7 files changed, 233 insertions(+), 156 deletions(-)
+ 8 files changed, 315 insertions(+), 160 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
 index 1fc94c7..1a7ec33 100644
@@ -323,8 +326,77 @@ index d858e51..173d442 100644
 +    @include md-icon-btn-sm-action;
  }
  </style>
+diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
+index e688e11..87e7c74 100644
+--- a/client/src/components/search/SearchForm.test.ts
++++ b/client/src/components/search/SearchForm.test.ts
+@@ -612,3 +612,64 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
+         );
+     });
+ });
++
++describe("SearchForm tab focus (regression)", () => {
++    const fetchMock = vi.fn();
++
++    beforeEach(() => {
++        vi.useFakeTimers();
++        fetchMock.mockReset();
++        globalThis.fetch = fetchMock as unknown as typeof globalThis.fetch;
++        searchCache.cachedTagSearch = new Map();
++        store.query = new SearchQuery();
++        store.settings.blacklist = [];
++        store.toast = { msg: "", type: "info" };
++        fetchMock.mockResolvedValue(
++            okJson({ results: [tag("dog"), tag("door")] }),
++        );
++    });
++
++    afterEach(() => {
++        vi.useRealTimers();
++    });
++
++    function tab(el: Element, shiftKey = false): boolean {
++        const event = new KeyboardEvent("keydown", {
++            key: "Tab",
++            shiftKey,
++            bubbles: true,
++            cancelable: true,
++        });
++        el.dispatchEvent(event);
++        return event.defaultPrevented;
++    }
++
++    it("does not trap Tab in the empty search box", async () => {
++        const wrapper = mountForm();
++        expect(tab(wrapper.find("input").element)).toBe(false);
++        expect(tab(wrapper.find("input").element, true)).toBe(false);
++    });
++
++    it("does not trap Tab on the tags button or container", async () => {
++        const wrapper = mountForm();
++        await typeInto(wrapper, "do");
++        await vi.advanceTimersByTimeAsync(100);
++        // Focus outside the input (tags button, stubbed here as the
++        // container) must move on even with suggestions loaded.
++        expect(tab(wrapper.find(".container").element)).toBe(false);
++        expect(tab(wrapper.find("input").element, true)).toBe(false);
++    });
++
++    it("autocompletes on Tab once, then lets the next Tab leave", async () => {
++        const wrapper = mountForm();
++        await typeInto(wrapper, "do");
++        await vi.advanceTimersByTimeAsync(100);
++        const input = wrapper.find("input").element as HTMLInputElement;
++
++        expect(tab(input)).toBe(true);
++        await nextTick();
++        expect(input.value).toBe("dog");
++        // Completion no longer changes the text, so Tab moves focus.
++        expect(tab(input)).toBe(false);
++    });
++});
 diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
-index df520e5..d8b9dfa 100644
+index df520e5..376b304 100644
 --- a/client/src/components/search/SearchForm.vue
 +++ b/client/src/components/search/SearchForm.vue
 @@ -9,7 +9,7 @@ import {
@@ -336,7 +408,7 @@ index df520e5..d8b9dfa 100644
  import QuickTagsButton from "./QuickTagsButton.vue";
  import SearchSuggestions from "./Suggestions.vue";
  
-@@ -54,19 +54,28 @@ useDismiss(
+@@ -54,19 +54,29 @@ useDismiss(
  );
  
  function setSuggestions(tags: Tag[]) {
@@ -355,7 +427,9 @@ index df520e5..d8b9dfa 100644
 +                  !exclusions.some((bl) => t.name === bl.name),
            )
          : [];
-     if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
+-    if (selectedIndex.value >= suggestions.value.length) selectedIndex.value = -1;
++    if (selectedIndex.value >= suggestions.value.length)
++        selectedIndex.value = -1;
  }
  
 -watch(() => store.contentExclusions(), () => setSuggestions(suggestions.value));
@@ -370,7 +444,53 @@ index df520e5..d8b9dfa 100644
  
  function doTagSearch(query: string) {
      if (smartSuggestionValue.value.length === 0) {
-@@ -336,24 +345,25 @@ onUnmounted(() => {
+@@ -162,9 +172,9 @@ const smartSuggestionValue = computed(() => {
+     return inputVal.value.slice(start, end);
+ });
+ 
+-function autoComplete() {
++function autoComplete(): boolean {
+     if (suggestions.value.length === 0 || inputRef.value === null) {
+-        return;
++        return false;
+     }
+ 
+     const index = selectedIndex.value === -1 ? 0 : selectedIndex.value;
+@@ -174,8 +184,24 @@ function autoComplete() {
+     const before = inputVal.value.substring(0, bounds.start);
+     const after = inputVal.value.substring(bounds.end);
+     const spliced = before + suggestionVal + after;
++    if (spliced === inputVal.value) {
++        return false;
++    }
+ 
+     inputVal.value = spliced;
++    return true;
++}
++
++// Tab autocompletes only from the input, and only when completion
++// changes the text. Otherwise Tab and Shift+Tab move focus on, so
++// focus is never trapped in the search box or on the tags button.
++function onTab(e: KeyboardEvent) {
++    if (e.shiftKey || e.target !== inputRef.value || !showSuggestions.value) {
++        return;
++    }
++    if (autoComplete()) {
++        e.preventDefault();
++    }
+ }
+ 
+ function onSuggestionClick(index: number) {
+@@ -307,7 +333,7 @@ onUnmounted(() => {
+     <div
+         class="container"
+         @keydown.enter.prevent="onSubmit()"
+-        @keydown.tab.prevent="autoComplete()"
++        @keydown.tab="onTab"
+         @keydown.up.prevent="changeSelection(-1)"
+         @keydown.down.prevent="changeSelection(1)"
+         @keydown.esc.prevent="showSuggestions = false"
+@@ -336,24 +362,25 @@ onUnmounted(() => {
              v-if="showSuggestions"
          />
      </div>
@@ -405,7 +525,7 @@ index df520e5..d8b9dfa 100644
  @import "@/assets/form";
  
  .input-container {
-@@ -381,35 +391,32 @@ onUnmounted(() => {
+@@ -381,35 +408,32 @@ onUnmounted(() => {
  }
  
  .submit-btn {
@@ -425,7 +545,7 @@ index df520e5..d8b9dfa 100644
 +    width: var(--md-icon-size);
 +    height: var(--md-icon-size);
 +}
- 
++
 +.spinner {
 +    width: 20px;
 +    height: 20px;
@@ -433,7 +553,7 @@ index df520e5..d8b9dfa 100644
 +    border: 2px solid currentColor;
 +    border-bottom-color: transparent;
 +}
-+
+ 
 +@media (prefers-reduced-motion: no-preference) {
      .spinner {
 -        width: $spinner-size;

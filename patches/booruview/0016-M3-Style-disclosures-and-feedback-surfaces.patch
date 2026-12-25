@@ -1,17 +1,22 @@
-From ded25a607872d34908bd6cf062002bfadb23166e Mon Sep 17 00:00:00 2001
+From f7aaf74bea47b8406a046f74a6b51582fa291e23 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH 16/20] [M3] Style disclosures and feedback surfaces
 
-Preserve disclosure and feedback transitions with Material dialog and
-snackbar styles.
+Preserve disclosure and feedback transitions with Material
+dialog and snackbar styles. Feedback is stubbed out with an
+early return in openFeedbackModal and both entry points
+hidden; upstream code stays in place.
 
-Assisted-By: OpenAI
+Assisted-By: OpenAI, Meta
 ---
- client/src/components/Collapsable.vue   | 153 +++++++++++++++--
- client/src/components/FeedbackModal.vue | 211 +++++++++++++-----------
- client/src/components/Toast.vue         |  17 +-
- 3 files changed, 259 insertions(+), 122 deletions(-)
+ client/src/components/Collapsable.vue         | 153 +++++++++++--
+ client/src/components/FeedbackModal.vue       | 211 ++++++++++--------
+ client/src/components/Toast.vue               |  17 +-
+ .../components/sidebar/footer/AboutTab.vue    |   2 +-
+ client/src/store.ts                           |   5 +
+ client/src/views/LandingView.vue              |   1 +
+ 6 files changed, 266 insertions(+), 123 deletions(-)
 
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
 index d4dbf21..b1fa42b 100644
@@ -571,6 +576,47 @@ index a3cb605..143dd53 100644
 +    @include md-snackbar-error;
  }
  </style>
+diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
+index a3aaef3..07ccd3a 100644
+--- a/client/src/components/sidebar/footer/AboutTab.vue
++++ b/client/src/components/sidebar/footer/AboutTab.vue
+@@ -34,7 +34,7 @@ import ChangeLog from "./ChangeLog.vue";
+                 >Report a bug</a
+             >
+         </li>
+-        <li>
++        <li v-if="false">
+             <a href="#" @click.prevent="store.openFeedbackModal()"
+                 ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
+                     >send</md-gb-icon
+diff --git a/client/src/store.ts b/client/src/store.ts
+index aac483b..3390da3 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1242,6 +1242,11 @@ const store = reactive<Store>({
+ 
+     onOpenFeedbackModal: new EventTarget(),
+     openFeedbackModal() {
++        // Feedback is stubbed out: no feedback UI is reachable.
++        const feedbackEnabled = false;
++        if (!feedbackEnabled) {
++            return;
++        }
+         this.onOpenFeedbackModal.dispatchEvent(
+             new CustomEvent("open_feedback_modal"),
+         );
+diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
+index 170ba2c..777a62a 100644
+--- a/client/src/views/LandingView.vue
++++ b/client/src/views/LandingView.vue
+@@ -72,6 +72,7 @@ function openGelbooruImportModal() {
+         </div>
+ 
+         <button
++            v-if="false"
+             class="btn-primary btn-rounded btn-feedback"
+             @click="store.openFeedbackModal()"
+         >
 -- 
 2.43.0
 

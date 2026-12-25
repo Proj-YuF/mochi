@@ -1,15 +1,19 @@
-From 27545d308f914d94aa2d0db800b40b9721946ce6 Mon Sep 17 00:00:00 2001
+From 274af8a155a668bbcee73b158c1633f534e98a14 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
 Subject: [PATCH 10/20] [M3] Add theme settings controls
 
-Expose presets, modes, styles and the freeform hue picker in settings.
+Expose presets, modes, styles and the freeform hue picker in
+settings. Changing the seed recomputes the style preview
+gradients immediately, covered by a regression test.
 
-Assisted-By: OpenAI
+Assisted-By: OpenAI, Meta
 ---
  .../components/sidebar/footer/SettingsTab.vue | 611 +++++++------
- .../sidebar/footer/ThemeSettings.vue          | 823 ++++++++++++++++++
- 2 files changed, 1184 insertions(+), 250 deletions(-)
+ .../sidebar/footer/ThemeSettings.test.ts      |  47 +
+ .../sidebar/footer/ThemeSettings.vue          | 825 ++++++++++++++++++
+ 3 files changed, 1233 insertions(+), 250 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
 
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
@@ -750,12 +754,65 @@ index aa72f03..d22aa90 100644
      }
  }
  </style>
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.test.ts b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+new file mode 100644
+index 0000000..435f16f
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+@@ -0,0 +1,47 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import { nextTick } from "vue";
++import ThemeSettings from "@/components/sidebar/footer/ThemeSettings.vue";
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function styleGradients(): string[] {
++    return wrapper!
++        .findAll(".theme-style-preview")
++        .map((el) => (el.element as HTMLElement).style.background);
++}
++
++describe("ThemeSettings style previews", () => {
++    beforeEach(() => {
++        localStorage.clear();
++        localStorage.setItem("mochi.seed", "paper");
++        localStorage.setItem("mochi.style", "soft");
++        localStorage.setItem("mochi.theme", "light");
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it("recomputes style gradients when the seed changes, before any style is selected", async () => {
++        wrapper = mount(ThemeSettings);
++        await nextTick();
++        const before = styleGradients();
++        expect(before).toHaveLength(4);
++        expect(before.every((g) => g.length > 0)).toBe(true);
++
++        const red = wrapper
++            .findAll(".theme-seed-option")
++            .find((el) => el.attributes("aria-label") === "Red")!;
++        await red.trigger("click");
++        await nextTick();
++
++        const after = styleGradients();
++        expect(after).toHaveLength(4);
++        expect(after).not.toEqual(before);
++        // The style itself was not changed by picking a new seed.
++        expect(localStorage.getItem("mochi.seed")).toBe("red");
++        expect(localStorage.getItem("mochi.style")).toBe("soft");
++    });
++});
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
 new file mode 100644
-index 0000000..8a8ccdf
+index 0000000..f19d63d
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -0,0 +1,823 @@
+@@ -0,0 +1,825 @@
 +<script setup lang="ts">
 +import {
 +    computed,
@@ -968,6 +1025,7 @@ index 0000000..8a8ccdf
 +    }
 +    selectSeed(preset.slug);
 +    selection.value = loadSelection();
++    void refreshPreviews();
 +    await centreSelectedSeedOption();
 +}
 +
@@ -989,6 +1047,7 @@ index 0000000..8a8ccdf
 +        );
 +    }
 +    selection.value = loadSelection();
++    void refreshPreviews();
 +    await centreSelectedSeedOption();
 +}
 +
