@@ -1,4 +1,4 @@
-From 829134d63b2c0d3c06165f1fe237933499a34762 Mon Sep 17 00:00:00 2001
+From c6042852a7dab6f45c4fcc200d27dc9eddc11729 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -7,13 +7,31 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 
 Assisted-By: Meta
 ---
+ client/index.html                             |  4 +-
  .../components/sidebar/footer/SettingsTab.vue |  7 +++-
  client/src/theme/store.ts                     | 28 +++++++++++++
  client/tools/generate-css.ts                  | 24 +++++++++++
  client/tools/theme-css-plugin.ts              | 40 ++++++++++++++++---
  client/vite.config.ts                         | 10 +++--
- 5 files changed, 99 insertions(+), 10 deletions(-)
+ 6 files changed, 101 insertions(+), 12 deletions(-)
 
+diff --git a/client/index.html b/client/index.html
+index 3f61d21..091329a 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -24,10 +24,10 @@
+         <meta name="color-scheme" content="light dark" />
+         <meta
+             http-equiv="Content-Security-Policy"
+-            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
++            content="script-src 'self' 'sha256-TB7nfwEIdsIeg4H3uQwXNfuBJOvBiHGABy/9DcKsWMw='"
+         />
+         <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
+-        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}if(seed!=="custom"){var l=document.createElement("link");l.id="mochi-theme-variant";l.rel="stylesheet";l.href="/theme/"+(single.indexOf(seed)<0?seed+"-"+style:seed)+".css";document.head.appendChild(l);}})();</script>
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
 index 8823360..a5ca9c3 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
