@@ -1,4 +1,4 @@
-From dbda2f604825221b5d6f46fefdbdd8007c738bc8 Mon Sep 17 00:00:00 2001
+From 18e28262b67bb71a17beba19fdbddc5260b0d2ee Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -8,12 +8,12 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 Assisted-By: Meta
 ---
  client/index.html                             |  4 +-
- .../sidebar/footer/ThemeSettings.vue          | 17 +++++++-
- client/src/theme/store.ts                     | 28 +++++++++++++
- client/tools/generate-css.ts                  | 24 +++++++++++
- client/tools/theme-css-plugin.ts              | 40 ++++++++++++++++---
- client/vite.config.ts                         | 10 +++--
- 6 files changed, 111 insertions(+), 12 deletions(-)
+ .../sidebar/footer/ThemeSettings.vue          | 21 +++++-
+ client/src/theme/store.ts                     | 64 ++++++++++++++++++-
+ client/tools/generate-css.ts                  | 24 +++++++
+ client/tools/theme-css-plugin.ts              | 40 ++++++++++--
+ client/vite.config.ts                         | 10 ++-
+ 6 files changed, 147 insertions(+), 16 deletions(-)
 
 diff --git a/client/index.html b/client/index.html
 index 3f61d21..091329a 100644
@@ -33,10 +33,18 @@ index 3f61d21..091329a 100644
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index ca788dd..bc81f54 100644
+index ca788dd..e9bcf07 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -41,7 +41,14 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
+@@ -21,6 +21,7 @@ import {
+     clearCustomVars,
+     loadCustomVars,
+     loadFreeformHue,
++    preloadVariantCss,
+     loadSelection,
+     saveCustomVars,
+     saveFreeformHue,
+@@ -41,7 +42,14 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
  import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
  import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
  import "@/material-web/labs/gb/components/slider/md-gb-slider";
@@ -52,7 +60,7 @@ index ca788dd..bc81f54 100644
  
  // The slice of the md-dialog element API this component uses.
  interface MdDialogElement extends HTMLElement {
-@@ -105,6 +112,7 @@ const showCustomOption = computed(
+@@ -105,6 +113,7 @@ const showCustomOption = computed(
  );
  
  async function refreshPreviews() {
@@ -60,7 +68,16 @@ index ca788dd..bc81f54 100644
      const style = selection.value.style;
      const dark = effectiveDark.value;
  
-@@ -221,6 +229,7 @@ async function onCustomClick() {
+@@ -207,7 +216,7 @@ async function onPresetClick(preset: Preset) {
+         }
+         return;
+     }
+-    selectSeed(preset.slug);
++    await selectSeed(preset.slug);
+     selection.value = loadSelection();
+     await centreSelectedSeedOption();
+ }
+@@ -221,6 +230,7 @@ async function onCustomClick() {
      if (cached !== null) {
          selectCustom(cached);
      } else if (freeformHue.value !== null) {
@@ -68,7 +85,7 @@ index ca788dd..bc81f54 100644
          selectCustom(
              schemes.customVarsForHue(
                  freeformHue.value,
-@@ -377,6 +386,7 @@ let snapshot: {
+@@ -377,6 +387,7 @@ let snapshot: {
  } | null = null;
  
  async function openFreeform() {
@@ -76,7 +93,7 @@ index ca788dd..bc81f54 100644
      snapshot = {
          selection: loadSelection(),
          customVars: loadCustomVars(),
-@@ -405,7 +415,7 @@ async function openFreeform() {
+@@ -405,7 +416,7 @@ async function openFreeform() {
  }
  
  function applyPreview() {
@@ -85,7 +102,7 @@ index ca788dd..bc81f54 100644
          applyCustomVars(
              schemes.customVarsForHue(
                  hue.value,
-@@ -422,6 +432,7 @@ function onHueInput(e: Event) {
+@@ -422,6 +433,7 @@ function onHueInput(e: Event) {
  }
  
  async function onConfirmFreeform() {
@@ -93,7 +110,7 @@ index ca788dd..bc81f54 100644
      const vars = schemes.customVarsForHue(
          hue.value,
          selection.value.style,
-@@ -506,6 +517,8 @@ onUnmounted(() => {
+@@ -506,6 +518,8 @@ onUnmounted(() => {
                  size="sm"
                  aria-label="Freeform colour picker"
                  @click="openFreeform"
@@ -102,49 +119,114 @@ index ca788dd..bc81f54 100644
              >
                  <md-gb-icon class="icon-filled" aria-hidden="true"
                      >palette</md-gb-icon
+@@ -579,6 +593,7 @@ onUnmounted(() => {
+                         @focus="focusedSeed = preset.slug"
+                         :aria-label="preset.name"
+                         @click="onPresetClick(preset)"
++                            @pointerenter="preloadVariantCss({ ...selection, seed: preset.slug })"
+                     >
+                         <span
+                             v-if="selection.seed === preset.slug"
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..703f6f8 100644
+index b5528f1..ecc3717 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
-@@ -56,10 +56,38 @@ function saveSelection(selection: ThemeSelection): void {
+@@ -56,6 +56,60 @@ function saveSelection(selection: ThemeSelection): void {
  
  // Reflects a selection on <html>. Single-style seeds never carry a
  // data-md-style attribute: it is removed, not emptied.
 +// Loads the active variant stylesheet, replacing the previous one
 +// Custom seeds carry inline vars and need no file
-+export function loadVariantCss(selection: ThemeSelection): void {
++export function variantHref(selection: ThemeSelection): string | null {
 +    if (selection.seed === CUSTOM_SEED) {
-+        return;
++        return null;
 +    }
 +    const name = isSingleStyleSeed(selection.seed)
 +        ? selection.seed
 +        : `${selection.seed}-${selection.style}`;
-+    const href = `${import.meta.env.BASE_URL}theme/${name}.css`;
-+    let link = document.getElementById(
-+        "mochi-theme-variant",
-+    ) as HTMLLinkElement | null;
-+    if (link?.getAttribute("href") === href) {
++    return `${import.meta.env.BASE_URL}theme/${name}.css`;
++}
++
++// Preloads a variant so switching to it is instant, no flash
++export function preloadVariantCss(selection: ThemeSelection): void {
++    const href = variantHref(selection);
++    if (href === null) {
 +        return;
 +    }
-+    if (link === null) {
-+        link = document.createElement("link");
-+        link.id = "mochi-theme-variant";
-+        link.rel = "stylesheet";
-+        document.head.append(link);
-+    }
++    const link = document.createElement("link");
++    link.rel = "preload";
++    link.as = "style";
 +    link.href = href;
++    document.head.append(link);
++}
++
++export function loadVariantCss(
++    selection: ThemeSelection,
++): Promise<void> {
++    const href = variantHref(selection);
++    if (href === null) {
++        return Promise.resolve();
++    }
++    const existing = document.getElementById(
++        "mochi-theme-variant",
++    ) as HTMLLinkElement | null;
++    if (existing?.getAttribute("href") === href) {
++        return Promise.resolve();
++    }
++    // Load beside the current variant, swap only once ready so the
++    // old theme stays painted until the new one can apply
++    return new Promise((resolve) => {
++        const link = document.createElement("link");
++        link.rel = "stylesheet";
++        link.href = href;
++        link.onload = () => {
++            link.id = "mochi-theme-variant";
++            existing?.remove();
++            resolve();
++        };
++        link.onerror = () => resolve();
++        document.head.append(link);
++    });
 +}
 +
  export function applySelection(
      selection: ThemeSelection,
      root: HTMLElement = document.documentElement,
- ): void {
-+    if (root === document.documentElement) {
-+        loadVariantCss(selection);
-+    }
-     root.setAttribute("data-md-seed", selection.seed);
-     if (isSingleStyleSeed(selection.seed)) {
-         root.removeAttribute("data-md-style");
+@@ -132,12 +186,13 @@ export function clearCustomVars(
+     localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
+ }
+ 
+-export function selectSeed(
++export async function selectSeed(
+     seed: string,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.seed = seed;
++    await loadVariantCss(selection);
+     if (seed !== CUSTOM_SEED) {
+         clearCustomVars(root);
+     }
+@@ -151,6 +206,7 @@ export async function selectStyle(
+ ): Promise<void> {
+     const selection = loadSelection();
+     selection.style = style;
++    await loadVariantCss(selection);
+     saveSelection(selection);
+     applySelection(selection, root);
+     await recomputeCustomVars(selection, root);
+@@ -224,7 +280,9 @@ export function selectCustom(
+ // <html>. Runs once at startup; the pre-paint script in index.html has
+ // already applied the same state before first paint.
+ export function initTheme(root: HTMLElement = document.documentElement): void {
+-    applySelection(loadSelection(), root);
++    const selection = loadSelection();
++    void loadVariantCss(selection);
++    applySelection(selection, root);
+     const vars = loadCustomVars();
+     if (vars !== null) {
+         applyCustomVars(vars, root);
 diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
 index e639247..355201c 100644
 --- a/client/tools/generate-css.ts
