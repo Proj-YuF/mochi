@@ -76,6 +76,22 @@ jobs:
           done < drift.txt
           git push --force origin rebase
 
+      - name: Preserve conflict tree
+        if: failure()
+        run: |
+          tree=$(head -1 rebase-failed-tree.txt)
+          git -C "$tree" config --unset credential.helper || true
+          tar -czf conflict-tree.tar.gz -C "$(dirname "$tree")" "$(basename "$tree")"
+          echo "Conflict: $(tail -1 rebase-failed-tree.txt)" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload conflict tree
+        if: failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: conflict-tree
+          path: conflict-tree.tar.gz
+          retention-days: 14
+
       - name: Open PR and arm auto-merge
         if: steps.check.outputs.code == '3' || inputs.target != ''
         env:
