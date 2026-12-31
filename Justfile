@@ -169,3 +169,9 @@ upstream-check:
     check booruview "{{booruview_url}}" "{{booruview_pin}}"
     check material-web "{{material_web_url}}" "{{material_web_pin}}"
     exit "$status"
+
+# Tip gate: compose, test, build
+verify:
+    dest="$(mktemp -d)" && just compose "$dest" \
+      && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
+      && pnpm test && pnpm build
