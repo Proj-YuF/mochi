@@ -1,4 +1,4 @@
-From b3b65d87424614da959bc5f3c9b3a52840efd23d Mon Sep 17 00:00:00 2001
+From e1ae35cbb5d6f4f92662c0e84562849ecc8151ea Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:41 -0500
 Subject: [PATCH] [M3] Add the Material theme foundation
@@ -72,11 +72,11 @@ index 5a07999..3f61d21 100644
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index 810037c..8c668b2 100644
+index 800d08e..7064da9 100644
 --- a/client/src/main.test.ts
 +++ b/client/src/main.test.ts
-@@ -15,6 +15,10 @@ vi.mock("./store", () => ({
-     notifyAppOutdated: vi.fn(),
+@@ -14,6 +14,10 @@ vi.mock("./store", () => ({
+     STALE_CLIENT_MSG: "booruview updated, refresh the page",
  }));
  
 +vi.mock("./theme/store", () => ({
@@ -87,31 +87,30 @@ index 810037c..8c668b2 100644
      router: { install: () => {}, push: vi.fn() },
  }));
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 550ab3e..07d73af 100644
+index a6077b4..86202e4 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
-@@ -1,3 +1,5 @@
+@@ -1,9 +1,12 @@
 +import "@fontsource-variable/roboto-flex";
 +import "virtual:mochi-theme.css";
  import { createApp } from "vue";
  import App from "./App.vue";
  import { patchFetch } from "./fetch";
-@@ -5,6 +7,7 @@ import { isLocalStorageSchemaVersionStale } from "./migrations";
+ import { isStaleSchemaVersionEvent } from "./migrations";
  import { router } from "./router";
- import { installScrollRestoration } from "./scroll-restore";
- import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
+ import store, { APP_VERSION_TTL_MS, STALE_CLIENT_MSG } from "./store";
 +import { initTheme } from "./theme/store";
  
  patchFetch();
  
-@@ -52,6 +55,7 @@ if (buildId) {
+@@ -48,6 +51,7 @@ if (buildId) {
      }, APP_VERSION_TTL_MS);
  }
  
 +initTheme();
- store.loadSettingsFromLocalStorage();
- // fetchAccountData reports its own failures via toast
- store.fetchAccountData().catch(() => {});
+ store.loadSettings();
+ store.fetchAccountData();
+ 
 diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
 new file mode 100644
 index 0000000..1dde79e
@@ -1006,7 +1005,7 @@ index 0000000..404cbe6
 +    };
 +}
 diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
-index c7fd2dd..7ee1559 100644
+index d5d97cf..9681df0 100644
 --- a/client/tsconfig.node.json
 +++ b/client/tsconfig.node.json
 @@ -3,6 +3,10 @@
@@ -1029,10 +1028,10 @@ index c7fd2dd..7ee1559 100644
      }
  }
 diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 581fd3e..540f9d9 100644
+index 44a4603..12ca0db 100644
 --- a/client/vite.config.ts
 +++ b/client/vite.config.ts
-@@ -5,6 +5,7 @@ import vue from "@vitejs/plugin-vue";
+@@ -5,10 +5,25 @@ import vue from "@vitejs/plugin-vue";
  import vueJsx from "@vitejs/plugin-vue-jsx";
  import Icons from "unplugin-icons/vite";
  import vueDevTools from "vite-plugin-vue-devtools";
@@ -1040,10 +1039,6 @@ index 581fd3e..540f9d9 100644
  
  // https://vite.dev/config/
  export default defineConfig({
-@@ -13,7 +14,21 @@ export default defineConfig({
-     legacy: {
-         inconsistentCjsInterop: true,
-     },
 -    plugins: [vue(), vueJsx(), vueDevTools(), Icons({ compiler: "vue3" })],
 +    plugins: [
 +        vue({
@@ -1063,7 +1058,7 @@ index 581fd3e..540f9d9 100644
      resolve: {
          alias: {
              "@": fileURLToPath(new URL("./src", import.meta.url)),
-@@ -21,7 +36,11 @@ export default defineConfig({
+@@ -16,7 +31,11 @@ export default defineConfig({
          },
      },
      build: {
@@ -1077,5 +1072,5 @@ index 581fd3e..540f9d9 100644
      css: {
          preprocessorOptions: {
 -- 
-2.43.0
+2.47.3
 

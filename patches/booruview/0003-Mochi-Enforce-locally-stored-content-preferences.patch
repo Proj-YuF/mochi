@@ -1,4 +1,4 @@
-From ddff3b8471fccfdeb19dd310d2754c18aaaea037 Mon Sep 17 00:00:00 2001
+From 9e3c479922b48bcc7526d0d064c6b6d998ebaba9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -15,8 +15,8 @@ Assisted-By: OpenAI, Meta
  client/src/content-policy.ts                  | 125 ++++++++++
  client/src/router.test.ts                     |   7 +-
  client/src/searchable-route.ts                |  80 +++++--
- client/src/store.ts                           | 139 ++++++++++-
- 11 files changed, 371 insertions(+), 404 deletions(-)
+ client/src/store.ts                           | 123 +++++++++-
+ 11 files changed, 355 insertions(+), 404 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.ts
@@ -34,7 +34,7 @@ index 6e50755..239543b 100644
                  ChipMenu: true,
                  FullscreenView: true,
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 124501f..2d16aa0 100644
+index 5694ce1..f8f8439 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -13,7 +13,6 @@ import { RouterView, useRoute } from "vue-router";
@@ -73,9 +73,9 @@ index 124501f..2d16aa0 100644
 -
 -        <template v-else>
              <NightlyMaintenanceBanner />
-             <!-- banners go here -->
  
-@@ -145,7 +128,6 @@ onUnmounted(() =>
+             <!-- banners go here -->
+@@ -146,7 +129,6 @@ onUnmounted(() =>
                      />
                  </Teleport>
              </div>
@@ -693,7 +693,7 @@ index 0000000..cb1f39d
 +    );
 +}
 diff --git a/client/src/router.test.ts b/client/src/router.test.ts
-index 925d235..919d1b5 100644
+index 296674f..c2b6dc5 100644
 --- a/client/src/router.test.ts
 +++ b/client/src/router.test.ts
 @@ -74,8 +74,9 @@ describe("router", () => {
@@ -719,7 +719,7 @@ index 925d235..919d1b5 100644
  
      it("overwrites the stored query only when the URL query changed", async () => {
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
-index 0973895..e364fc1 100644
+index 928b694..4adeb08 100644
 --- a/client/src/searchable-route.ts
 +++ b/client/src/searchable-route.ts
 @@ -7,6 +7,7 @@ import type {
@@ -855,25 +855,24 @@ index 0973895..e364fc1 100644
  
      return Object.assign(state, {
 diff --git a/client/src/store.ts b/client/src/store.ts
-index e32e021..1087b12 100644
+index 7f87473..026c452 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
-@@ -2,6 +2,14 @@ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+@@ -1,6 +1,13 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
  import type { RouteLocation } from "vue-router";
  import { TAG_FETCH_DEBOUNCE_MS } from "./config";
- import {
++import {
 +    type ContentPreferences,
 +    effectiveExclusions,
 +    legacyRating,
 +    postAllowed,
 +    ratings,
 +} from "./content-policy";
-+import {
-+    ACCOUNT_DATA_KEYS,
+ import {
+     ACCOUNT_DATA_KEYS,
      CURRENT_ACCOUNT_DATA_VERSION,
-     migrateAccountData,
-     readStoredAccountDataVersion,
-@@ -160,7 +168,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+@@ -138,7 +145,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
  
  export type ColumnSizing = "fixed" | "dynamic";
  
@@ -888,10 +887,10 @@ index e32e021..1087b12 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -355,6 +370,99 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -308,6 +322,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+ }
  
  const store = reactive<Store>({
-     account: readAccountFromLocalStorage(),
 +    contentPolicy: { rating: "general", controversial: true },
 +
 +    loadContentPolicy() {
@@ -984,43 +983,28 @@ index e32e021..1087b12 100644
 +        );
 +    },
 +
-+    account: JSON.parse(localStorage.getItem("account") || "null"),
+     account: JSON.parse(localStorage.getItem("account") || "null"),
      fetchingAccountData: false,
-     missingUrls: new Set(),
- 
-@@ -591,6 +699,7 @@ const store = reactive<Store>({
+     accountDataVersionNewer: false,
+@@ -515,6 +621,7 @@ const store = reactive<Store>({
+                 saved_searches: [],
                  ...this.parseAccountDataFromAPI(preloadedData),
              };
-             await this.applySettingsFromAccount(preloadedData.settings ?? null);
 +            this.loadContentPolicy();
              return;
          }
  
-@@ -668,6 +777,21 @@ const store = reactive<Store>({
-                 };
-                 throw err;
-             }
-+            this.account.data = {
-+                favorite_posts: [],
-+                favorite_tags: [],
-+                blacklist: [],
-+                search_history: [],
-+                saved_searches: [],
-+                ...this.parseAccountDataFromAPI(data),
-+            };
+@@ -555,6 +662,7 @@ const store = reactive<Store>({
+                 saved_searches: [],
+                 ...this.parseAccountDataFromAPI(data),
+             };
 +            this.loadContentPolicy();
-+        } catch (e) {
-+            console.error(e);
-+            this.toast = {
-+                msg: "Failed to fetch account data",
-+                type: "error",
-+            };
-         } finally {
-             this.fetchingAccountData = false;
-         }
-@@ -1052,6 +1176,10 @@ const store = reactive<Store>({
-             localStorage.setItem(k, JSON.stringify(v));
-         });
+         } catch (e) {
+             console.error(e);
+             this.toast = {
+@@ -813,6 +921,10 @@ const store = reactive<Store>({
+ 
+         // Make the version explicit. Data without a marker is v1.
          storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
 +
 +        // After the settings loop so the guest blacklist it loaded is
@@ -1029,7 +1013,7 @@ index e32e021..1087b12 100644
      },
  
      saveSettings() {
-@@ -1543,7 +1671,7 @@ function getRoutes(): Store["routes"] {
+@@ -1275,7 +1387,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -1038,7 +1022,7 @@ index e32e021..1087b12 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1564,7 +1692,14 @@ function getRoutes(): Store["routes"] {
+@@ -1296,7 +1408,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,
@@ -1055,5 +1039,5 @@ index e32e021..1087b12 100644
              saveSettings: () => store.saveSettings(),
              settings: () => store.settings,
 -- 
-2.43.0
+2.47.3
 

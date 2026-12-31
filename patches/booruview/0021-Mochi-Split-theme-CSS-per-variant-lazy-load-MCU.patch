@@ -1,4 +1,4 @@
-From 65495a3c95be36d08e1c96699918ff55c34f03b1 Mon Sep 17 00:00:00 2001
+From ebf773e69408dc5ab6ffea2200c67d99f5648936 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -362,10 +362,10 @@ index 404cbe6..e58ee50 100644
              return undefined;
          },
 diff --git a/client/vite.config.ts b/client/vite.config.ts
-index b2889c0..c996c30 100644
+index 49ae4fb..4378d00 100644
 --- a/client/vite.config.ts
 +++ b/client/vite.config.ts
-@@ -27,6 +27,10 @@ export default defineConfig({
+@@ -22,6 +22,10 @@ export default defineConfig({
          vueDevTools(),
          themeCssPlugin(),
      ],
@@ -376,7 +376,7 @@ index b2889c0..c996c30 100644
      resolve: {
          alias: {
              "@": fileURLToPath(new URL("./src", import.meta.url)),
-@@ -34,10 +38,10 @@ export default defineConfig({
+@@ -29,10 +33,10 @@ export default defineConfig({
          },
      },
      build: {
