@@ -1,4 +1,4 @@
-From 0b4783462709997a01db628041abb1b04fc3d9fc Mon Sep 17 00:00:00 2001
+From ebf773e69408dc5ab6ffea2200c67d99f5648936 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -12,14 +12,16 @@ Assisted-By: Meta
  client/src/assets/_md-theme.scss              |  4 --
  .../sidebar/footer/ThemeSettings.vue          | 12 ++--
  client/src/theme/schemes.ts                   | 12 ++++
- client/src/theme/store.ts                     | 56 +++++++++++--------
- client/tools/generate-css.ts                  | 29 ++++++++++
+ client/src/theme/store.test.ts                | 33 ++++++++++
+ client/src/theme/store.ts                     | 65 ++++++++++++-------
+ client/tools/generate-css.ts                  | 29 +++++++++
  client/tools/theme-css-plugin.ts              | 15 +++--
- client/vite.config.ts                         | 10 +++-
- 9 files changed, 100 insertions(+), 47 deletions(-)
+ client/vite.config.ts                         | 10 ++-
+ 10 files changed, 141 insertions(+), 48 deletions(-)
+ create mode 100644 client/src/theme/store.test.ts
 
 diff --git a/client/index.html b/client/index.html
-index 3f61d21..8371577 100644
+index 3f61d21..1dbb62a 100644
 --- a/client/index.html
 +++ b/client/index.html
 @@ -24,10 +24,10 @@
@@ -27,11 +29,11 @@ index 3f61d21..8371577 100644
          <meta
              http-equiv="Content-Security-Policy"
 -            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
-+            content="script-src 'self' 'sha256-ITMwyuAfDe8fVCOXbgkCre9eb1FbS4UrRECUkyRvxLo='"
++            content="script-src 'self' 'sha256-VX+76b8ijbr4XVuPlecqJh2NOE4IXJmH2UiGsq1s894='"
          />
          <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
 -        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
-+        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}})();</script>
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.generatedVars")||localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}})();</script>
          <meta property="og:image" content="/favicon-64.png" />
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
@@ -138,8 +140,47 @@ index f87496e..e219d12 100644
 +        ...semanticColorVars(scheme.sourceColorArgb, isDark),
 +    };
 +}
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+new file mode 100644
+index 0000000..c9e1e89
+--- /dev/null
++++ b/client/src/theme/store.test.ts
+@@ -0,0 +1,33 @@
++import { beforeEach, describe, expect, it } from "vitest";
++import {
++    loadCustomVars,
++    loadSelection,
++    saveFreeformHue,
++    selectCustom,
++    selectSeed,
++} from "./store";
++
++describe("theme store custom colour", () => {
++    beforeEach(() => {
++        localStorage.clear();
++        document.documentElement.removeAttribute("style");
++    });
++
++    it("preset selection does not overwrite custom vars", async () => {
++        saveFreeformHue(120);
++        selectCustom({ "--md-sys-color-primary": "#00ff00" });
++        await selectSeed("paper");
++        expect(loadSelection().seed).toBe("paper");
++        expect(loadCustomVars()).toEqual({
++            "--md-sys-color-primary": "#00ff00",
++        });
++        // Reselecting custom reapplies the freeform colour
++        selectCustom(loadCustomVars()!);
++        expect(loadSelection().seed).toBe("custom");
++        expect(
++            document.documentElement.style.getPropertyValue(
++                "--md-sys-color-primary",
++            ),
++        ).toBe("#00ff00");
++    });
++});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..5281fca 100644
+index b5528f1..cd8b8f2 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
 @@ -1,5 +1,4 @@
@@ -149,7 +190,17 @@ index b5528f1..5281fca 100644
      DEFAULT_STYLE,
      isSingleStyleSeed,
      type ThemeStyle,
-@@ -132,17 +131,39 @@ export function clearCustomVars(
+@@ -18,6 +17,9 @@ const SEED_STORAGE_KEY = "mochi.seed";
+ const STYLE_STORAGE_KEY = "mochi.style";
+ const THEME_STORAGE_KEY = "mochi.theme";
+ const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++// Generated preset vars cache separately, preset selection must not
++// overwrite the freeform custom vars
++const GENERATED_VARS_STORAGE_KEY = "mochi.generatedVars";
+ const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
+ 
+ export type ThemeMode = "system" | "light" | "dark";
+@@ -132,17 +134,42 @@ export function clearCustomVars(
      localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
  }
  
@@ -173,7 +224,10 @@ index b5528f1..5281fca 100644
 +        }
 +    }
 +    if (vars !== null) {
-+        saveCustomVars(vars);
++        localStorage.setItem(GENERATED_VARS_STORAGE_KEY, JSON.stringify(vars));
++        if (selection.seed === CUSTOM_SEED) {
++            saveCustomVars(vars);
++        }
 +        applyCustomVars(vars, root);
 +    }
 +}
@@ -194,7 +248,7 @@ index b5528f1..5281fca 100644
  }
  
  export async function selectStyle(
-@@ -180,21 +201,7 @@ async function recomputeCustomVars(
+@@ -180,21 +207,7 @@ async function recomputeCustomVars(
      selection: ThemeSelection,
      root: HTMLElement,
  ): Promise<void> {
@@ -217,14 +271,16 @@ index b5528f1..5281fca 100644
  }
  
  export async function selectTheme(
-@@ -224,9 +231,12 @@ export function selectCustom(
+@@ -224,9 +237,13 @@ export function selectCustom(
  // <html>. Runs once at startup; the pre-paint script in index.html has
  // already applied the same state before first paint.
  export function initTheme(root: HTMLElement = document.documentElement): void {
 -    applySelection(loadSelection(), root);
+-    const vars = loadCustomVars();
 +    const selection = loadSelection();
 +    applySelection(selection, root);
-     const vars = loadCustomVars();
++    const raw = localStorage.getItem(GENERATED_VARS_STORAGE_KEY);
++    const vars = raw !== null ? (JSON.parse(raw) as Record<string, string>) : loadCustomVars();
      if (vars !== null) {
          applyCustomVars(vars, root);
 +    } else {
