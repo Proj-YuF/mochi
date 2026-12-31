@@ -1,4 +1,4 @@
-From 8383bd4dc824713b3c8e5649873d7a6447c4de23 Mon Sep 17 00:00:00 2001
+From f240c00b49996cdc9dda78e9c04d5ee1afa429f7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -8,15 +8,16 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 Assisted-By: Meta
 ---
  client/index.html                             |  4 +-
- .../sidebar/footer/ThemeSettings.vue          | 28 ++++++--
- client/src/theme/store.ts                     | 64 ++++++++++++++++++-
- client/tools/generate-css.ts                  | 24 +++++++
- client/tools/theme-css-plugin.ts              | 40 ++++++++++--
- client/vite.config.ts                         | 10 ++-
- 6 files changed, 150 insertions(+), 20 deletions(-)
+ .../sidebar/footer/ThemeSettings.vue          | 12 ++--
+ client/src/theme/schemes.ts                   | 12 ++++
+ client/src/theme/store.ts                     | 56 +++++++++++--------
+ client/tools/generate-css.ts                  | 29 ++++++++++
+ client/tools/theme-css-plugin.ts              | 15 +++--
+ client/vite.config.ts                         | 10 +++-
+ 7 files changed, 99 insertions(+), 39 deletions(-)
 
 diff --git a/client/index.html b/client/index.html
-index 3f61d21..091329a 100644
+index 3f61d21..8371577 100644
 --- a/client/index.html
 +++ b/client/index.html
 @@ -24,10 +24,10 @@
@@ -24,68 +25,39 @@ index 3f61d21..091329a 100644
          <meta
              http-equiv="Content-Security-Policy"
 -            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
-+            content="script-src 'self' 'sha256-TB7nfwEIdsIeg4H3uQwXNfuBJOvBiHGABy/9DcKsWMw='"
++            content="script-src 'self' 'sha256-ITMwyuAfDe8fVCOXbgkCre9eb1FbS4UrRECUkyRvxLo='"
          />
          <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
 -        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
-+        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}if(seed!=="custom"){var l=document.createElement("link");l.id="mochi-theme-variant";l.rel="stylesheet";l.href="/theme/"+(single.indexOf(seed)<0?seed+"-"+style:seed)+".css";document.head.appendChild(l);}})();</script>
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}})();</script>
          <meta property="og:image" content="/favicon-64.png" />
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index ca788dd..721b5fb 100644
+index ca788dd..f52a118 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -21,6 +21,7 @@ import {
-     clearCustomVars,
-     loadCustomVars,
-     loadFreeformHue,
-+    preloadVariantCss,
-     loadSelection,
-     saveCustomVars,
-     saveFreeformHue,
-@@ -41,7 +42,14 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
- import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
- import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
- import "@/material-web/labs/gb/components/slider/md-gb-slider";
--import * as schemes from "@/theme/schemes";
-+// material-color-utilities loads on demand for previews and the
-+// freeform picker, the base picker renders without it
-+type Schemes = typeof import("@/theme/schemes");
-+let schemesPromise: Promise<Schemes> | null = null;
-+function loadSchemes(): Promise<Schemes> {
-+    schemesPromise ??= import("@/theme/schemes");
-+    return schemesPromise;
-+}
- 
- // The slice of the md-dialog element API this component uses.
- interface MdDialogElement extends HTMLElement {
-@@ -105,6 +113,7 @@ const showCustomOption = computed(
- );
- 
- async function refreshPreviews() {
-+    const schemes = await loadSchemes();
-     const style = selection.value.style;
-     const dark = effectiveDark.value;
- 
-@@ -207,7 +216,7 @@ async function onPresetClick(preset: Preset) {
+@@ -207,8 +207,9 @@ async function onPresetClick(preset: Preset) {
          }
          return;
      }
 -    selectSeed(preset.slug);
 +    await selectSeed(preset.slug);
      selection.value = loadSelection();
++    void refreshPreviews();
      await centreSelectedSeedOption();
  }
-@@ -221,6 +230,7 @@ async function onCustomClick() {
+ 
+@@ -221,7 +222,7 @@ async function onCustomClick() {
      if (cached !== null) {
          selectCustom(cached);
      } else if (freeformHue.value !== null) {
-+        const schemes = await loadSchemes();
-         selectCustom(
+-        selectCustom(
++            selectCustom(
              schemes.customVarsForHue(
                  freeformHue.value,
-@@ -233,8 +243,8 @@ async function onCustomClick() {
+                 selection.value.style,
+@@ -233,8 +234,8 @@ async function onCustomClick() {
      await centreSelectedSeedOption();
  }
  
@@ -96,32 +68,7 @@ index ca788dd..721b5fb 100644
  // the user picks one, and after a freeform hue is confirmed it
  // scrolls only far enough to bring the selected option fully into
  // view. On fine pointers the row is a wrapping grid instead (see
-@@ -377,6 +387,7 @@ let snapshot: {
- } | null = null;
- 
- async function openFreeform() {
-+    const schemes = await loadSchemes();
-     snapshot = {
-         selection: loadSelection(),
-         customVars: loadCustomVars(),
-@@ -405,7 +416,7 @@ async function openFreeform() {
- }
- 
- function applyPreview() {
--    void Promise.resolve(schemes).then((schemes) => {
-+    void loadSchemes().then((schemes) => {
-         applyCustomVars(
-             schemes.customVarsForHue(
-                 hue.value,
-@@ -422,6 +433,7 @@ function onHueInput(e: Event) {
- }
- 
- async function onConfirmFreeform() {
-+    const schemes = await loadSchemes();
-     const vars = schemes.customVarsForHue(
-         hue.value,
-         selection.value.style,
-@@ -488,8 +500,7 @@ onMounted(() => {
+@@ -488,8 +489,7 @@ onMounted(() => {
      darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
      darkQuery?.addEventListener("change", onSystemDarkChange);
  
@@ -131,93 +78,66 @@ index ca788dd..721b5fb 100644
  });
  
  onUnmounted(() => {
-@@ -506,6 +517,8 @@ onUnmounted(() => {
-                 size="sm"
-                 aria-label="Freeform colour picker"
-                 @click="openFreeform"
-+                @pointerenter="loadSchemes"
-+                @pointerdown="loadSchemes"
-             >
-                 <md-gb-icon class="icon-filled" aria-hidden="true"
-                     >palette</md-gb-icon
-@@ -579,6 +592,7 @@ onUnmounted(() => {
-                         @focus="focusedSeed = preset.slug"
-                         :aria-label="preset.name"
-                         @click="onPresetClick(preset)"
-+                            @pointerenter="preloadVariantCss({ ...selection, seed: preset.slug })"
-                     >
-                         <span
-                             v-if="selection.seed === preset.slug"
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+index f87496e..e219d12 100644
+--- a/client/src/theme/schemes.ts
++++ b/client/src/theme/schemes.ts
+@@ -214,3 +214,15 @@ export function customVarsForHue(
+         ...semanticColorVars(seedArgb, isDark),
+     };
+ }
++
++export function presetVars(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): Record<string, string> {
++    const scheme = buildScheme(preset, style, isDark);
++    return {
++        ...schemeVars(scheme),
++        ...semanticColorVars(scheme.sourceColorArgb, isDark),
++    };
++}
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..ecc3717 100644
+index b5528f1..5281fca 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
-@@ -56,6 +56,60 @@ function saveSelection(selection: ThemeSelection): void {
- 
- // Reflects a selection on <html>. Single-style seeds never carry a
- // data-md-style attribute: it is removed, not emptied.
-+// Loads the active variant stylesheet, replacing the previous one
-+// Custom seeds carry inline vars and need no file
-+export function variantHref(selection: ThemeSelection): string | null {
-+    if (selection.seed === CUSTOM_SEED) {
-+        return null;
-+    }
-+    const name = isSingleStyleSeed(selection.seed)
-+        ? selection.seed
-+        : `${selection.seed}-${selection.style}`;
-+    return `${import.meta.env.BASE_URL}theme/${name}.css`;
-+}
-+
-+// Preloads a variant so switching to it is instant, no flash
-+export function preloadVariantCss(selection: ThemeSelection): void {
-+    const href = variantHref(selection);
-+    if (href === null) {
-+        return;
-+    }
-+    const link = document.createElement("link");
-+    link.rel = "preload";
-+    link.as = "style";
-+    link.href = href;
-+    document.head.append(link);
-+}
-+
-+export function loadVariantCss(
-+    selection: ThemeSelection,
-+): Promise<void> {
-+    const href = variantHref(selection);
-+    if (href === null) {
-+        return Promise.resolve();
-+    }
-+    const existing = document.getElementById(
-+        "mochi-theme-variant",
-+    ) as HTMLLinkElement | null;
-+    if (existing?.getAttribute("href") === href) {
-+        return Promise.resolve();
-+    }
-+    // Load beside the current variant, swap only once ready so the
-+    // old theme stays painted until the new one can apply
-+    return new Promise((resolve) => {
-+        const link = document.createElement("link");
-+        link.rel = "stylesheet";
-+        link.href = href;
-+        link.onload = () => {
-+            link.id = "mochi-theme-variant";
-+            existing?.remove();
-+            resolve();
-+        };
-+        link.onerror = () => resolve();
-+        document.head.append(link);
-+    });
-+}
-+
- export function applySelection(
-     selection: ThemeSelection,
-     root: HTMLElement = document.documentElement,
-@@ -132,12 +186,13 @@ export function clearCustomVars(
+@@ -1,5 +1,4 @@
+-import {
+-    DEFAULT_SEED,
++import { ALL_PRESETS, DEFAULT_SEED,
+     DEFAULT_STYLE,
+     isSingleStyleSeed,
+     type ThemeStyle,
+@@ -132,17 +131,39 @@ export function clearCustomVars(
      localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
  }
  
 -export function selectSeed(
++// Regenerates scheme vars with MCU, caches them for pre-paint
++async function regenerateVars(
++    selection: ThemeSelection,
++    root: HTMLElement,
++): Promise<void> {
++    const { presetVars, customVarsForHue } = await import("./schemes");
++    let vars: Record<string, string> | null = null;
++    if (selection.seed === CUSTOM_SEED) {
++        const hue = loadFreeformHue();
++        if (hue !== null) {
++            vars = customVarsForHue(hue, selection.style, resolvesDark(selection.theme));
++        }
++    } else {
++        const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
++        if (preset) {
++            vars = presetVars(preset, selection.style, resolvesDark(selection.theme));
++        }
++    }
++    if (vars !== null) {
++        saveCustomVars(vars);
++        applyCustomVars(vars, root);
++    }
++}
++
 +export async function selectSeed(
      seed: string,
      root: HTMLElement = document.documentElement,
@@ -225,34 +145,57 @@ index b5528f1..ecc3717 100644
 +): Promise<void> {
      const selection = loadSelection();
      selection.seed = seed;
-+    await loadVariantCss(selection);
-     if (seed !== CUSTOM_SEED) {
-         clearCustomVars(root);
-     }
-@@ -151,6 +206,7 @@ export async function selectStyle(
- ): Promise<void> {
-     const selection = loadSelection();
-     selection.style = style;
-+    await loadVariantCss(selection);
+-    if (seed !== CUSTOM_SEED) {
+-        clearCustomVars(root);
+-    }
      saveSelection(selection);
      applySelection(selection, root);
-     await recomputeCustomVars(selection, root);
-@@ -224,7 +280,9 @@ export function selectCustom(
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectStyle(
+@@ -180,21 +201,7 @@ async function recomputeCustomVars(
+     selection: ThemeSelection,
+     root: HTMLElement,
+ ): Promise<void> {
+-    if (selection.seed !== CUSTOM_SEED) {
+-        return;
+-    }
+-    const hue = loadFreeformHue();
+-    if (hue === null) {
+-        return;
+-    }
+-    const { customVarsForHue } = await import("./schemes");
+-    const vars = customVarsForHue(
+-        hue,
+-        selection.style,
+-        resolvesDark(selection.theme),
+-    );
+-    saveCustomVars(vars);
+-    applyCustomVars(vars, root);
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectTheme(
+@@ -224,9 +231,12 @@ export function selectCustom(
  // <html>. Runs once at startup; the pre-paint script in index.html has
  // already applied the same state before first paint.
  export function initTheme(root: HTMLElement = document.documentElement): void {
 -    applySelection(loadSelection(), root);
 +    const selection = loadSelection();
-+    void loadVariantCss(selection);
 +    applySelection(selection, root);
      const vars = loadCustomVars();
      if (vars !== null) {
          applyCustomVars(vars, root);
++    } else {
++        void regenerateVars(selection, root);
+     }
+ }
 diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
-index e639247..355201c 100644
+index e639247..7b8a05f 100644
 --- a/client/tools/generate-css.ts
 +++ b/client/tools/generate-css.ts
-@@ -89,6 +89,30 @@ function schemeFor(
+@@ -89,6 +89,35 @@ function schemeFor(
  // the same signal. The light and dark modes apply their variables
  // outright; system applies them under the matching prefers-color-scheme
  // media query, so an explicit mode always overrides the OS preference.
@@ -280,17 +223,22 @@ index e639247..355201c 100644
 +    );
 +}
 +
++export function buildBaseThemeCss(): string {
++    const variants = buildThemeVariants();
++    return variants.get("paper-soft") ?? "";
++}
++
  export function buildThemeCss(): string {
      const blocks: string[] = [
          "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
 diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
-index 404cbe6..9a47e69 100644
+index 404cbe6..e58ee50 100644
 --- a/client/tools/theme-css-plugin.ts
 +++ b/client/tools/theme-css-plugin.ts
-@@ -1,12 +1,19 @@
+@@ -1,11 +1,16 @@
  import type { Plugin } from "vite";
 -import { buildThemeCss } from "./generate-css.ts";
-+import { buildThemeVariants } from "./generate-css.ts";
++import { buildBaseThemeCss } from "./generate-css.ts";
  
 -// Import path for the generated theme stylesheet. The CSS only exists at
 -// build time; this plugin generates it on demand from the preset table,
@@ -306,45 +254,17 @@ index 404cbe6..9a47e69 100644
 +`;
 +
  export function themeCssPlugin(): Plugin {
-+    let variants: Map<string, string> | null = null;
-+    const load = () => (variants ??= buildThemeVariants());
      return {
          name: "mochi-theme-css",
-         resolveId(id) {
-@@ -17,9 +24,32 @@ export function themeCssPlugin(): Plugin {
+@@ -17,7 +22,7 @@ export function themeCssPlugin(): Plugin {
          },
          load(id) {
              if (id === THEME_CSS_ID) {
 -                return buildThemeCss();
-+                return BASE_CSS;
++                return BASE_CSS + buildBaseThemeCss();
              }
              return undefined;
          },
-+        configureServer(server) {
-+            server.middlewares.use((req, res, next) => {
-+                const match = /^\/theme\/([a-z0-9-]+)\.css$/.exec(
-+                    req.url ?? "",
-+                );
-+                const css = match ? load().get(match[1]) : undefined;
-+                if (css === undefined) {
-+                    next();
-+                    return;
-+                }
-+                res.setHeader("Content-Type", "text/css");
-+                res.end(css);
-+            });
-+        },
-+        generateBundle() {
-+            for (const [name, css] of load()) {
-+                this.emitFile({
-+                    type: "asset",
-+                    fileName: `theme/${name}.css`,
-+                    source: css,
-+                });
-+            }
-+        },
-     };
- }
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index 49ae4fb..4378d00 100644
 --- a/client/vite.config.ts
