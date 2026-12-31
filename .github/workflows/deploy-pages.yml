@@ -37,7 +37,6 @@ jobs:
         with:
           tool: just
           fallback: none
-          just --version
 
       # commiter identity for git am
       - name: Configure git identity for the build tree
