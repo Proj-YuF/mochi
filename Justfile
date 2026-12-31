@@ -1,30 +1,66 @@
-# Patch-queue distribution for a Material 3 Expressive theme over the
-# booruview web client. Upstream sources are never committed here; they
-# are cloned at pinned revisions and composed at build time.
-#
-# Pins (full commit SHAs):
-#   booruview    a7c0163c2a3d736d854ba23dab41ec402544fc48
-#   material-web 46a045119726ee955824676abef18d1d7f355c4a
-# The pins also live in scripts/compose.sh, which is the single place
-# that performs the cloning; keep the two in sync when a pin moves.
+# Patch-queue distribution over booruview. Upstreams are cloned
+# at the pins below and composed at build time
 
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
-# List available recipes.
+booruview_url := "https://codeberg.org/jessienyan/booruview.git"
+booruview_pin := "a7c0163c2a3d736d854ba23dab41ec402544fc48"
+material_web_url := "https://github.com/material-components/material-web.git"
+material_web_pin := "46a045119726ee955824676abef18d1d7f355c4a"
+
+# List available recipes
 default:
     @just --list
 
-# Clone the pinned upstreams into an ephemeral tree and apply the
-# patch series. Prints the tree path; the tree is left in place for
-# inspection and is the caller's responsibility to delete.
-apply:
-    dest="$(mktemp -d)" && scripts/compose.sh "$dest" && echo "apply: tree at $dest"
+# Clone pinned upstreams into dest and apply the patch series
+[private]
+[positional-arguments]
+compose dest:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    dest="$1"
+    mkdir -p "$dest"
 
-# Compose a tree, install the client's dependencies, and build it.
-# The built client is copied to ./dist/ in this repository.
+    clone_at_pin() {
+        local url="$1" pin="$2" dir="$3"
+        git clone --quiet "$url" "$dir"
+        git -C "$dir" checkout --quiet "$pin"
+        local actual
+        actual="$(git -C "$dir" rev-parse HEAD)"
+        if [ "$actual" != "$pin" ]; then
+            echo "compose: $dir is at $actual, expected pin $pin" >&2
+            exit 1
+        fi
+    }
+
+    apply_patches() {
+        local dir="$1" patch_dir="$2"
+        local patches=()
+        while IFS= read -r -d '' f; do
+            patches+=("$f")
+        done < <(find "$patch_dir" -maxdepth 1 -name '*.patch' -print0 | sort -z)
+        if [ "${#patches[@]}" -eq 0 ]; then
+            echo "compose: no patches in $patch_dir"
+            return
+        fi
+        echo "compose: applying ${#patches[@]} patch(es) to $dir"
+        git -C "$dir" am --keep-non-patch "${patches[@]}"
+    }
+
+    clone_at_pin "{{booruview_url}}" "{{booruview_pin}}" "$dest/booruview"
+    clone_at_pin "{{material_web_url}}" "{{material_web_pin}}" "$dest/material-web"
+    apply_patches "$dest/booruview" "{{justfile_directory()}}/patches/booruview"
+    apply_patches "$dest/material-web" "{{justfile_directory()}}/patches/material-web"
+    echo "compose: tree ready at $dest"
+
+# Compose a tree, print its path, leave it for inspection
+apply:
+    dest="$(mktemp -d)" && just compose "$dest" && echo "apply: tree at $dest"
+
+# Compose, install dependencies, build the client into ./dist/
 build:
     build_id="$(git rev-parse HEAD)" \
-      && dest="$(mktemp -d)" && scripts/compose.sh "$dest" \
+      && dest="$(mktemp -d)" && just compose "$dest" \
       && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
       && VITE_MOCHI_BUILD_ID="$build_id" pnpm build \
       && rm -rf "{{justfile_directory()}}/dist" \
@@ -32,18 +68,104 @@ build:
       && printf '{"version":"%s"}\n' "$build_id" > "{{justfile_directory()}}/dist/mochi-version.json" \
       && echo "build: client dist copied to {{justfile_directory()}}/dist"
 
-# Regenerate a component's patch series from a working tree: a
-# checkout of the component whose history is the pin plus the series
-# as commits (for example the booruview directory of a `just apply`
-# tree, after editing its commits). The commits are written back to
-# patches/<component>/ with git format-patch.
-export-patches component tree:
-    scripts/export-patches.sh {{component}} {{tree}}
+# Regenerate patches/<component>/ from a tree of base plus series commits
+[positional-arguments]
+export-patches component tree base="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    component="$1" tree="$2" base="${3:-}"
+    case "$component" in
+        booruview)    pin="{{booruview_pin}}" ;;
+        material-web) pin="{{material_web_pin}}" ;;
+        *) echo "export-patches: unknown component '$component'" >&2; exit 1 ;;
+    esac
+    pin="${base:-$pin}"
+    if ! git -C "$tree" rev-parse --git-dir >/dev/null 2>&1; then
+        echo "export-patches: '$tree' is not a git checkout" >&2
+        exit 1
+    fi
+    if ! git -C "$tree" merge-base --is-ancestor "$pin" HEAD; then
+        echo "export-patches: pin $pin is not an ancestor of $tree's HEAD" >&2
+        exit 1
+    fi
+    count="$(git -C "$tree" rev-list --count "$pin..HEAD")"
+    if [ "$count" -eq 0 ]; then
+        echo "export-patches: no commits on top of the pin in '$tree'" >&2
+        exit 1
+    fi
+    patch_dir="{{justfile_directory()}}/patches/$component"
+    tmp="$(mktemp -d)"
+    trap 'rm -rf "$tmp"' EXIT
+    git -C "$tree" format-patch --quiet --no-numbered \
+        --output-directory "$tmp" "$pin"
+    mkdir -p "$patch_dir"
+    rm -f "$patch_dir"/*.patch
+    mv "$tmp"/*.patch "$patch_dir"/
+    echo "export-patches: wrote $count patch(es) to patches/$component/"
 
-# Move a component's pin to a new upstream revision: clone upstream
-# at the new revision, apply the current series, re-export the
-# patches against the new base, and update the pin here and in
-# scripts/compose.sh. On a conflict nothing changes; the tree is
-# left in place and the failing patch is named.
+# Move a pin to new_sha and regenerate its series. On conflict,
+# nothing changes and the tree is left for hand resolution
+[positional-arguments]
 rebase component new_sha:
-    scripts/rebase.sh {{component}} {{new_sha}}
+    #!/usr/bin/env bash
+    set -euo pipefail
+    component="$1" new_sha="$2"
+    case "$component" in
+        booruview)    url="{{booruview_url}}";    old_pin="{{booruview_pin}}" ;;
+        material-web) url="{{material_web_url}}"; old_pin="{{material_web_pin}}" ;;
+        *) echo "rebase: unknown component '$component'" >&2; exit 1 ;;
+    esac
+    dest="$(mktemp -d)"
+    tree="$dest/$component"
+    echo "rebase: cloning $component at $new_sha"
+    git clone --quiet "$url" "$tree"
+    if ! git -C "$tree" checkout --quiet "$new_sha" 2>/dev/null; then
+        echo "rebase: $new_sha is not reachable in $url" >&2
+        echo "rebase: tree left at $dest" >&2
+        exit 1
+    fi
+    patches=()
+    while IFS= read -r -d '' f; do
+        patches+=("$f")
+    done < <(find "{{justfile_directory()}}/patches/$component" -maxdepth 1 -name '*.patch' -print0 | sort -z)
+    if [ "${#patches[@]}" -eq 0 ]; then
+        echo "rebase: no patches in patches/$component" >&2
+        exit 1
+    fi
+    echo "rebase: applying ${#patches[@]} patch(es)"
+    if ! git -C "$tree" am --keep-non-patch "${patches[@]}"; then
+        echo "rebase: the series does not apply cleanly to $new_sha" >&2
+        echo "rebase: resolve the conflict in $tree, then run" >&2
+        echo "rebase:   just export-patches $component $tree" >&2
+        echo "rebase: and move the pin by hand. Nothing was changed." >&2
+        exit 1
+    fi
+    just export-patches "$component" "$tree" "$new_sha"
+    sed -i "s/$old_pin/$new_sha/g" "{{justfile()}}"
+    rm -rf "$dest"
+    echo "rebase: $component pin moved $old_pin -> $new_sha"
+    echo "rebase: review the changes and commit them."
+
+# Print drift per component. Exit 0 current, 3 drift, 1 error
+upstream-check:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    status=0
+    check() {
+        local component="$1" url="$2" pin="$3"
+        local head
+        head="$(git ls-remote "$url" HEAD | cut -f1)"
+        if [ -z "$head" ]; then
+            echo "upstream-check: no HEAD from $url" >&2
+            exit 1
+        fi
+        if [ "$head" = "$pin" ]; then
+            echo "$component $pin $head current"
+        else
+            echo "$component $pin $head drift"
+            status=3
+        fi
+    }
+    check booruview "{{booruview_url}}" "{{booruview_pin}}"
+    check material-web "{{material_web_url}}" "{{material_web_pin}}"
+    exit "$status"
