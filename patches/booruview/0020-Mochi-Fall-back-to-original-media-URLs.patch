@@ -1,4 +1,6 @@
+From 1817c7cb312fee3f4c281a586c7468e02fe6e53c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 13:28:55 -0600
 Subject: [PATCH] [Mochi] Fall back to original media URLs
 
 Optimized media URLs are generated before the optimized files
@@ -8,14 +10,36 @@ fallback chain after the optimized variants.
 
 Assisted-By: Meta
 ---
- client/src/components/PostContent.vue | 10 ++++++++++
- 1 file changed, 10 insertions(+)
+ client/src/components/PostContent.test.ts |  3 +++
+ client/src/components/PostContent.vue     | 10 ++++++++++
+ 2 files changed, 13 insertions(+)
 
+diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
+index 83d6406..684bb5e 100644
+--- a/client/src/components/PostContent.test.ts
++++ b/client/src/components/PostContent.test.ts
+@@ -108,6 +108,8 @@ describe("PostContent", () => {
+         expect(imageUrls(wrapper)).toEqual([
+             "https://example.com/lo-opt.webp",
+             "https://example.com/img-opt.webp",
++            "https://example.com/lo.jpg",
++            "https://example.com/img.jpg",
+         ]);
+     });
+ 
+@@ -127,6 +129,7 @@ describe("PostContent", () => {
+ 
+             expect(imageUrls(wrapper)).toEqual([
+                 "https://example.com/img-opt.webp",
++                imageUrl,
+             ]);
+         },
+     );
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index cd39bb2..242d901 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -36,6 +36,16 @@ const media = computed(() => [
-         url: post.image_url_optimized,
          width: post.width,
          height: post.height,
      },
@@ -32,3 +56,6 @@ diff --git a/client/src/components/PostContent.vue b/client/src/components/PostC
  ]);
  
  const showImage = ref(false);
+-- 
+2.43.0
+

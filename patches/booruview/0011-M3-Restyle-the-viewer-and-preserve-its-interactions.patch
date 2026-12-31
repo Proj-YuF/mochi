@@ -1,4 +1,4 @@
-From 2d616e98b81aa1730395bf3959d6315a5ad2a160 Mon Sep 17 00:00:00 2001
+From a0dddab64ea10b304628ce877d9d9a4919a910f0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -11,7 +11,9 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
+ .../fullscreen-view/ContentTab.test.ts        |   55 +-
  .../components/fullscreen-view/ContentTab.vue |  311 ++-
+ .../fullscreen-view/FullscreenView.test.ts    |   14 +-
  .../fullscreen-view/FullscreenView.vue        |  406 ++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
@@ -21,7 +23,7 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 13 files changed, 3169 insertions(+), 292 deletions(-)
+ 15 files changed, 3212 insertions(+), 318 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
@@ -277,6 +279,121 @@ index 0a9f084..5828f33 100644
      opacity: 0.9;
  
      &.blackout {
+diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
+index d98a10a..74ed76b 100644
+--- a/client/src/components/fullscreen-view/ContentTab.test.ts
++++ b/client/src/components/fullscreen-view/ContentTab.test.ts
+@@ -4,18 +4,23 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
+ import store from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+ 
+-const panzoomInstance = (...args: any[]) => ({
++const createZoomGestures = vi.fn((...args: any[]) => ({
+     dispose: vi.fn(),
+-    pause: vi.fn(),
+-    resume: vi.fn(),
+-});
+-
+-const createPanZoom = vi.fn(panzoomInstance);
++    reset: vi.fn(),
++    getScale: () => 1,
++}));
+ 
+-vi.mock("panzoom", () => ({
+-    default: (...args: any[]) => createPanZoom(...args),
++vi.mock("./zoom-gestures", () => ({
++    createZoomGestures: (...args: any[]) => createZoomGestures(...args),
+ }));
+ 
++async function tapAt(x: number) {
++    const { nextTick } = await import("vue");
++    await nextTick();
++    const opts = createZoomGestures.mock.lastCall?.[0] as any;
++    opts.onTap(x, "touch");
++}
++
+ const route = { name: "search", params: { page: "1", query: "" } };
+ const push = vi.fn();
+ 
+@@ -67,7 +72,7 @@ describe("ContentTab", () => {
+         store.settings.swapLeftRightPostNavButtons = false;
+         store.settings.favorites = [];
+         store.missingUrls.clear();
+-        createPanZoom.mockClear();
++        createZoomGestures.mockClear();
+     });
+ 
+     afterEach(() => {
+@@ -76,13 +81,13 @@ describe("ContentTab", () => {
+         vi.restoreAllMocks();
+     });
+ 
+-    it("clicking the left nav button emits prev and the right emits next by default", async () => {
++    it("tapping the left half emits prev and the right half emits next by default", async () => {
+         const w = mountContentTab(makePost(1));
+-        await w.find(".hidden-nav-left-btn").trigger("click");
++        await tapAt(0);
+         expect(w.emitted("prev")).toHaveLength(1);
+         expect(w.emitted("next")).toBeUndefined();
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
++        await tapAt(window.innerWidth);
+         expect(w.emitted("next")).toHaveLength(1);
+         expect(w.emitted("prev")).toHaveLength(1);
+     });
+@@ -91,19 +96,21 @@ describe("ContentTab", () => {
+         store.settings.swapLeftRightPostNavButtons = true;
+         const w = mountContentTab(makePost(1));
+ 
+-        await w.find(".hidden-nav-left-btn").trigger("click");
++        await tapAt(0);
+         expect(w.emitted("next")).toHaveLength(1);
+         expect(w.emitted("prev")).toBeUndefined();
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
++        await tapAt(window.innerWidth);
+         expect(w.emitted("prev")).toHaveLength(1);
+     });
+ 
+-    it("does not render the nav buttons when enableClickImageToChange is false", () => {
++    it("does not emit nav when enableClickImageToChange is false", async () => {
+         store.settings.enableClickImageToChange = false;
+         const w = mountContentTab(makePost(1));
+-        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
+-        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
++        await tapAt(0);
++        await tapAt(window.innerWidth);
++        expect(w.emitted("prev")).toBeUndefined();
++        expect(w.emitted("next")).toBeUndefined();
+     });
+ 
+     it("renders a video element for a video post", () => {
+@@ -141,18 +148,18 @@ describe("ContentTab", () => {
+         );
+     });
+ 
+-    it("attaches panzoom to the visible progressive image", () => {
++    it("attaches zoom gestures to the visible progressive image", async () => {
+         store.settings.enablePanZoom = true;
+         store.settings.highResImages = true;
+ 
+         mountContentTab(makePost(1));
++        const { nextTick } = await import("vue");
++        await nextTick();
+ 
+-        const panzoomTarget = createPanZoom.mock.lastCall?.[0] as HTMLElement;
+-        expect(panzoomTarget.classList.contains("progressive-image")).toBe(
+-            true,
+-        );
+-        expect(panzoomTarget.getAttribute("width")).toBe("100");
+-        expect(panzoomTarget.getAttribute("height")).toBe("100");
++        const opts = createZoomGestures.mock.lastCall?.[0] as any;
++        expect(opts.el.classList.contains("progressive-image")).toBe(true);
++        expect(opts.el.getAttribute("width")).toBe("100");
++        expect(opts.el.getAttribute("height")).toBe("100");
+     });
+ 
+     it("shows the low-res image without preloading when high-res images are disabled", () => {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
 index abd188a..5d7ff59 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
@@ -656,6 +773,38 @@ index abd188a..5d7ff59 100644
 -    right: 0;
 -}
  </style>
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 67b84cb..8ca53d5 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -239,7 +239,12 @@ describe("FullscreenView", () => {
+         store.fullscreenPostIndex = 0;
+         const addFav = vi
+             .spyOn(store, "addFavoritePosts")
+-            .mockResolvedValue(undefined);
++            .mockImplementation(async (posts) => {
++                store.settings.favorites = [
++                    ...posts,
++                    ...store.settings.favorites,
++                ];
++            });
+         mountView(0);
+ 
+         pressKey("f");
+@@ -266,7 +271,12 @@ describe("FullscreenView", () => {
+         store.fullscreenPostIndex = 0;
+         const addFav = vi
+             .spyOn(store, "addFavoritePosts")
+-            .mockResolvedValue(undefined);
++            .mockImplementation(async (posts) => {
++                store.settings.favorites = [
++                    ...posts,
++                    ...store.settings.favorites,
++                ];
++            });
+         const wrapper = mountView(0);
+ 
+         await wrapper.find('button[title="favorite"]').trigger("click");
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
 index 3341518..c06c2c0 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
@@ -4016,5 +4165,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.47.3
+2.43.0
 
