@@ -1,4 +1,4 @@
-From 98c8b90c6a9df0e285f0a27d48f060d1d2e4eef3 Mon Sep 17 00:00:00 2001
+From fcd13a9fda22d3dde9bd104081d0793bdf45f546 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -9,10 +9,10 @@ animation.
 Assisted-By: OpenAI, Meta, Xiaomi
 ---
  client/src/components/DropdownMenu.vue        | 177 +++++++++--
- client/src/components/tag-chip/Chip.vue       | 180 ++++++-----
+ client/src/components/tag-chip/Chip.vue       | 181 ++++++-----
  client/src/components/tag-chip/ChipMenu.vue   |   1 +
  .../components/tag-chip/ChipMenuOptions.vue   | 283 +++++++++++-------
- 4 files changed, 433 insertions(+), 208 deletions(-)
+ 4 files changed, 433 insertions(+), 209 deletions(-)
 
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
 index 1224ed8..2b2294b 100644
@@ -243,7 +243,7 @@ index 1224ed8..2b2294b 100644
  }
  </style>
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..dce8948 100644
+index 5929345..b371720 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,16 +1,14 @@
@@ -274,15 +274,17 @@ index 5929345..dce8948 100644
  const chipRef = useTemplateRef("chip");
  
  const favTags = store.favoriteTags();
-@@ -29,6 +26,7 @@ const isFavorited = computed(
+@@ -29,8 +26,8 @@ const isFavorited = computed(
  
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
 +    selected: tag.style === "checkmark",
      strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
-     jiggle: jiggle && !hasJiggled.value,
+-    jiggle: jiggle && !hasJiggled.value,
  }));
-@@ -76,29 +74,40 @@ function onClickLink(e: MouseEvent) {
+ 
+ const router = useRouter();
+@@ -76,29 +73,40 @@ function onClickLink(e: MouseEvent) {
      }
  }
  
@@ -341,7 +343,7 @@ index 5929345..dce8948 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +117,96 @@ onMounted(() => {
+@@ -108,87 +116,96 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>

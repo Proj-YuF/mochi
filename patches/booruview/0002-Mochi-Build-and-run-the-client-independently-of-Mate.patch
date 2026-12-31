@@ -1,4 +1,4 @@
-From 87db03ae6540f125ce2b80fc26d94b664b432e96 Mon Sep 17 00:00:00 2001
+From f84f4d57f77ed0ebc5bcabbe0b2c5c96e0fc9016 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:41:03 -0500
 Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
@@ -6,17 +6,17 @@ Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
 Assisted-By: OpenAI
 ---
  api/routes/posts_v2.go        |   2 +-
- api/routes/posts_v2_test.go   |  21 ++--
+ api/routes/posts_v2_test.go   |  21 ++++--
  client/index.html             |   2 +-
- client/package.json           |  19 +++-
+ client/package.json           |   6 +-
  client/pnpm-workspace.yaml    |   2 +
  client/src/App.vue            |   2 +
  client/src/PageSwipeArrow.vue |   6 +-
- client/src/main.test.ts       | 174 ++++++++++---------------------
- client/src/main.ts            |  57 +++++++---
- client/src/store.ts           | 190 +++++++++++++++++++++++++---------
+ client/src/main.test.ts       |  95 ++++++++++++-------------
+ client/src/main.ts            |  57 ++++++++++-----
+ client/src/store.ts           | 130 +++++++++++++++++++++++++++++++++-
  client/vite.config.ts         |   3 +
- 11 files changed, 284 insertions(+), 194 deletions(-)
+ 11 files changed, 246 insertions(+), 80 deletions(-)
 
 diff --git a/api/routes/posts_v2.go b/api/routes/posts_v2.go
 index 3982afe..ae03ad9 100644
@@ -79,7 +79,7 @@ index cfc9164..5a07999 100644
          <meta
              name="description"
 diff --git a/client/package.json b/client/package.json
-index e8243b3..8279232 100644
+index e8243b3..c5a3ba9 100644
 --- a/client/package.json
 +++ b/client/package.json
 @@ -21,7 +21,11 @@
@@ -95,26 +95,6 @@ index e8243b3..8279232 100644
      },
      "devDependencies": {
          "@biomejs/biome": "2.6.11",
-@@ -39,6 +43,19 @@
-         "typescript": "6.0.3",
-         "unplugin-icons": "^24.0.1",
-         "vite": "8.4.4",
-+        "@biomejs/biome": "2.5.8",
-+        "@tsconfig/node22": "22.0.1",
-+        "@types/node": "22.14.1",
-+        "@vitejs/plugin-vue": "6.1.1",
-+        "@vitejs/plugin-vue-jsx": "5.1.7",
-+        "@vue/test-utils": "^2.4.11",
-+        "@vue/tsconfig": "0.7.0",
-+        "jsdom": "^30.0.1",
-+        "npm-run-all2": "7.0.2",
-+        "prettier": "3.8.1",
-+        "sass-embedded": "1.87.0",
-+        "typescript": "5.8.3",
-+        "vite": "8.4.2",
-         "vite-plugin-vue-devtools": "8.2.1",
-         "vitest": "^5.1.2",
-         "vue-component-type-helpers": "^3.4.2",
 diff --git a/client/pnpm-workspace.yaml b/client/pnpm-workspace.yaml
 index 02c57ba..e84bba6 100644
 --- a/client/pnpm-workspace.yaml
@@ -166,31 +146,19 @@ index 5865ef3..3e83f2a 100644
          delta: minDistanceForSwipe,
          directionDelta: 10,
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index d1e3da4..50b9abf 100644
+index d1e3da4..fd8c880 100644
 --- a/client/src/main.test.ts
 +++ b/client/src/main.test.ts
-@@ -1,14 +1,10 @@
- import { beforeEach, describe, expect, it, vi } from "vitest";
- import type { App } from "vue";
--import { CURRENT_ACCOUNT_DATA_VERSION } from "./migrations";
- 
- const storeMocks = vi.hoisted(() => ({
-     loadSettingsFromLocalStorage: vi.fn(),
--    loadAccountDataFromLocalStorage: vi.fn(),
--    fetchAccountData: vi.fn(() => Promise.resolve()),
+@@ -7,7 +7,6 @@ const storeMocks = vi.hoisted(() => ({
+     loadAccountDataFromLocalStorage: vi.fn(),
+     fetchAccountData: vi.fn(() => Promise.resolve()),
      fetchAccountDataDebounced: vi.fn(() => Promise.resolve()),
 -    appVersion: vi.fn(),
--    notifyAppOutdated: vi.fn(),
-+    fetchAccountData: vi.fn(() => Promise.resolve()),
+     notifyAppOutdated: vi.fn(),
      settings: { checkForUpdates: true },
      toast: { msg: "", type: "info" },
- }));
-@@ -16,83 +12,100 @@ const storeMocks = vi.hoisted(() => ({
- vi.mock("./store", () => ({
-     default: storeMocks,
-     APP_VERSION_TTL_MS: 60_000,
--    notifyAppOutdated: storeMocks.notifyAppOutdated,
-+    notifyAppOutdated: vi.fn(),
+@@ -19,10 +18,16 @@ vi.mock("./store", () => ({
+     notifyAppOutdated: storeMocks.notifyAppOutdated,
  }));
  
 -vi.mock("./config", () => ({
@@ -199,21 +167,16 @@ index d1e3da4..50b9abf 100644
 +    initTheme: vi.fn(),
  }));
  
--vi.mock("./router", () => ({
--    router: { install: () => {}, push: vi.fn() },
 +vi.mock("./ripple/ripple", () => ({
 +    initRipple: vi.fn(),
- }));
- 
--vi.mock("vue-router/experimental", () => ({
--    ScrollRestoration: { install: () => {} },
++}));
++
 +vi.mock("./material-web/labs/gb/styles/icon/md-gb-icon", () => ({}));
 +
-+vi.mock("./router", () => ({
-+    router: { install: () => {}, push: vi.fn() },
+ vi.mock("./router", () => ({
+     router: { install: () => {}, push: vi.fn() },
  }));
- 
- vi.mock("./App.vue", () => ({
+@@ -35,64 +40,82 @@ vi.mock("./App.vue", () => ({
      default: { name: "MockApp", render: () => null },
  }));
  
@@ -238,11 +201,11 @@ index d1e3da4..50b9abf 100644
 +        vi.unstubAllEnvs();
 +        vi.unstubAllGlobals();
          storeMocks.loadSettingsFromLocalStorage.mockClear();
--        storeMocks.loadAccountDataFromLocalStorage.mockClear();
+         storeMocks.loadAccountDataFromLocalStorage.mockClear();
          storeMocks.fetchAccountData.mockClear();
--        storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.fetchAccountDataDebounced.mockClear();
 -        storeMocks.appVersion.mockReset();
--        storeMocks.notifyAppOutdated.mockClear();
+         storeMocks.notifyAppOutdated.mockClear();
          storeMocks.settings.checkForUpdates = true;
          storeMocks.toast = { msg: "", type: "info" };
 +        fetchMock.mockReset();
@@ -308,7 +271,7 @@ index d1e3da4..50b9abf 100644
  
          app = (await import("./main")).app;
          await vi.advanceTimersByTimeAsync(60_000);
-@@ -100,119 +113,40 @@ describe("app bootstrap (main.ts)", () => {
+@@ -100,14 +123,15 @@ describe("app bootstrap (main.ts)", () => {
          expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
      });
  
@@ -323,55 +286,28 @@ index d1e3da4..50b9abf 100644
  
          expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
 -        expect(storeMocks.appVersion).toHaveBeenCalledTimes(1);
--    });
--
--    it.each([
--        ["favorites", "[]"],
--        ["columnCount", "5"],
--    ])("reloads settings when another tab writes %s", async (key, newValue) => {
--        localStorage.setItem(
--            "schemaVersion",
--            JSON.stringify(CURRENT_ACCOUNT_DATA_VERSION),
--        );
--
--        app = (await import("./main")).app;
--        storeMocks.loadSettingsFromLocalStorage.mockClear();
--        storeMocks.loadAccountDataFromLocalStorage.mockClear();
--        storeMocks.fetchAccountData.mockClear();
--        storeMocks.notifyAppOutdated.mockClear();
--
--        window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
--
--        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalled();
--        expect(
--            storeMocks.loadAccountDataFromLocalStorage,
--        ).not.toHaveBeenCalled();
--        expect(storeMocks.fetchAccountData).not.toHaveBeenCalled();
--        expect(storeMocks.fetchAccountDataDebounced).not.toHaveBeenCalled();
--        expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
--    });
--
--    it("reloads settings when no schema marker is stored", async () => {
--        localStorage.removeItem("schemaVersion");
--
--        app = (await import("./main")).app;
--        storeMocks.loadSettingsFromLocalStorage.mockClear();
--        storeMocks.loadAccountDataFromLocalStorage.mockClear();
--        storeMocks.fetchAccountData.mockClear();
--        storeMocks.notifyAppOutdated.mockClear();
--
--        window.dispatchEvent(
--            new StorageEvent("storage", { key: "favorites", newValue: "[]" }),
--        );
--
--        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalled();
--        expect(
--            storeMocks.loadAccountDataFromLocalStorage,
--        ).not.toHaveBeenCalled();
--        expect(storeMocks.fetchAccountData).not.toHaveBeenCalled();
--        expect(storeMocks.fetchAccountDataDebounced).not.toHaveBeenCalled();
--        expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
 +        expect(fetchMock).toHaveBeenCalledTimes(1);
+     });
+ 
+     it.each([
+@@ -123,6 +147,7 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.loadSettingsFromLocalStorage.mockClear();
+         storeMocks.loadAccountDataFromLocalStorage.mockClear();
+         storeMocks.fetchAccountData.mockClear();
++        storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.notifyAppOutdated.mockClear();
+ 
+         window.dispatchEvent(new StorageEvent("storage", { key, newValue }));
+@@ -143,6 +168,7 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.loadSettingsFromLocalStorage.mockClear();
+         storeMocks.loadAccountDataFromLocalStorage.mockClear();
+         storeMocks.fetchAccountData.mockClear();
++        storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.notifyAppOutdated.mockClear();
+ 
+         window.dispatchEvent(
+@@ -158,39 +184,6 @@ describe("app bootstrap (main.ts)", () => {
+         expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
      });
  
 -    it("schedules a debounced account data fetch when another tab modifies the account", async () => {
@@ -380,26 +316,23 @@ index d1e3da4..50b9abf 100644
 -            JSON.stringify(CURRENT_ACCOUNT_DATA_VERSION),
 -        );
 -
-+    it("toasts when another tab writes a schema marker the client does not support", async () => {
-         app = (await import("./main")).app;
+-        app = (await import("./main")).app;
 -        storeMocks.loadSettingsFromLocalStorage.mockClear();
 -        storeMocks.loadAccountDataFromLocalStorage.mockClear();
 -        storeMocks.fetchAccountData.mockClear();
 -        storeMocks.fetchAccountDataDebounced.mockClear();
 -        storeMocks.notifyAppOutdated.mockClear();
- 
-         window.dispatchEvent(
-             new StorageEvent("storage", {
+-
+-        window.dispatchEvent(
+-            new StorageEvent("storage", {
 -                key: "account",
 -                newValue: JSON.stringify({
 -                    username: "alice",
 -                    lastModified: 1234,
 -                }),
-+                key: "schemaVersion",
-+                newValue: "2",
-             }),
-         );
- 
+-            }),
+-        );
+-
 -        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalled();
 -        expect(storeMocks.loadAccountDataFromLocalStorage).toHaveBeenCalled();
 -        // each import of main.ts adds a storage listener to the shared jsdom
@@ -408,40 +341,11 @@ index d1e3da4..50b9abf 100644
 -        expect(storeMocks.fetchAccountData).not.toHaveBeenCalled();
 -        expect(storeMocks.fetchAccountDataDebounced).toHaveBeenCalled();
 -        expect(storeMocks.notifyAppOutdated).not.toHaveBeenCalled();
-+        expect(storeMocks.toast).toEqual({
-+            msg: "booruview updated, refresh the page",
-+            type: "error",
-+        });
-     });
- 
--    it("notifies instead of reloading when another tab writes a newer schema marker", async () => {
--        localStorage.setItem(
--            "schemaVersion",
--            JSON.stringify(CURRENT_ACCOUNT_DATA_VERSION + 1),
--        );
+-    });
 -
-+    it("ignores storage events for other keys", async () => {
-         app = (await import("./main")).app;
--        storeMocks.loadSettingsFromLocalStorage.mockClear();
--        storeMocks.loadAccountDataFromLocalStorage.mockClear();
--        storeMocks.notifyAppOutdated.mockClear();
- 
-         window.dispatchEvent(
--            new StorageEvent("storage", {
--                key: "schemaVersion",
--                newValue: JSON.stringify(CURRENT_ACCOUNT_DATA_VERSION + 1),
--            }),
-+            new StorageEvent("storage", { key: "favorites", newValue: "[]" }),
-         );
- 
--        expect(storeMocks.loadSettingsFromLocalStorage).not.toHaveBeenCalled();
--        expect(
--            storeMocks.loadAccountDataFromLocalStorage,
--        ).not.toHaveBeenCalled();
--        expect(storeMocks.notifyAppOutdated).toHaveBeenCalled();
-+        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
-     });
- });
+     it("notifies instead of reloading when another tab writes a newer schema marker", async () => {
+         localStorage.setItem(
+             "schemaVersion",
 diff --git a/client/src/main.ts b/client/src/main.ts
 index 4819eec..4db9071 100644
 --- a/client/src/main.ts
@@ -526,7 +430,7 @@ index 4819eec..4db9071 100644
  export const app = createApp(App);
  installScrollRestoration(app);
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 637828a..1087b12 100644
+index 637828a..0ef92d7 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
 @@ -2,6 +2,14 @@ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
@@ -559,15 +463,7 @@ index 637828a..1087b12 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -258,7 +273,6 @@ type Store = {
-     saveSettings(): void;
-     saveSettingsToLocalStorage(): void;
-     settingsSyncTimer: number | null;
--    appVersion(): Promise<string | null>;
- 
-     routes: {
-         search: SearchableRoute;
-@@ -356,6 +370,99 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -356,6 +371,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
  
  const store = reactive<Store>({
      account: readAccountFromLocalStorage(),
@@ -663,7 +559,6 @@ index 637828a..1087b12 100644
 +        );
 +    },
 +
-+    account: JSON.parse(localStorage.getItem("account") || "null"),
      fetchingAccountData: false,
      missingUrls: new Set(),
  
@@ -675,29 +570,15 @@ index 637828a..1087b12 100644
              return;
          }
  
-@@ -669,6 +777,21 @@ const store = reactive<Store>({
+@@ -669,6 +777,7 @@ const store = reactive<Store>({
                  };
                  throw err;
              }
-+            this.account.data = {
-+                favorite_posts: [],
-+                favorite_tags: [],
-+                blacklist: [],
-+                search_history: [],
-+                saved_searches: [],
-+                ...this.parseAccountDataFromAPI(data),
-+            };
 +            this.loadContentPolicy();
-+        } catch (e) {
-+            console.error(e);
-+            this.toast = {
-+                msg: "Failed to fetch account data",
-+                type: "error",
-+            };
          } finally {
              this.fetchingAccountData = false;
          }
-@@ -1053,6 +1176,10 @@ const store = reactive<Store>({
+@@ -1053,6 +1162,10 @@ const store = reactive<Store>({
              localStorage.setItem(k, JSON.stringify(v));
          });
          storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
@@ -708,58 +589,7 @@ index 637828a..1087b12 100644
      },
  
      saveSettings() {
-@@ -1074,50 +1201,6 @@ const store = reactive<Store>({
-         }, SETTINGS_SYNC_DEBOUNCE_MS);
-     },
- 
--    async appVersion(): Promise<string | null> {
--        type versionStorage = {
--            version: string;
--            checkedAt: number;
--        };
--
--        const CACHE_KEY = "appversion";
--        const cached = localStorage.getItem(CACHE_KEY);
--
--        if (cached) {
--            try {
--                const storedVal = JSON.parse(cached) as versionStorage;
--
--                // Cached version is still fresh
--                if (storedVal.checkedAt + APP_VERSION_TTL_MS >= Date.now()) {
--                    return storedVal.version;
--                }
--            } catch (err) {
--                console.warn("bad cached app version", err);
--            }
--        }
--
--        // Refetch if localstorage cache is stale or empty
--        try {
--            const resp = await fetch("/api/version");
--            if (!resp.ok) {
--                return null;
--            }
--            const { version }: { version: string } = await resp.json();
--            if (version == null) {
--                return null;
--            }
--            const val: versionStorage = {
--                version,
--                checkedAt: Date.now(),
--            };
--            localStorage.setItem(CACHE_KEY, JSON.stringify(val));
--
--            return version;
--        } catch (err) {
--            console.error(err);
--            return null;
--        }
--    },
- 
-     get routes() {
-         return getRoutes();
-@@ -1219,7 +1302,11 @@ const store = reactive<Store>({
+@@ -1219,7 +1332,11 @@ const store = reactive<Store>({
          if (!searchingGelbooruFavorites && this.settings.experimentalPostApi) {
              endpoint = "/api/v2/posts";
          }
@@ -772,7 +602,7 @@ index 637828a..1087b12 100644
          let val: any;
  
          try {
-@@ -1584,7 +1671,7 @@ function getRoutes(): Store["routes"] {
+@@ -1584,7 +1701,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -781,7 +611,7 @@ index 637828a..1087b12 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1605,7 +1692,14 @@ function getRoutes(): Store["routes"] {
+@@ -1605,7 +1722,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,
