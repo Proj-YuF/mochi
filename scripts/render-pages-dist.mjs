@@ -69,7 +69,8 @@ for (const name of readdirSync(join(out, "assets"))) {
 }
 const policy = [
     "default-src 'none'",
-    "script-src " + [...scriptHashes].map((value) => `'${value}'`).join(" ") + " 'strict-dynamic'",
+    // 'self' covers lazy chunk dynamic imports, hashes cover inline
+    "script-src 'self' " + [...scriptHashes].map((value) => `'${value}'`).join(" "),
     "style-src 'self' " + [...styleHashes].map((value) => `'${value}'`).join(" "),
     "style-src-attr 'none'",
     "font-src 'self'",
