@@ -1,0 +1,209 @@
+From 829134d63b2c0d3c06165f1fe237933499a34762 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 15:36:15 -0600
+Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
+
+Theme variants generate at build time, one file per preset and style, loaded on demand. ThemeSettings loads async so material-color-utilities leaves the main bundle. Options API disabled.
+
+Assisted-By: Meta
+---
+ .../components/sidebar/footer/SettingsTab.vue |  7 +++-
+ client/src/theme/store.ts                     | 28 +++++++++++++
+ client/tools/generate-css.ts                  | 24 +++++++++++
+ client/tools/theme-css-plugin.ts              | 40 ++++++++++++++++---
+ client/vite.config.ts                         | 10 +++--
+ 5 files changed, 99 insertions(+), 10 deletions(-)
+
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index 8823360..a5ca9c3 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -1,11 +1,14 @@
+ <script setup lang="ts">
+-import { ref, useTemplateRef, watch } from "vue";
++import { defineAsyncComponent, ref, useTemplateRef, watch } from "vue";
+ import store, {
+     type ColumnSizing,
+     type FullscreenViewMenuAnchorPoint,
+ } from "@/store";
+ import Blacklist from "./Blacklist.vue";
+-import ThemeSettings from "./ThemeSettings.vue";
++// Lazy: pulls material-color-utilities, only needed in settings
++const ThemeSettings = defineAsyncComponent(
++    () => import("./ThemeSettings.vue"),
++);
+ 
+ const columnSizingOptions: Record<ColumnSizing, string> = {
+     dynamic: "dynamic",
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index b5528f1..703f6f8 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -56,10 +56,38 @@ function saveSelection(selection: ThemeSelection): void {
+ 
+ // Reflects a selection on <html>. Single-style seeds never carry a
+ // data-md-style attribute: it is removed, not emptied.
++// Loads the active variant stylesheet, replacing the previous one
++// Custom seeds carry inline vars and need no file
++export function loadVariantCss(selection: ThemeSelection): void {
++    if (selection.seed === CUSTOM_SEED) {
++        return;
++    }
++    const name = isSingleStyleSeed(selection.seed)
++        ? selection.seed
++        : `${selection.seed}-${selection.style}`;
++    const href = `${import.meta.env.BASE_URL}theme/${name}.css`;
++    let link = document.getElementById(
++        "mochi-theme-variant",
++    ) as HTMLLinkElement | null;
++    if (link?.getAttribute("href") === href) {
++        return;
++    }
++    if (link === null) {
++        link = document.createElement("link");
++        link.id = "mochi-theme-variant";
++        link.rel = "stylesheet";
++        document.head.append(link);
++    }
++    link.href = href;
++}
++
+ export function applySelection(
+     selection: ThemeSelection,
+     root: HTMLElement = document.documentElement,
+ ): void {
++    if (root === document.documentElement) {
++        loadVariantCss(selection);
++    }
+     root.setAttribute("data-md-seed", selection.seed);
+     if (isSingleStyleSeed(selection.seed)) {
+         root.removeAttribute("data-md-style");
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+index e639247..355201c 100644
+--- a/client/tools/generate-css.ts
++++ b/client/tools/generate-css.ts
+@@ -89,6 +89,30 @@ function schemeFor(
+ // the same signal. The light and dark modes apply their variables
+ // outright; system applies them under the matching prefers-color-scheme
+ // media query, so an explicit mode always overrides the OS preference.
++// One stylesheet per preset and style, loaded on demand so a user
++// downloads only the active variant instead of every scheme rule
++export function buildThemeVariants(): Map<string, string> {
++    const variants = new Map<string, string[]>();
++    for (const isDark of [false, true]) {
++        const mode = isDark ? "dark" : "light";
++        eachScheme(isDark, (attributes, scheme) => {
++            const seed = /data-md-seed="([^"]+)"/.exec(attributes)?.[1] ?? "";
++            const style = /data-md-style="([^"]+)"/.exec(attributes)?.[1];
++            const name = style ? `${seed}-${style}` : seed;
++            const declarations = schemeDeclarations(scheme);
++            const rules = variants.get(name) ?? [];
++            rules.push(
++                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
++                `@media (prefers-color-scheme: ${mode}) {\n:root[data-theme="system"]${attributes} {\n${declarations}\n}\n}`,
++            );
++            variants.set(name, rules);
++        });
++    }
++    return new Map(
++        [...variants].map(([name, rules]) => [name, `${rules.join("\n\n")}\n`]),
++    );
++}
++
+ export function buildThemeCss(): string {
+     const blocks: string[] = [
+         "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+index 404cbe6..9a47e69 100644
+--- a/client/tools/theme-css-plugin.ts
++++ b/client/tools/theme-css-plugin.ts
+@@ -1,12 +1,19 @@
+ import type { Plugin } from "vite";
+-import { buildThemeCss } from "./generate-css.ts";
++import { buildThemeVariants } from "./generate-css.ts";
+ 
+-// Import path for the generated theme stylesheet. The CSS only exists at
+-// build time; this plugin generates it on demand from the preset table,
+-// so there is no generated file to commit or keep in sync.
++// Theme variants are generated at build time, one file per preset and
++// style under theme/, loaded on demand by the theme store. The virtual
++// stylesheet carries only the color-scheme rules
+ export const THEME_CSS_ID = "virtual:mochi-theme.css";
+ 
++const BASE_CSS = `:root[data-theme="system"] { color-scheme: light dark; }
++:root[data-theme="light"] { color-scheme: light; }
++:root[data-theme="dark"] { color-scheme: dark; }
++`;
++
+ export function themeCssPlugin(): Plugin {
++    let variants: Map<string, string> | null = null;
++    const load = () => (variants ??= buildThemeVariants());
+     return {
+         name: "mochi-theme-css",
+         resolveId(id) {
+@@ -17,9 +24,32 @@ export function themeCssPlugin(): Plugin {
+         },
+         load(id) {
+             if (id === THEME_CSS_ID) {
+-                return buildThemeCss();
++                return BASE_CSS;
+             }
+             return undefined;
+         },
++        configureServer(server) {
++            server.middlewares.use((req, res, next) => {
++                const match = /^\/theme\/([a-z0-9-]+)\.css$/.exec(
++                    req.url ?? "",
++                );
++                const css = match ? load().get(match[1]) : undefined;
++                if (css === undefined) {
++                    next();
++                    return;
++                }
++                res.setHeader("Content-Type", "text/css");
++                res.end(css);
++            });
++        },
++        generateBundle() {
++            for (const [name, css] of load()) {
++                this.emitFile({
++                    type: "asset",
++                    fileName: `theme/${name}.css`,
++                    source: css,
++                });
++            }
++        },
+     };
+ }
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 49ae4fb..4378d00 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -22,6 +22,10 @@ export default defineConfig({
+         vueDevTools(),
+         themeCssPlugin(),
+     ],
++    define: {
++        __VUE_OPTIONS_API__: false,
++        __VUE_PROD_DEVTOOLS__: false,
++    },
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
+@@ -29,10 +33,10 @@ export default defineConfig({
+         },
+     },
+     build: {
+-        // Pages authorizes the entry script using its integrity hash.
+-        // Keep the frontend code in one script for that deployment.
++        // Pages authorizes the entry script by integrity hash and
++        // strict-dynamic propagates trust to lazy chunks it loads
+         rolldownOptions: {
+-            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
++            output: { codeSplitting: true },
+         },
+     },
+     css: {
+-- 
+2.43.0
+
