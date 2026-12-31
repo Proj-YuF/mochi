@@ -1,4 +1,4 @@
-From ebf773e69408dc5ab6ffea2200c67d99f5648936 Mon Sep 17 00:00:00 2001
+From aa6725775bf4c271e1e1c72133a0258076077356 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -16,8 +16,7 @@ Assisted-By: Meta
  client/src/theme/store.ts                     | 65 ++++++++++++-------
  client/tools/generate-css.ts                  | 29 +++++++++
  client/tools/theme-css-plugin.ts              | 15 +++--
- client/vite.config.ts                         | 10 ++-
- 10 files changed, 141 insertions(+), 48 deletions(-)
+ 9 files changed, 134 insertions(+), 45 deletions(-)
  create mode 100644 client/src/theme/store.test.ts
 
 diff --git a/client/index.html b/client/index.html
@@ -361,35 +360,6 @@ index 404cbe6..e58ee50 100644
              }
              return undefined;
          },
-diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 49ae4fb..4378d00 100644
---- a/client/vite.config.ts
-+++ b/client/vite.config.ts
-@@ -22,6 +22,10 @@ export default defineConfig({
-         vueDevTools(),
-         themeCssPlugin(),
-     ],
-+    define: {
-+        __VUE_OPTIONS_API__: false,
-+        __VUE_PROD_DEVTOOLS__: false,
-+    },
-     resolve: {
-         alias: {
-             "@": fileURLToPath(new URL("./src", import.meta.url)),
-@@ -29,10 +33,10 @@ export default defineConfig({
-         },
-     },
-     build: {
--        // Pages authorizes the entry script using its integrity hash.
--        // Keep the frontend code in one script for that deployment.
-+        // Pages authorizes the entry script by integrity hash and
-+        // strict-dynamic propagates trust to lazy chunks it loads
-         rolldownOptions: {
--            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
-+            output: { codeSplitting: true },
-         },
-     },
-     css: {
 -- 
 2.43.0
 

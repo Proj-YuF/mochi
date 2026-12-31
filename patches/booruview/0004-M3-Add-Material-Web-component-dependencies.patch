@@ -1,4 +1,4 @@
-From 4473c4ffa9fc3fd273951b5a2827e2c81d4d9870 Mon Sep 17 00:00:00 2001
+From 00d03dc7a861be8e1a5dbcc9caf77d7fe507d4cf Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:17 -0500
 Subject: [PATCH] [M3] Add Material Web component dependencies
@@ -8,10 +8,7 @@ their runtime dependencies.
 
 Assisted-By: OpenAI
 ---
- client/package.json                           |    6 +-
  ...rial__material-color-utilities@0.4.0.patch |  130 ++
- client/pnpm-lock.yaml                         |   99 +-
- client/pnpm-workspace.yaml                    |    2 +
  client/src/material-web/LICENSE               |  202 ++++
  client/src/material-web/dialog/dialog.ts      |   50 +
  .../dialog/internal/animations.ts             |  162 +++
@@ -69,7 +66,7 @@ Assisted-By: OpenAI
  .../labs/gb/styles/icon/md-gb-icon.ts         |   17 +
  .../labs/gb/styles/icon/md-icon.cssresult.ts  |   63 +
  client/src/material-web/tsconfig.json         |    6 +
- 61 files changed, 9261 insertions(+), 23 deletions(-)
+ 58 files changed, 9177 insertions(+)
  create mode 100644 client/patches/@material__material-color-utilities@0.4.0.patch
  create mode 100644 client/src/material-web/LICENSE
  create mode 100644 client/src/material-web/dialog/dialog.ts
@@ -129,23 +126,6 @@ Assisted-By: OpenAI
  create mode 100644 client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
  create mode 100644 client/src/material-web/tsconfig.json
 
-diff --git a/client/package.json b/client/package.json
-index 43a0dae..f13981a 100644
---- a/client/package.json
-+++ b/client/package.json
-@@ -19,7 +19,11 @@
-         "panzoom": "9.4.3",
-         "vanilla-swipe": "2.4.1",
-         "vue": "3.5.42",
--        "vue-router": "git+https://codeberg.org/jessienyan/vue-router.git#4f886002816e9fcbfa25b858d4fe22d90ab38a97&path:/packages/router"
-+        "vue-router": "git+https://codeberg.org/jessienyan/vue-router.git#4f886002816e9fcbfa25b858d4fe22d90ab38a97&path:/packages/router",
-+        "@fontsource-variable/roboto-flex": "^5.3.2",
-+        "@material/material-color-utilities": "^0.4.0",
-+        "lit": "^3.3.3",
-+        "safevalues": "^1.2.0"
-     },
-     "devDependencies": {
-         "@biomejs/biome": "2.5.8",
 diff --git a/client/patches/@material__material-color-utilities@0.4.0.patch b/client/patches/@material__material-color-utilities@0.4.0.patch
 new file mode 100644
 index 0000000..e6b6837
@@ -282,259 +262,6 @@ index 0000000..e6b6837
 + import { Variant } from '../dynamiccolor/variant.js';
 + /**
 +  * A Dynamic Color theme that maxes out colorfulness at each position in the
-diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
-index c3dccf1..0b4e5a0 100644
---- a/client/pnpm-lock.yaml
-+++ b/client/pnpm-lock.yaml
-@@ -4,6 +4,9 @@ settings:
-   autoInstallPeers: true
-   excludeLinksFromLockfile: false
- 
-+patchedDependencies:
-+  '@material/material-color-utilities@0.4.0': b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378
-+
- importers:
- 
-   .:
-@@ -14,9 +17,21 @@ importers:
-       '@date-fns/tz':
-         specifier: ^1.5.0
-         version: 1.5.0
-+      '@fontsource-variable/roboto-flex':
-+        specifier: ^5.3.2
-+        version: 5.3.2
-+      '@material/material-color-utilities':
-+        specifier: ^0.4.0
-+        version: 0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)
-+      lit:
-+        specifier: ^3.3.3
-+        version: 3.3.3
-       panzoom:
-         specifier: 9.4.3
-         version: 9.4.3
-+      safevalues:
-+        specifier: ^1.2.0
-+        version: 1.2.0
-       vanilla-swipe:
-         specifier: 2.4.1
-         version: 2.4.1
-@@ -467,6 +482,9 @@ packages:
-       '@noble/hashes':
-         optional: true
- 
-+  '@fontsource-variable/roboto-flex@5.3.2':
-+    resolution: {integrity: sha512-hRQUzyHXn/zsy0O1Ibwt7iR1STmAars/CoIKvCmriz/MACxgygIbOVhlPPg/iE4WigEdXW0FIB4KE+mE8lb4sg==}
-+
-   '@iconify-json/bi@1.2.7':
-     resolution: {integrity: sha512-IPz8WNxmLkH1I9msl+0Q4OnmjjvP4uU0Z61a4i4sqonB6vKSbMGUWuGn8/YuuszlReVj8rf+3gNv5JU8Xoljyg==}
- 
-@@ -496,6 +514,15 @@ packages:
-   '@jridgewell/trace-mapping@0.3.31':
-     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
- 
-+  '@lit-labs/ssr-dom-shim@1.6.0':
-+    resolution: {integrity: sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==}
-+
-+  '@lit/reactive-element@2.1.2':
-+    resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
-+
-+  '@material/material-color-utilities@0.4.0':
-+    resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
-+
-   '@one-ini/wasm@0.1.1':
-     resolution: {integrity: sha512-XuySG1E38YScSJoMlqovLru4KTUNSjgVTIjyh7qMX6aNN5HY5Ct5LhRJdxO79JtTzKfzV/bnWpz+zquYrISsvw==}
- 
-@@ -769,6 +796,9 @@ packages:
-   '@types/node@22.14.1':
-     resolution: {integrity: sha512-u0HuPQwe/dHrItgHHpmw3N2fYCR6x4ivMNbPHRkBVP4CvN+kiRrKHWk3i8tXiO/joPwXLMYvF9TTF0eqgHIuOw==}
- 
-+  '@types/trusted-types@2.0.7':
-+    resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
-+
-   '@vitejs/plugin-vue-jsx@5.1.7':
-     resolution: {integrity: sha512-XbIc/xT2tAwTAf3RuZ4f5hxgR1fwfNncVleaFds0xtPqUqy9HNMW+diLa/IoB7pLMYiImvrPxUGaiN4/voQDfg==}
-     engines: {node: ^20.19.0 || >=22.12.0}
-@@ -1357,6 +1387,15 @@ packages:
-     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
-     engines: {node: '>= 12.0.0'}
- 
-+  lit-element@4.2.2:
-+    resolution: {integrity: sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==}
-+
-+  lit-html@3.3.3:
-+    resolution: {integrity: sha512-el8M6jK2o3RXBnrSHX3ZKrsN8zEV63pSExTO1wYJz7QndGYZ8353e2a5PPX+qHe2aGayfnchQmkAojaWAREOIA==}
-+
-+  lit@3.3.3:
-+    resolution: {integrity: sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==}
-+
-   local-pkg@1.2.1:
-     resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
-     engines: {node: '>=14'}
-@@ -1406,11 +1445,6 @@ packages:
-   muggle-string@0.4.1:
-     resolution: {integrity: sha512-VNTrAak/KhO2i8dqqnqnAHOa3cYBwXEZe9h+D5h/1ZqFSTEFHdM65lR7RoIqq3tBBYavsOXV84NoHXZ0AkPyqQ==}
- 
--  nanoid@3.3.16:
--    resolution: {integrity: sha512-bzlKTyNJ7+LdGIIwy8ijFpIqEQIvafahV7eYykJ8Cvh42EdJeODoJ6gUJXpQJvej1BddH8OqTXZNE/KfbWAu8Q==}
--    engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
--    hasBin: true
--
-   nanoid@3.3.20:
-     resolution: {integrity: sha512-uKdg2G3GNCKQn9byYOpxbGqrT2fGO5KRt5J/8b3pok8rT6qxGWF6hxMyJiEYtAf+FVyYuD9hRaDqX5uPFYJ4ZQ==}
-     engines: {node: ^10 || ^12 || ^13.7 || ^14 || >=15.0.1}
-@@ -1512,10 +1546,6 @@ packages:
-   pkg-types@2.3.3:
-     resolution: {integrity: sha512-j/lCFdcppV0JxWpCEITdbDltBxPP6cHT+yNJ6Go2OgoSA9518X847X9z0p6LtA4Nc16+eQzCZjRrWanTGvHJ5w==}
- 
--  postcss@8.5.25:
--    resolution: {integrity: sha512-DTPx3RWSSnWyzLxQnlH0rJP+EW5ekl16ZU4/psbIhA0e53kJfdgaN5vKM+xP7yJtXVu+nfdVFmlgFDEKAe4Pyw==}
--    engines: {node: ^10 || ^12 || >=14}
--
-   postcss@8.5.35:
-     resolution: {integrity: sha512-BcO2AITrmcLMT9E6ePMePF2b8zIO3bDQrwcojnCZFncJ0V5cdITS09TOST7mj1wm/lCCMPmwkYUX3kY5zdLifA==}
-     engines: {node: ^10 || ^12 || >=14}
-@@ -1568,6 +1598,9 @@ packages:
-   rxjs@7.8.2:
-     resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
- 
-+  safevalues@1.2.0:
-+    resolution: {integrity: sha512-zIsuhjYvJCjfsfjoim2ab6gLKFYAnTiDSJGh0cC3T44L/4kNLL90hBG2BzrXPrHA3f8Ms8FSJ1mljKH5dVR1cw==}
-+
-   sass-embedded-android-arm64@1.87.0:
-     resolution: {integrity: sha512-uqeZoBuXm3W2KhxolScAAfWOLHL21e50g7AxlLmG0he7WZsWw6e9kSnmq301iLIFp4kvmXYXbXbNKAeu9ItRYA==}
-     engines: {node: '>=14.0.0'}
-@@ -2581,6 +2614,8 @@ snapshots:
- 
-   '@exodus/bytes@1.15.1': {}
- 
-+  '@fontsource-variable/roboto-flex@5.3.2': {}
-+
-   '@iconify-json/bi@1.2.7':
-     dependencies:
-       '@iconify/types': 2.0.0
-@@ -2621,6 +2656,14 @@ snapshots:
-       '@jridgewell/resolve-uri': 3.1.2
-       '@jridgewell/sourcemap-codec': 1.5.5
- 
-+  '@lit-labs/ssr-dom-shim@1.6.0': {}
-+
-+  '@lit/reactive-element@2.1.2':
-+    dependencies:
-+      '@lit-labs/ssr-dom-shim': 1.6.0
-+
-+  '@material/material-color-utilities@0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)': {}
-+
-   '@one-ini/wasm@0.1.1': {}
- 
-   '@oxc-project/types@0.161.0': {}
-@@ -2774,6 +2817,8 @@ snapshots:
-     dependencies:
-       undici-types: 6.21.0
- 
-+  '@types/trusted-types@2.0.7': {}
-+
-   '@vitejs/plugin-vue-jsx@5.1.7(supports-color@8.1.1)(vite@8.4.2(@types/node@22.14.1)(sass-embedded@1.87.0))(vue@3.5.42(typescript@5.8.3))':
-     dependencies:
-       '@babel/core': 7.29.19(supports-color@8.1.1)
-@@ -2923,11 +2968,11 @@ snapshots:
- 
-   '@vue/compiler-core@3.5.42':
-     dependencies:
--      '@babel/parser': 7.29.8
-+      '@babel/parser': 7.29.19
-       '@vue/shared': 3.5.42
-       entities: 7.0.1
-       estree-walker: 2.0.2
--      source-map-js: 1.2.1
-+      source-map-js: 1.3.0
- 
-   '@vue/compiler-dom@3.5.40':
-     dependencies:
-@@ -2941,15 +2986,15 @@ snapshots:
- 
-   '@vue/compiler-sfc@3.5.42':
-     dependencies:
--      '@babel/parser': 7.29.8
-+      '@babel/parser': 7.29.19
-       '@vue/compiler-core': 3.5.42
-       '@vue/compiler-dom': 3.5.42
-       '@vue/compiler-ssr': 3.5.42
-       '@vue/shared': 3.5.42
-       estree-walker: 2.0.2
-       magic-string: 0.30.21
--      postcss: 8.5.25
--      source-map-js: 1.2.1
-+      postcss: 8.5.35
-+      source-map-js: 1.3.0
- 
-   '@vue/compiler-ssr@3.5.42':
-     dependencies:
-@@ -3369,6 +3414,22 @@ snapshots:
-       lightningcss-win32-arm64-msvc: 1.33.0
-       lightningcss-win32-x64-msvc: 1.33.0
- 
-+  lit-element@4.2.2:
-+    dependencies:
-+      '@lit-labs/ssr-dom-shim': 1.6.0
-+      '@lit/reactive-element': 2.1.2
-+      lit-html: 3.3.3
-+
-+  lit-html@3.3.3:
-+    dependencies:
-+      '@types/trusted-types': 2.0.7
-+
-+  lit@3.3.3:
-+    dependencies:
-+      '@lit/reactive-element': 2.1.2
-+      lit-element: 4.2.2
-+      lit-html: 3.3.3
-+
-   local-pkg@1.2.1:
-     dependencies:
-       mlly: 1.8.2
-@@ -3414,8 +3475,6 @@ snapshots:
- 
-   muggle-string@0.4.1: {}
- 
--  nanoid@3.3.16: {}
--
-   nanoid@3.3.20: {}
- 
-   napi-windows-process-start-time@0.1.0:
-@@ -3506,12 +3565,6 @@ snapshots:
-       exsolve: 1.1.1
-       pathe: 2.0.3
- 
--  postcss@8.5.25:
--    dependencies:
--      nanoid: 3.3.16
--      picocolors: 1.1.1
--      source-map-js: 1.2.1
--
-   postcss@8.5.35:
-     dependencies:
-       nanoid: 3.3.20
-@@ -3597,6 +3650,8 @@ snapshots:
-     dependencies:
-       tslib: 2.8.1
- 
-+  safevalues@1.2.0: {}
-+
-   sass-embedded-android-arm64@1.87.0:
-     optional: true
- 
-diff --git a/client/pnpm-workspace.yaml b/client/pnpm-workspace.yaml
-index fd95d83..8af380e 100644
---- a/client/pnpm-workspace.yaml
-+++ b/client/pnpm-workspace.yaml
-@@ -1,5 +1,7 @@
- allowBuilds:
-   '@parcel/watcher': true
-   esbuild: true
-+patchedDependencies:
-+  '@material/material-color-utilities@0.4.0': patches/@material__material-color-utilities@0.4.0.patch
- minimumReleaseAgeExclude:
-   - vite@8.4.2
 diff --git a/client/src/material-web/LICENSE b/client/src/material-web/LICENSE
 new file mode 100644
 index 0000000..710c1e7
@@ -9925,5 +9652,5 @@ index 0000000..f5b81c2
 +    }
 +}
 -- 
-2.47.3
+2.43.0
 

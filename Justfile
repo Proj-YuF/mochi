@@ -182,3 +182,13 @@ verify:
     dest="$(mktemp -d)" && just compose "$dest" \
       && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
       && pnpm test && pnpm build
+
+# Resume conflict artifact tree, regenerate lockfile, export
+upstream-resume tree component="booruview" target="":
+    #!/usr/bin/env bash
+    set -euo pipefail
+    cd "{{tree}}/client" && pnpm install --lockfile-only
+    git -C "{{tree}}" add client/pnpm-lock.yaml
+    git -C "{{tree}}" diff --cached --quiet || \
+        git -C "{{tree}}" commit --amend --no-edit
+    just export-patches "{{component}}" "{{tree}}" "{{target}}"

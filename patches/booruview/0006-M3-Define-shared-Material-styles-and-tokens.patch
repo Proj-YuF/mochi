@@ -1,4 +1,4 @@
-From 807b5d9647680d39434facac002c012d3a118273 Mon Sep 17 00:00:00 2001
+From e56efdb539e8ada3c8a3ae0a6a80dc3d3d2b103e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -7,7 +7,7 @@ Provide reusable component styles and system tokens for the interface.
 
 Assisted-By: OpenAI, DeepSeek, Xiaomi
 ---
- client/src/assets/_buttons.scss          |  34 +--
+ client/src/assets/_buttons.scss          |  14 +-
  client/src/assets/_document.scss         |  58 +++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
@@ -25,7 +25,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2091 insertions(+), 37 deletions(-)
+ 18 files changed, 2091 insertions(+), 17 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -43,7 +43,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  create mode 100644 client/src/assets/material-symbols.woff2
 
 diff --git a/client/src/assets/_buttons.scss b/client/src/assets/_buttons.scss
-index 5986587..a846e77 100644
+index c923003..31e441c 100644
 --- a/client/src/assets/_buttons.scss
 +++ b/client/src/assets/_buttons.scss
 @@ -1,5 +1,8 @@
@@ -55,31 +55,7 @@ index 5986587..a846e77 100644
  .btn-primary {
      $bg: $color-primary;
      $border: $color-primary-lighter;
-@@ -9,11 +12,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75) grayscale(0.2);
-@@ -29,11 +27,6 @@
-     color: $color-primary-light;
-     cursor: pointer;
- 
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
-     &:disabled {
-         cursor: default;
-         filter: brightness(0.75) grayscale(0.2);
-@@ -46,14 +39,9 @@
+@@ -46,7 +49,7 @@
  
      background-color: $bg;
      border: 1px solid $border;
@@ -87,15 +63,8 @@ index 5986587..a846e77 100644
 +    color: var(--md-sys-color-on-surface);
      cursor: pointer;
  
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
      &:disabled {
-         cursor: default;
-         filter: brightness(0.75);
-@@ -61,19 +49,14 @@
+@@ -61,12 +64,12 @@
  }
  
  .btn-danger {
@@ -110,15 +79,8 @@ index 5986587..a846e77 100644
 +    color: var(--md-sys-color-on-error-container);
      cursor: pointer;
  
--    &:not(:disabled):hover {
--        background-color: lighten($bg, 2.5%);
--        border-color: lighten($border, 2.5%);
--    }
--
      &:disabled {
-         cursor: default;
-         filter: contrast(0.5) brightness(0.5);
-@@ -89,3 +72,6 @@
+@@ -89,3 +92,6 @@
      width: 100%;
      margin: 1em 0;
  }
@@ -2523,5 +2485,5 @@ literal 0
 HcmV?d00001
 
 -- 
-2.47.3
+2.43.0
 

@@ -1,4 +1,4 @@
-From 9e3c479922b48bcc7526d0d064c6b6d998ebaba9 Mon Sep 17 00:00:00 2001
+From 8abd6e3e3ebc3e85e928e402f0931f4313e53579 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -15,8 +15,7 @@ Assisted-By: OpenAI, Meta
  client/src/content-policy.ts                  | 125 ++++++++++
  client/src/router.test.ts                     |   7 +-
  client/src/searchable-route.ts                |  80 +++++--
- client/src/store.ts                           | 123 +++++++++-
- 11 files changed, 355 insertions(+), 404 deletions(-)
+ 10 files changed, 234 insertions(+), 402 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.ts
@@ -34,7 +33,7 @@ index 6e50755..239543b 100644
                  ChipMenu: true,
                  FullscreenView: true,
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 5694ce1..f8f8439 100644
+index 124501f..2d16aa0 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -13,7 +13,6 @@ import { RouterView, useRoute } from "vue-router";
@@ -73,9 +72,9 @@ index 5694ce1..f8f8439 100644
 -
 -        <template v-else>
              <NightlyMaintenanceBanner />
- 
              <!-- banners go here -->
-@@ -146,7 +129,6 @@ onUnmounted(() =>
+ 
+@@ -145,7 +128,6 @@ onUnmounted(() =>
                      />
                  </Teleport>
              </div>
@@ -693,7 +692,7 @@ index 0000000..cb1f39d
 +    );
 +}
 diff --git a/client/src/router.test.ts b/client/src/router.test.ts
-index 296674f..c2b6dc5 100644
+index 925d235..919d1b5 100644
 --- a/client/src/router.test.ts
 +++ b/client/src/router.test.ts
 @@ -74,8 +74,9 @@ describe("router", () => {
@@ -719,7 +718,7 @@ index 296674f..c2b6dc5 100644
  
      it("overwrites the stored query only when the URL query changed", async () => {
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
-index 928b694..4adeb08 100644
+index 0973895..e364fc1 100644
 --- a/client/src/searchable-route.ts
 +++ b/client/src/searchable-route.ts
 @@ -7,6 +7,7 @@ import type {
@@ -854,190 +853,6 @@ index 928b694..4adeb08 100644
      }
  
      return Object.assign(state, {
-diff --git a/client/src/store.ts b/client/src/store.ts
-index 7f87473..026c452 100644
---- a/client/src/store.ts
-+++ b/client/src/store.ts
-@@ -1,6 +1,13 @@
- import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
- import type { RouteLocation } from "vue-router";
- import { TAG_FETCH_DEBOUNCE_MS } from "./config";
-+import {
-+    type ContentPreferences,
-+    effectiveExclusions,
-+    legacyRating,
-+    postAllowed,
-+    ratings,
-+} from "./content-policy";
- import {
-     ACCOUNT_DATA_KEYS,
-     CURRENT_ACCOUNT_DATA_VERSION,
-@@ -138,7 +145,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
- 
- export type ColumnSizing = "fixed" | "dynamic";
- 
-+const CONTENT_POLICY_KEY = "contentPolicy";
-+
- type Store = {
-+    contentPolicy: ContentPreferences;
-+    loadContentPolicy(): void;
-+    saveContentPolicy(policy: ContentPreferences): void;
-+    contentExclusions(): Tag[] | null;
-+
-     account: {
-         username: string;
-         data?: AccountData;
-@@ -308,6 +322,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
- }
- 
- const store = reactive<Store>({
-+    contentPolicy: { rating: "general", controversial: true },
-+
-+    loadContentPolicy() {
-+        const fallback: ContentPreferences = {
-+            rating: "general",
-+            controversial: true,
-+        };
-+        let policy: ContentPreferences = { ...fallback };
-+
-+        try {
-+            const raw = localStorage.getItem(CONTENT_POLICY_KEY);
-+            if (raw != null) {
-+                const saved = JSON.parse(raw);
-+                if (
-+                    saved &&
-+                    ratings.includes(saved.rating) &&
-+                    typeof saved.controversial === "boolean"
-+                ) {
-+                    policy = {
-+                        rating: saved.rating,
-+                        controversial: saved.controversial,
-+                    };
-+                }
-+            } else {
-+                // Seed the local maximum rating from a clearly recorded
-+                // legacy choice, without touching stored exclusions.
-+                // Guest exclusions are available synchronously; an
-+                // account whose data has not loaded yet keeps the
-+                // restrictive default rather than guessing.
-+                const recorded = localStorage.getItem("consented") === "true";
-+                const manual = this.account?.data
-+                    ? this.account.data.blacklist
-+                    : !this.account
-+                      ? this.settings.blacklist
-+                      : null;
-+                if (manual == null) {
-+                    this.contentPolicy = policy;
-+                    return;
-+                }
-+                policy.rating = legacyRating(recorded, manual);
-+            }
-+        } catch {
-+            policy = { ...fallback };
-+        }
-+
-+        this.contentPolicy = policy;
-+        try {
-+            localStorage.setItem(CONTENT_POLICY_KEY, JSON.stringify(policy));
-+        } catch {
-+            // The resolved preferences still apply for this session.
-+        }
-+    },
-+
-+    saveContentPolicy(policy: ContentPreferences) {
-+        if (
-+            policy == null ||
-+            !ratings.includes(policy.rating) ||
-+            typeof policy.controversial !== "boolean"
-+        ) {
-+            throw new Error("Invalid content preferences");
-+        }
-+        localStorage.setItem(
-+            CONTENT_POLICY_KEY,
-+            JSON.stringify({
-+                rating: policy.rating,
-+                controversial: policy.controversial,
-+            }),
-+        );
-+        this.contentPolicy = {
-+            rating: policy.rating,
-+            controversial: policy.controversial,
-+        };
-+    },
-+
-+    contentExclusions(): Tag[] | null {
-+        // Manual exclusions resolve exactly as upstream resolves the
-+        // blacklist: account data when present, guest settings
-+        // otherwise (including while account data is still loading).
-+        const manual = this.blacklist().value;
-+        if (
-+            !Array.isArray(manual) ||
-+            !manual.every((tag) => tag != null && typeof tag.name === "string")
-+        ) {
-+            return null;
-+        }
-+        return effectiveExclusions(
-+            this.contentPolicy.rating,
-+            this.contentPolicy.controversial,
-+            manual,
-+        );
-+    },
-+
-     account: JSON.parse(localStorage.getItem("account") || "null"),
-     fetchingAccountData: false,
-     accountDataVersionNewer: false,
-@@ -515,6 +621,7 @@ const store = reactive<Store>({
-                 saved_searches: [],
-                 ...this.parseAccountDataFromAPI(preloadedData),
-             };
-+            this.loadContentPolicy();
-             return;
-         }
- 
-@@ -555,6 +662,7 @@ const store = reactive<Store>({
-                 saved_searches: [],
-                 ...this.parseAccountDataFromAPI(data),
-             };
-+            this.loadContentPolicy();
-         } catch (e) {
-             console.error(e);
-             this.toast = {
-@@ -813,6 +921,10 @@ const store = reactive<Store>({
- 
-         // Make the version explicit. Data without a marker is v1.
-         storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
-+
-+        // After the settings loop so the guest blacklist it loaded is
-+        // available for the one-time legacy rating mapping.
-+        this.loadContentPolicy();
-     },
- 
-     saveSettings() {
-@@ -1275,7 +1387,7 @@ function getRoutes(): Store["routes"] {
-             router,
-             cache: searchCache,
-             settings: () => store.settings,
--            blacklist: () => store.blacklist().value,
-+            blacklist: () => store.contentExclusions(),
-             searchPosts: (tags, page) => store.searchPosts(tags, page),
-             addToSearchHistory: (entries) => store.addToSearchHistory(entries),
-             setToast: (msg, type) => {
-@@ -1296,7 +1408,14 @@ function getRoutes(): Store["routes"] {
-         }),
-         favorites: createFavoritesRoute({
-             router,
--            favoritePosts: () => store.favoritePosts().value,
-+            favoritePosts: () => {
-+                // Display filtering only: stored favorites are kept so
-+                // they reappear when the preferences change.
-+                const exclusions = store.contentExclusions();
-+                return store
-+                    .favoritePosts()
-+                    .value.filter((post) => postAllowed(post, exclusions));
-+            },
-             tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
-             saveSettings: () => store.saveSettings(),
-             settings: () => store.settings,
 -- 
-2.47.3
+2.43.0
 

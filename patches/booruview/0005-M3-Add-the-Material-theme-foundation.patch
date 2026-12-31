@@ -1,4 +1,4 @@
-From e1ae35cbb5d6f4f92662c0e84562849ecc8151ea Mon Sep 17 00:00:00 2001
+From 0eedd719b220aead1d034359005d173993e7eb3c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:41 -0500
 Subject: [PATCH] [M3] Add the Material theme foundation
@@ -10,8 +10,6 @@ Assisted-By: OpenAI
 ---
  client/env.d.ts                     |   3 +
  client/index.html                   |  10 +-
- client/src/main.test.ts             |   4 +
- client/src/main.ts                  |   4 +
  client/src/theme/presets.ts         | 105 +++++++++++++
  client/src/theme/scheme-tokens.ts   |  99 ++++++++++++
  client/src/theme/schemes.ts         | 216 ++++++++++++++++++++++++++
@@ -20,8 +18,8 @@ Assisted-By: OpenAI
  client/tools/generate-css.ts        | 127 +++++++++++++++
  client/tools/theme-css-plugin.ts    |  25 +++
  client/tsconfig.node.json           |   5 +
- client/vite.config.ts               |  23 ++-
- 13 files changed, 896 insertions(+), 4 deletions(-)
+ client/vite.config.ts               |  27 +++-
+ 11 files changed, 891 insertions(+), 5 deletions(-)
  create mode 100644 client/src/theme/presets.ts
  create mode 100644 client/src/theme/scheme-tokens.ts
  create mode 100644 client/src/theme/schemes.ts
@@ -71,46 +69,6 @@ index 5a07999..3f61d21 100644
          <meta property="og:image" content="/favicon-64.png" />
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
-diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index 800d08e..7064da9 100644
---- a/client/src/main.test.ts
-+++ b/client/src/main.test.ts
-@@ -14,6 +14,10 @@ vi.mock("./store", () => ({
-     STALE_CLIENT_MSG: "booruview updated, refresh the page",
- }));
- 
-+vi.mock("./theme/store", () => ({
-+    initTheme: vi.fn(),
-+}));
-+
- vi.mock("./router", () => ({
-     router: { install: () => {}, push: vi.fn() },
- }));
-diff --git a/client/src/main.ts b/client/src/main.ts
-index a6077b4..86202e4 100644
---- a/client/src/main.ts
-+++ b/client/src/main.ts
-@@ -1,9 +1,12 @@
-+import "@fontsource-variable/roboto-flex";
-+import "virtual:mochi-theme.css";
- import { createApp } from "vue";
- import App from "./App.vue";
- import { patchFetch } from "./fetch";
- import { isStaleSchemaVersionEvent } from "./migrations";
- import { router } from "./router";
- import store, { APP_VERSION_TTL_MS, STALE_CLIENT_MSG } from "./store";
-+import { initTheme } from "./theme/store";
- 
- patchFetch();
- 
-@@ -48,6 +51,7 @@ if (buildId) {
-     }, APP_VERSION_TTL_MS);
- }
- 
-+initTheme();
- store.loadSettings();
- store.fetchAccountData();
- 
 diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
 new file mode 100644
 index 0000000..1dde79e
@@ -1005,7 +963,7 @@ index 0000000..404cbe6
 +    };
 +}
 diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
-index d5d97cf..9681df0 100644
+index c7fd2dd..7ee1559 100644
 --- a/client/tsconfig.node.json
 +++ b/client/tsconfig.node.json
 @@ -3,6 +3,10 @@
@@ -1028,17 +986,23 @@ index d5d97cf..9681df0 100644
      }
  }
 diff --git a/client/vite.config.ts b/client/vite.config.ts
-index 44a4603..12ca0db 100644
+index 581fd3e..c996c30 100644
 --- a/client/vite.config.ts
 +++ b/client/vite.config.ts
-@@ -5,10 +5,25 @@ import vue from "@vitejs/plugin-vue";
+@@ -3,8 +3,8 @@ import { fileURLToPath, URL } from "node:url";
+ import { defineConfig } from "vite";
+ import vue from "@vitejs/plugin-vue";
  import vueJsx from "@vitejs/plugin-vue-jsx";
- import Icons from "unplugin-icons/vite";
+-import Icons from "unplugin-icons/vite";
  import vueDevTools from "vite-plugin-vue-devtools";
 +import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
  
  // https://vite.dev/config/
  export default defineConfig({
+@@ -13,7 +13,24 @@ export default defineConfig({
+     legacy: {
+         inconsistentCjsInterop: true,
+     },
 -    plugins: [vue(), vueJsx(), vueDevTools(), Icons({ compiler: "vue3" })],
 +    plugins: [
 +        vue({
@@ -1052,25 +1016,28 @@ index 44a4603..12ca0db 100644
 +        }),
 +        vueJsx(),
 +        vueDevTools(),
-+        Icons({ compiler: "vue3" }),
 +        themeCssPlugin(),
 +    ],
++    define: {
++        __VUE_OPTIONS_API__: false,
++        __VUE_PROD_DEVTOOLS__: false,
++    },
      resolve: {
          alias: {
              "@": fileURLToPath(new URL("./src", import.meta.url)),
-@@ -16,7 +31,11 @@ export default defineConfig({
+@@ -21,7 +38,11 @@ export default defineConfig({
          },
      },
      build: {
 -        rolldownOptions: { output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID } },
-+        // Pages authorizes the entry script using its integrity hash.
-+        // Keep the frontend code in one script for that deployment.
++        // Pages authorizes the entry script by integrity hash and
++        // strict-dynamic propagates trust to lazy chunks it loads
 +        rolldownOptions: {
-+            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
++            output: { codeSplitting: true },
 +        },
      },
      css: {
          preprocessorOptions: {
 -- 
-2.47.3
+2.43.0
 
