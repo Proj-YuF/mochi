@@ -1,4 +1,4 @@
-From 2d616e98b81aa1730395bf3959d6315a5ad2a160 Mon Sep 17 00:00:00 2001
+From 650ae5df74d59a0b5997750966b1f6cf09a47679 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -11,8 +11,10 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
  client/src/components/ScreenCover.vue         |    2 +-
+ .../fullscreen-view/ContentTab.test.ts        |   55 +-
  .../components/fullscreen-view/ContentTab.vue |  311 ++-
- .../fullscreen-view/FullscreenView.vue        |  406 ++--
+ .../fullscreen-view/FullscreenView.test.ts    |   47 +-
+ .../fullscreen-view/FullscreenView.vue        |  408 ++--
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
  .../fullscreen-view/shared-element.ts         |  358 ++++
@@ -21,7 +23,7 @@ Assisted-By: OpenAI, Meta, DeepSeek
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 13 files changed, 3169 insertions(+), 292 deletions(-)
+ 15 files changed, 3242 insertions(+), 323 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
@@ -277,6 +279,121 @@ index 0a9f084..5828f33 100644
      opacity: 0.9;
  
      &.blackout {
+diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
+index d98a10a..74ed76b 100644
+--- a/client/src/components/fullscreen-view/ContentTab.test.ts
++++ b/client/src/components/fullscreen-view/ContentTab.test.ts
+@@ -4,18 +4,23 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
+ import store from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+ 
+-const panzoomInstance = (...args: any[]) => ({
++const createZoomGestures = vi.fn((...args: any[]) => ({
+     dispose: vi.fn(),
+-    pause: vi.fn(),
+-    resume: vi.fn(),
+-});
+-
+-const createPanZoom = vi.fn(panzoomInstance);
++    reset: vi.fn(),
++    getScale: () => 1,
++}));
+ 
+-vi.mock("panzoom", () => ({
+-    default: (...args: any[]) => createPanZoom(...args),
++vi.mock("./zoom-gestures", () => ({
++    createZoomGestures: (...args: any[]) => createZoomGestures(...args),
+ }));
+ 
++async function tapAt(x: number) {
++    const { nextTick } = await import("vue");
++    await nextTick();
++    const opts = createZoomGestures.mock.lastCall?.[0] as any;
++    opts.onTap(x, "touch");
++}
++
+ const route = { name: "search", params: { page: "1", query: "" } };
+ const push = vi.fn();
+ 
+@@ -67,7 +72,7 @@ describe("ContentTab", () => {
+         store.settings.swapLeftRightPostNavButtons = false;
+         store.settings.favorites = [];
+         store.missingUrls.clear();
+-        createPanZoom.mockClear();
++        createZoomGestures.mockClear();
+     });
+ 
+     afterEach(() => {
+@@ -76,13 +81,13 @@ describe("ContentTab", () => {
+         vi.restoreAllMocks();
+     });
+ 
+-    it("clicking the left nav button emits prev and the right emits next by default", async () => {
++    it("tapping the left half emits prev and the right half emits next by default", async () => {
+         const w = mountContentTab(makePost(1));
+-        await w.find(".hidden-nav-left-btn").trigger("click");
++        await tapAt(0);
+         expect(w.emitted("prev")).toHaveLength(1);
+         expect(w.emitted("next")).toBeUndefined();
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
++        await tapAt(window.innerWidth);
+         expect(w.emitted("next")).toHaveLength(1);
+         expect(w.emitted("prev")).toHaveLength(1);
+     });
+@@ -91,19 +96,21 @@ describe("ContentTab", () => {
+         store.settings.swapLeftRightPostNavButtons = true;
+         const w = mountContentTab(makePost(1));
+ 
+-        await w.find(".hidden-nav-left-btn").trigger("click");
++        await tapAt(0);
+         expect(w.emitted("next")).toHaveLength(1);
+         expect(w.emitted("prev")).toBeUndefined();
+ 
+-        await w.find(".hidden-nav-right-btn").trigger("click");
++        await tapAt(window.innerWidth);
+         expect(w.emitted("prev")).toHaveLength(1);
+     });
+ 
+-    it("does not render the nav buttons when enableClickImageToChange is false", () => {
++    it("does not emit nav when enableClickImageToChange is false", async () => {
+         store.settings.enableClickImageToChange = false;
+         const w = mountContentTab(makePost(1));
+-        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
+-        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
++        await tapAt(0);
++        await tapAt(window.innerWidth);
++        expect(w.emitted("prev")).toBeUndefined();
++        expect(w.emitted("next")).toBeUndefined();
+     });
+ 
+     it("renders a video element for a video post", () => {
+@@ -141,18 +148,18 @@ describe("ContentTab", () => {
+         );
+     });
+ 
+-    it("attaches panzoom to the visible progressive image", () => {
++    it("attaches zoom gestures to the visible progressive image", async () => {
+         store.settings.enablePanZoom = true;
+         store.settings.highResImages = true;
+ 
+         mountContentTab(makePost(1));
++        const { nextTick } = await import("vue");
++        await nextTick();
+ 
+-        const panzoomTarget = createPanZoom.mock.lastCall?.[0] as HTMLElement;
+-        expect(panzoomTarget.classList.contains("progressive-image")).toBe(
+-            true,
+-        );
+-        expect(panzoomTarget.getAttribute("width")).toBe("100");
+-        expect(panzoomTarget.getAttribute("height")).toBe("100");
++        const opts = createZoomGestures.mock.lastCall?.[0] as any;
++        expect(opts.el.classList.contains("progressive-image")).toBe(true);
++        expect(opts.el.getAttribute("width")).toBe("100");
++        expect(opts.el.getAttribute("height")).toBe("100");
+     });
+ 
+     it("shows the low-res image without preloading when high-res images are disabled", () => {
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
 index abd188a..5d7ff59 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
@@ -656,8 +773,101 @@ index abd188a..5d7ff59 100644
 -    right: 0;
 -}
  </style>
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 67b84cb..da8624e 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -76,6 +76,22 @@ function mountView(postIndex: number, pushExtraRoute = true) {
+     return w;
+ }
+ 
++function pointer(
++    el: Element,
++    type: string,
++    clientX: number,
++    clientY: number,
++) {
++    const e = new MouseEvent(type, {
++        bubbles: true,
++        clientX,
++        clientY,
++        button: 0,
++    });
++    Object.assign(e, { pointerType: "mouse", pointerId: 1 });
++    el.dispatchEvent(e);
++}
++
+ function pressKey(key: string) {
+     document.dispatchEvent(
+         new KeyboardEvent("keydown", { key, bubbles: true }),
+@@ -239,7 +255,12 @@ describe("FullscreenView", () => {
+         store.fullscreenPostIndex = 0;
+         const addFav = vi
+             .spyOn(store, "addFavoritePosts")
+-            .mockResolvedValue(undefined);
++            .mockImplementation(async (posts) => {
++                store.settings.favorites = [
++                    ...posts,
++                    ...store.settings.favorites,
++                ];
++            });
+         mountView(0);
+ 
+         pressKey("f");
+@@ -266,7 +287,12 @@ describe("FullscreenView", () => {
+         store.fullscreenPostIndex = 0;
+         const addFav = vi
+             .spyOn(store, "addFavoritePosts")
+-            .mockResolvedValue(undefined);
++            .mockImplementation(async (posts) => {
++                store.settings.favorites = [
++                    ...posts,
++                    ...store.settings.favorites,
++                ];
++            });
+         const wrapper = mountView(0);
+ 
+         await wrapper.find('button[title="favorite"]').trigger("click");
+@@ -350,7 +376,14 @@ describe("FullscreenView", () => {
+         vi.useFakeTimers();
+         await setupPosts(3);
+         store.fullscreenPostIndex = 0;
+-        vi.spyOn(store, "addFavoritePosts").mockResolvedValue(undefined);
++        vi.spyOn(store, "addFavoritePosts").mockImplementation(
++            async (posts) => {
++                store.settings.favorites = [
++                    ...posts,
++                    ...store.settings.favorites,
++                ];
++            },
++        );
+         const wrapper = mountView(0);
+ 
+         const favBtn = wrapper.find('button[title="favorite"]');
+@@ -371,8 +404,8 @@ describe("FullscreenView", () => {
+         expect(store.fullscreenPostIndex).toBe(0);
+ 
+         const tab = wrapper.find(".tab");
+-        await tab.trigger("mousedown", { clientX: 5, clientY: 5 });
+-        await tab.trigger("mouseup", { clientX: 5, clientY: 5 });
++        pointer(tab.element, "pointerdown", 5, 5);
++        pointer(tab.element, "pointerup", 5, 5);
+         expect(store.fullscreenPostIndex).toBeNull();
+     });
+ 
+@@ -382,8 +415,8 @@ describe("FullscreenView", () => {
+         expect(store.fullscreenPostIndex).toBe(0);
+ 
+         const tab = wrapper.find(".tab");
+-        await tab.trigger("mousedown", { clientX: 0, clientY: 0 });
+-        await tab.trigger("mouseup", { clientX: 0, clientY: 50 });
++        pointer(tab.element, "pointerdown", 0, 0);
++        pointer(tab.element, "pointerup", 0, 50);
+         expect(store.fullscreenPostIndex).toBe(0);
+     });
+ 
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..c06c2c0 100644
+index 3341518..03bd8b7 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -6,18 +6,11 @@ import {
@@ -880,7 +1090,7 @@ index 3341518..c06c2c0 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +224,87 @@ async function showPrevPost() {
+@@ -179,21 +224,89 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -934,13 +1144,15 @@ index 3341518..c06c2c0 100644
 +}
 +
 +async function syncFavorite(id: number, postValue: Post) {
++    let attempted: boolean | null = null;
 +    while (favoriteTargets.value.has(id)) {
 +        const target = favoriteTargets.value.get(id)!;
 +        const current = favPosts.value.some((item) => item.id === id);
-+        if (target === current) {
++        if (target === current || target === attempted) {
 +            favoriteTargets.value.delete(id);
 +            return;
 +        }
++        attempted = target;
 +
 +        try {
 +            if (target) {
@@ -973,7 +1185,7 @@ index 3341518..c06c2c0 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -235,22 +346,24 @@ onUnmounted(() => {
+@@ -235,22 +348,24 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1001,7 +1213,7 @@ index 3341518..c06c2c0 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +375,32 @@ onUnmounted(() => {
+@@ -262,22 +377,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1036,7 +1248,7 @@ index 3341518..c06c2c0 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +408,30 @@ onUnmounted(() => {
+@@ -285,14 +410,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1071,7 +1283,7 @@ index 3341518..c06c2c0 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +439,44 @@ onUnmounted(() => {
+@@ -300,29 +441,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1119,7 +1331,7 @@ index 3341518..c06c2c0 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +487,7 @@ onUnmounted(() => {
+@@ -333,6 +489,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1127,7 +1339,7 @@ index 3341518..c06c2c0 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +504,7 @@ onUnmounted(() => {
+@@ -349,6 +506,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1135,7 +1347,7 @@ index 3341518..c06c2c0 100644
  }
  
  .tab {
-@@ -363,54 +519,75 @@ onUnmounted(() => {
+@@ -363,54 +521,75 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1242,7 +1454,7 @@ index 3341518..c06c2c0 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +601,17 @@ onUnmounted(() => {
+@@ -424,20 +603,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -4016,5 +4228,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.47.3
+2.43.0
 
