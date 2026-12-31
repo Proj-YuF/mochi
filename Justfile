@@ -10,7 +10,7 @@ material_web_pin := "46a045119726ee955824676abef18d1d7f355c4a"
 
 # List available recipes
 default:
-    @just --list
+    @"{{just_executable()}}" --list
 
 # Clone pinned upstreams into dest and apply the patch series
 [private]
@@ -55,12 +55,12 @@ compose dest:
 
 # Compose a tree, print its path, leave it for inspection
 apply:
-    dest="$(mktemp -d)" && just compose "$dest" && echo "apply: tree at $dest"
+    dest="$(mktemp -d)" && "{{just_executable()}}" compose "$dest" && echo "apply: tree at $dest"
 
 # Compose, install dependencies, build the client into ./dist/
 build:
     build_id="$(git rev-parse HEAD)" \
-      && dest="$(mktemp -d)" && just compose "$dest" \
+      && dest="$(mktemp -d)" && "{{just_executable()}}" compose "$dest" \
       && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
       && VITE_MOCHI_BUILD_ID="$build_id" pnpm build \
       && rm -rf "{{justfile_directory()}}/dist" \
@@ -147,7 +147,7 @@ rebase component new_sha:
         git -C "$tree" diff --cached --quiet || \
             git -C "$tree" commit --amend --no-edit
     fi
-    just export-patches "$component" "$tree" "$new_sha"
+    "{{just_executable()}}" export-patches "$component" "$tree" "$new_sha"
     sed -i "s/$old_pin/$new_sha/g" "{{justfile()}}"
     rm -rf "$dest"
     echo "rebase: $component pin moved $old_pin -> $new_sha"
@@ -179,7 +179,7 @@ upstream-check:
 
 # Tip gate: compose, test, build
 verify:
-    dest="$(mktemp -d)" && just compose "$dest" \
+    dest="$(mktemp -d)" && "{{just_executable()}}" compose "$dest" \
       && cd "$dest/booruview/client" && pnpm install --frozen-lockfile \
       && pnpm test && pnpm build
 
@@ -191,4 +191,4 @@ upstream-resume tree component="booruview" target="":
     git -C "{{tree}}" add client/pnpm-lock.yaml
     git -C "{{tree}}" diff --cached --quiet || \
         git -C "{{tree}}" commit --amend --no-edit
-    just --justfile "{{justfile()}}" export-patches "{{component}}" "{{tree}}" "{{target}}"
+    "{{just_executable()}}" --justfile "{{justfile()}}" export-patches "{{component}}" "{{tree}}" "{{target}}"
