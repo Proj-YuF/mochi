@@ -138,6 +138,7 @@ rebase component new_sha:
         echo "rebase: resolve the conflict in $tree, then run" >&2
         echo "rebase:   just export-patches $component $tree" >&2
         echo "rebase: and move the pin by hand. Nothing was changed." >&2
+        printf '%s\n%s %s\n' "$tree" "$component" "$new_sha" > rebase-failed-tree.txt
         exit 1
     fi
     just export-patches "$component" "$tree" "$new_sha"
