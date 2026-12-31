@@ -133,13 +133,19 @@ rebase component new_sha:
         exit 1
     fi
     echo "rebase: applying ${#patches[@]} patch(es)"
-    if ! git -C "$tree" am --keep-non-patch "${patches[@]}"; then
+    if ! git -C "$tree" am --3way --keep-non-patch "${patches[@]}"; then
         echo "rebase: the series does not apply cleanly to $new_sha" >&2
         echo "rebase: resolve the conflict in $tree, then run" >&2
         echo "rebase:   just export-patches $component $tree" >&2
         echo "rebase: and move the pin by hand. Nothing was changed." >&2
         printf '%s\n%s %s\n' "$tree" "$component" "$new_sha" > rebase-failed-tree.txt
         exit 1
+    fi
+    if [ "$component" = booruview ]; then
+        (cd "$tree/client" && pnpm install --lockfile-only)
+        git -C "$tree" add client/pnpm-lock.yaml
+        git -C "$tree" diff --cached --quiet || \
+            git -C "$tree" commit --amend --no-edit
     fi
     just export-patches "$component" "$tree" "$new_sha"
     sed -i "s/$old_pin/$new_sha/g" "{{justfile()}}"
