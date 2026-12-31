@@ -1,4 +1,4 @@
-From 650ae5df74d59a0b5997750966b1f6cf09a47679 Mon Sep 17 00:00:00 2001
+From f504b7960d9867a1bc4d05209636efcbaa5a00b2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -1480,20 +1480,20 @@ index 3341518..03bd8b7 100644
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index e91526a..d3a54cc 100644
+index 59d32c5..3caaab1 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
 @@ -2,7 +2,6 @@
- import { type CSSProperties, computed, ref, watchEffect } from "vue";
+ import { type CSSProperties, computed, ref, watch } from "vue";
  import { useDownloadURL } from "@/composable";
  import store from "@/store";
 -import IconDownload from "~icons/bi/download";
  import TagList from "../TagList.vue";
  import ViewSourceButton from "./ViewSourceButton.vue";
  
-@@ -17,32 +16,30 @@ watchEffect(() => {
-     });
- });
+@@ -25,32 +24,30 @@ watch(
+     { immediate: true },
+ );
  
 -// Add padding if the menu would cover part of the container
 +// Keep scroll targets clear of the overlaid toolbar without shrinking content.
@@ -1538,7 +1538,7 @@ index e91526a..d3a54cc 100644
  
  const styledTags = computed(() =>
      tags.value.map((t) => {
-@@ -55,9 +52,7 @@ const styledTags = computed(() =>
+@@ -63,9 +60,7 @@ const styledTags = computed(() =>
              ret.style = "checkmark";
          } else if (store.query.isExcluded(t.name)) {
              ret.style = "strikethrough";
@@ -1549,7 +1549,7 @@ index e91526a..d3a54cc 100644
              ret.style = "blacklist";
          }
  
-@@ -72,7 +67,10 @@ const styledTags = computed(() =>
+@@ -80,7 +75,10 @@ const styledTags = computed(() =>
              <ViewSourceButton :post="post" />
              <a :href="downloadUrl">
                  <button class="btn-primary btn-rounded download-btn">
