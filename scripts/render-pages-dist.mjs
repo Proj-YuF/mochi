@@ -91,5 +91,11 @@ writeFileSync(join(out, "_headers"), `/*
 
 /mochi-version.json
   Cache-Control: no-store
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/theme/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 `);
 console.log("render-pages-dist: dist/ -> pages-dist/ (index.html rendered)");

@@ -1,4 +1,4 @@
-From 18e28262b67bb71a17beba19fdbddc5260b0d2ee Mon Sep 17 00:00:00 2001
+From 8383bd4dc824713b3c8e5649873d7a6447c4de23 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -8,12 +8,12 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 Assisted-By: Meta
 ---
  client/index.html                             |  4 +-
- .../sidebar/footer/ThemeSettings.vue          | 21 +++++-
+ .../sidebar/footer/ThemeSettings.vue          | 28 ++++++--
  client/src/theme/store.ts                     | 64 ++++++++++++++++++-
  client/tools/generate-css.ts                  | 24 +++++++
  client/tools/theme-css-plugin.ts              | 40 ++++++++++--
  client/vite.config.ts                         | 10 ++-
- 6 files changed, 147 insertions(+), 16 deletions(-)
+ 6 files changed, 150 insertions(+), 20 deletions(-)
 
 diff --git a/client/index.html b/client/index.html
 index 3f61d21..091329a 100644
@@ -33,7 +33,7 @@ index 3f61d21..091329a 100644
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index ca788dd..e9bcf07 100644
+index ca788dd..721b5fb 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
 @@ -21,6 +21,7 @@ import {
@@ -85,6 +85,17 @@ index ca788dd..e9bcf07 100644
          selectCustom(
              schemes.customVarsForHue(
                  freeformHue.value,
+@@ -233,8 +243,8 @@ async function onCustomClick() {
+     await centreSelectedSeedOption();
+ }
+ 
+-// Row scrolling. The row rests at its start, as in ThemePicker, and
+-// never scrolls on mount. It scrolls to centre an option only when
++// Row scrolling. The row centres the selected option on mount and
++// when the user picks one, and after a freeform hue is confirmed it
+ // the user picks one, and after a freeform hue is confirmed it
+ // scrolls only far enough to bring the selected option fully into
+ // view. On fine pointers the row is a wrapping grid instead (see
 @@ -377,6 +387,7 @@ let snapshot: {
  } | null = null;
  
@@ -110,7 +121,17 @@ index ca788dd..e9bcf07 100644
      const vars = schemes.customVarsForHue(
          hue.value,
          selection.value.style,
-@@ -506,6 +518,8 @@ onUnmounted(() => {
+@@ -488,8 +500,7 @@ onMounted(() => {
+     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+     darkQuery?.addEventListener("change", onSystemDarkChange);
+ 
+-    // No scrolling on mount: the preset row rests at its start,
+-    // wherever the selected option sits.
++    void centreSelectedSeedOption();
+ });
+ 
+ onUnmounted(() => {
+@@ -506,6 +517,8 @@ onUnmounted(() => {
                  size="sm"
                  aria-label="Freeform colour picker"
                  @click="openFreeform"
@@ -119,7 +140,7 @@ index ca788dd..e9bcf07 100644
              >
                  <md-gb-icon class="icon-filled" aria-hidden="true"
                      >palette</md-gb-icon
-@@ -579,6 +593,7 @@ onUnmounted(() => {
+@@ -579,6 +592,7 @@ onUnmounted(() => {
                          @focus="focusedSeed = preset.slug"
                          :aria-label="preset.name"
                          @click="onPresetClick(preset)"
