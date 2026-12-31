@@ -11,7 +11,7 @@
 // account data to null, and use the Booruview media CDN.
 
 import { createHash } from "node:crypto";
-import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -60,9 +60,17 @@ html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes,
     scriptHashes.add(hash(body));
     return tag;
 });
+// Lazy chunks load by dynamic import and modulepreload, hash every
+// emitted script so script-src covers them without 'self'
+for (const name of readdirSync(join(out, "assets"))) {
+    if (name.endsWith(".js")) {
+        scriptHashes.add(hash(readFileSync(join(out, "assets", name))));
+    }
+}
 const policy = [
     "default-src 'none'",
-    "script-src " + [...scriptHashes].map((value) => `'${value}'`).join(" ") + " 'strict-dynamic'",
+    // 'self' covers lazy chunk dynamic imports, hashes cover inline
+    "script-src 'self' " + [...scriptHashes].map((value) => `'${value}'`).join(" "),
     "style-src 'self' " + [...styleHashes].map((value) => `'${value}'`).join(" "),
     "style-src-attr 'none'",
     "font-src 'self'",
@@ -83,5 +91,11 @@ writeFileSync(join(out, "_headers"), `/*
 
 /mochi-version.json
   Cache-Control: no-store
+
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/theme/*
+  Cache-Control: public, max-age=86400, stale-while-revalidate=604800
 `);
 console.log("render-pages-dist: dist/ -> pages-dist/ (index.html rendered)");

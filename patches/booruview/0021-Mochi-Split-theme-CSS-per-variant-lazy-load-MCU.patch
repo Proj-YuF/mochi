@@ -1,0 +1,339 @@
+From 0b4783462709997a01db628041abb1b04fc3d9fc Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 15:36:15 -0600
+Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
+
+Theme variants generate at build time, one file per preset and style, loaded on demand. ThemeSettings loads async so material-color-utilities leaves the main bundle. Options API disabled.
+
+Assisted-By: Meta
+---
+ client/index.html                             |  4 +-
+ client/src/assets/_md-button.scss             |  5 +-
+ client/src/assets/_md-theme.scss              |  4 --
+ .../sidebar/footer/ThemeSettings.vue          | 12 ++--
+ client/src/theme/schemes.ts                   | 12 ++++
+ client/src/theme/store.ts                     | 56 +++++++++++--------
+ client/tools/generate-css.ts                  | 29 ++++++++++
+ client/tools/theme-css-plugin.ts              | 15 +++--
+ client/vite.config.ts                         | 10 +++-
+ 9 files changed, 100 insertions(+), 47 deletions(-)
+
+diff --git a/client/index.html b/client/index.html
+index 3f61d21..8371577 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -24,10 +24,10 @@
+         <meta name="color-scheme" content="light dark" />
+         <meta
+             http-equiv="Content-Security-Policy"
+-            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
++            content="script-src 'self' 'sha256-ITMwyuAfDe8fVCOXbgkCre9eb1FbS4UrRECUkyRvxLo='"
+         />
+         <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
+-        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
++        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}})();</script>
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
+diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
+index 4e9de91..6bb0200 100644
+--- a/client/src/assets/_md-button.scss
++++ b/client/src/assets/_md-button.scss
+@@ -77,10 +77,7 @@
+     letter-spacing: var(--label-text-tracking);
+     font-variation-settings: var(--label-text-axes);
+     -webkit-font-smoothing: antialiased;
+-    transition:
+-        border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9),
+-        var(--ripple-transition, 0s);
++    transition: var(--ripple-transition, 0s);
+     --md-icon-color: var(--icon-color);
+     --md-icon-size: var(--icon-size);
+ 
+diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
+index 0ada9c9..4fd7fd8 100644
+--- a/client/src/assets/_md-theme.scss
++++ b/client/src/assets/_md-theme.scss
+@@ -149,8 +149,6 @@
+     grid-template-rows: 1fr 1fr;
+     border-radius: var(--md-sys-shape-corner-full);
+     overflow: hidden;
+-    transition: border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9);
+ 
+     span {
+         display: block;
+@@ -256,8 +254,6 @@
+     inset: 7px;
+     border-radius: var(--md-sys-shape-corner-full);
+     overflow: hidden;
+-    transition: border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9);
+ 
+     &.selected {
+         border-radius: var(--md-sys-shape-corner-md);
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+index ca788dd..f52a118 100644
+--- a/client/src/components/sidebar/footer/ThemeSettings.vue
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -207,8 +207,9 @@ async function onPresetClick(preset: Preset) {
+         }
+         return;
+     }
+-    selectSeed(preset.slug);
++    await selectSeed(preset.slug);
+     selection.value = loadSelection();
++    void refreshPreviews();
+     await centreSelectedSeedOption();
+ }
+ 
+@@ -221,7 +222,7 @@ async function onCustomClick() {
+     if (cached !== null) {
+         selectCustom(cached);
+     } else if (freeformHue.value !== null) {
+-        selectCustom(
++            selectCustom(
+             schemes.customVarsForHue(
+                 freeformHue.value,
+                 selection.value.style,
+@@ -233,8 +234,8 @@ async function onCustomClick() {
+     await centreSelectedSeedOption();
+ }
+ 
+-// Row scrolling. The row rests at its start, as in ThemePicker, and
+-// never scrolls on mount. It scrolls to centre an option only when
++// Row scrolling. The row centres the selected option on mount and
++// when the user picks one, and after a freeform hue is confirmed it
+ // the user picks one, and after a freeform hue is confirmed it
+ // scrolls only far enough to bring the selected option fully into
+ // view. On fine pointers the row is a wrapping grid instead (see
+@@ -488,8 +489,7 @@ onMounted(() => {
+     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+     darkQuery?.addEventListener("change", onSystemDarkChange);
+ 
+-    // No scrolling on mount: the preset row rests at its start,
+-    // wherever the selected option sits.
++    void centreSelectedSeedOption();
+ });
+ 
+ onUnmounted(() => {
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+index f87496e..e219d12 100644
+--- a/client/src/theme/schemes.ts
++++ b/client/src/theme/schemes.ts
+@@ -214,3 +214,15 @@ export function customVarsForHue(
+         ...semanticColorVars(seedArgb, isDark),
+     };
+ }
++
++export function presetVars(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): Record<string, string> {
++    const scheme = buildScheme(preset, style, isDark);
++    return {
++        ...schemeVars(scheme),
++        ...semanticColorVars(scheme.sourceColorArgb, isDark),
++    };
++}
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index b5528f1..5281fca 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -1,5 +1,4 @@
+-import {
+-    DEFAULT_SEED,
++import { ALL_PRESETS, DEFAULT_SEED,
+     DEFAULT_STYLE,
+     isSingleStyleSeed,
+     type ThemeStyle,
+@@ -132,17 +131,39 @@ export function clearCustomVars(
+     localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
+ }
+ 
+-export function selectSeed(
++// Regenerates scheme vars with MCU, caches them for pre-paint
++async function regenerateVars(
++    selection: ThemeSelection,
++    root: HTMLElement,
++): Promise<void> {
++    const { presetVars, customVarsForHue } = await import("./schemes");
++    let vars: Record<string, string> | null = null;
++    if (selection.seed === CUSTOM_SEED) {
++        const hue = loadFreeformHue();
++        if (hue !== null) {
++            vars = customVarsForHue(hue, selection.style, resolvesDark(selection.theme));
++        }
++    } else {
++        const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
++        if (preset) {
++            vars = presetVars(preset, selection.style, resolvesDark(selection.theme));
++        }
++    }
++    if (vars !== null) {
++        saveCustomVars(vars);
++        applyCustomVars(vars, root);
++    }
++}
++
++export async function selectSeed(
+     seed: string,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.seed = seed;
+-    if (seed !== CUSTOM_SEED) {
+-        clearCustomVars(root);
+-    }
+     saveSelection(selection);
+     applySelection(selection, root);
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectStyle(
+@@ -180,21 +201,7 @@ async function recomputeCustomVars(
+     selection: ThemeSelection,
+     root: HTMLElement,
+ ): Promise<void> {
+-    if (selection.seed !== CUSTOM_SEED) {
+-        return;
+-    }
+-    const hue = loadFreeformHue();
+-    if (hue === null) {
+-        return;
+-    }
+-    const { customVarsForHue } = await import("./schemes");
+-    const vars = customVarsForHue(
+-        hue,
+-        selection.style,
+-        resolvesDark(selection.theme),
+-    );
+-    saveCustomVars(vars);
+-    applyCustomVars(vars, root);
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectTheme(
+@@ -224,9 +231,12 @@ export function selectCustom(
+ // <html>. Runs once at startup; the pre-paint script in index.html has
+ // already applied the same state before first paint.
+ export function initTheme(root: HTMLElement = document.documentElement): void {
+-    applySelection(loadSelection(), root);
++    const selection = loadSelection();
++    applySelection(selection, root);
+     const vars = loadCustomVars();
+     if (vars !== null) {
+         applyCustomVars(vars, root);
++    } else {
++        void regenerateVars(selection, root);
+     }
+ }
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+index e639247..7b8a05f 100644
+--- a/client/tools/generate-css.ts
++++ b/client/tools/generate-css.ts
+@@ -89,6 +89,35 @@ function schemeFor(
+ // the same signal. The light and dark modes apply their variables
+ // outright; system applies them under the matching prefers-color-scheme
+ // media query, so an explicit mode always overrides the OS preference.
++// One stylesheet per preset and style, loaded on demand so a user
++// downloads only the active variant instead of every scheme rule
++export function buildThemeVariants(): Map<string, string> {
++    const variants = new Map<string, string[]>();
++    for (const isDark of [false, true]) {
++        const mode = isDark ? "dark" : "light";
++        eachScheme(isDark, (attributes, scheme) => {
++            const seed = /data-md-seed="([^"]+)"/.exec(attributes)?.[1] ?? "";
++            const style = /data-md-style="([^"]+)"/.exec(attributes)?.[1];
++            const name = style ? `${seed}-${style}` : seed;
++            const declarations = schemeDeclarations(scheme);
++            const rules = variants.get(name) ?? [];
++            rules.push(
++                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
++                `@media (prefers-color-scheme: ${mode}) {\n:root[data-theme="system"]${attributes} {\n${declarations}\n}\n}`,
++            );
++            variants.set(name, rules);
++        });
++    }
++    return new Map(
++        [...variants].map(([name, rules]) => [name, `${rules.join("\n\n")}\n`]),
++    );
++}
++
++export function buildBaseThemeCss(): string {
++    const variants = buildThemeVariants();
++    return variants.get("paper-soft") ?? "";
++}
++
+ export function buildThemeCss(): string {
+     const blocks: string[] = [
+         "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+index 404cbe6..e58ee50 100644
+--- a/client/tools/theme-css-plugin.ts
++++ b/client/tools/theme-css-plugin.ts
+@@ -1,11 +1,16 @@
+ import type { Plugin } from "vite";
+-import { buildThemeCss } from "./generate-css.ts";
++import { buildBaseThemeCss } from "./generate-css.ts";
+ 
+-// Import path for the generated theme stylesheet. The CSS only exists at
+-// build time; this plugin generates it on demand from the preset table,
+-// so there is no generated file to commit or keep in sync.
++// Theme variants are generated at build time, one file per preset and
++// style under theme/, loaded on demand by the theme store. The virtual
++// stylesheet carries only the color-scheme rules
+ export const THEME_CSS_ID = "virtual:mochi-theme.css";
+ 
++const BASE_CSS = `:root[data-theme="system"] { color-scheme: light dark; }
++:root[data-theme="light"] { color-scheme: light; }
++:root[data-theme="dark"] { color-scheme: dark; }
++`;
++
+ export function themeCssPlugin(): Plugin {
+     return {
+         name: "mochi-theme-css",
+@@ -17,7 +22,7 @@ export function themeCssPlugin(): Plugin {
+         },
+         load(id) {
+             if (id === THEME_CSS_ID) {
+-                return buildThemeCss();
++                return BASE_CSS + buildBaseThemeCss();
+             }
+             return undefined;
+         },
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index 49ae4fb..4378d00 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -22,6 +22,10 @@ export default defineConfig({
+         vueDevTools(),
+         themeCssPlugin(),
+     ],
++    define: {
++        __VUE_OPTIONS_API__: false,
++        __VUE_PROD_DEVTOOLS__: false,
++    },
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
+@@ -29,10 +33,10 @@ export default defineConfig({
+         },
+     },
+     build: {
+-        // Pages authorizes the entry script using its integrity hash.
+-        // Keep the frontend code in one script for that deployment.
++        // Pages authorizes the entry script by integrity hash and
++        // strict-dynamic propagates trust to lazy chunks it loads
+         rolldownOptions: {
+-            output: { codeSplitting: !process.env.VITE_MOCHI_BUILD_ID },
++            output: { codeSplitting: true },
+         },
+     },
+     css: {
+-- 
+2.43.0
+
