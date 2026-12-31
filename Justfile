@@ -4,7 +4,7 @@
 set shell := ["bash", "-euo", "pipefail", "-c"]
 
 booruview_url := "https://codeberg.org/jessienyan/booruview.git"
-booruview_pin := "a7c0163c2a3d736d854ba23dab41ec402544fc48"
+booruview_pin := "dabf6606b50488476fbedce6a86dce4c49ec6ace"
 material_web_url := "https://github.com/material-components/material-web.git"
 material_web_pin := "46a045119726ee955824676abef18d1d7f355c4a"
 
@@ -191,4 +191,4 @@ upstream-resume tree component="booruview" target="":
     git -C "{{tree}}" add client/pnpm-lock.yaml
     git -C "{{tree}}" diff --cached --quiet || \
         git -C "{{tree}}" commit --amend --no-edit
-    just export-patches "{{component}}" "{{tree}}" "{{target}}"
+    just --justfile "{{justfile()}}" export-patches "{{component}}" "{{tree}}" "{{target}}"
