@@ -33,12 +33,10 @@ jobs:
           version: 11.18.0
 
       - name: Install just
-        run: |
-          curl -fsSL -o /tmp/just.tar.gz \
-            https://github.com/casey/just/releases/download/1.59.0/just-1.59.0-x86_64-unknown-linux-musl.tar.gz
-          echo "409044617b6f06517c1035e55ca38c8c856ff8b650e41bc2aa1ef82d5903a23e  /tmp/just.tar.gz" | sha256sum -c -
-          sudo tar -xzf /tmp/just.tar.gz -C /usr/local/bin just
-          just --version
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2.91.15
+        with:
+          tool: just
+          fallback: none
 
       # commiter identity for git am
       - name: Configure git identity for the build tree

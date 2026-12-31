@@ -1,0 +1,86 @@
+name: Upstream rebase
+
+on:
+  schedule:
+    - cron: "17 11 * * *"
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Pin target override, blank for upstream HEAD"
+        required: false
+
+permissions: {}
+
+concurrency: upstream-rebase
+
+jobs:
+  rebase:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - name: Checkout staging
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: staging
+
+      - name: Set up Node.js
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+
+      - name: Set up pnpm
+        uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
+        with:
+          version: 11.18.0
+
+      - name: Install just
+        uses: taiki-e/install-action@3e258e9f8bebcb4a8b78db183a4c155b8469827b # v2.91.15
+        with:
+          tool: just
+          fallback: none
+
+      # git am in rebase needs a committer identity, the runner has none
+      - name: Configure git identity
+        run: |
+          git config --global user.name "github-actions[bot]"
+          git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+      - name: Check drift
+        id: check
+        run: |
+          set +e
+          just upstream-check > drift.txt
+          code=$?
+          set -e
+          echo "code=$code" >> "$GITHUB_OUTPUT"
+          cat drift.txt
+
+      - name: Rebase drifted components
+        if: steps.check.outputs.code == '3' || inputs.target != ''
+        env:
+          TARGET: ${{ inputs.target }}
+        run: |
+          git switch -C rebase
+          while read -r component pin head state; do
+            [ "$state" = drift ] || continue
+            target="${TARGET:-$head}"
+            just rebase "$component" "$target"
+            git add "patches/$component" || true
+            git diff --cached --quiet || \
+              git commit -m "Rebase $component patches onto ${target:0:8}"
+            git add Justfile
+            git diff --cached --quiet || \
+              git commit -m "Move $component pin to ${target:0:8}"
+          done < drift.txt
+          git push --force origin rebase
+
+      - name: Open PR and arm auto-merge
+        if: steps.check.outputs.code == '3' || inputs.target != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr create --base staging --head rebase \
+            --title "Rebase $(date +%F)" --body-file drift.txt || true
+          gh pr merge rebase --auto --squash
