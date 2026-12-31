@@ -1,4 +1,4 @@
-From c6042852a7dab6f45c4fcc200d27dc9eddc11729 Mon Sep 17 00:00:00 2001
+From 7f58ffb43084fa622c1b6c3beb91d2045d7560ee Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -8,12 +8,12 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 Assisted-By: Meta
 ---
  client/index.html                             |  4 +-
- .../components/sidebar/footer/SettingsTab.vue |  7 +++-
+ .../components/sidebar/footer/SettingsTab.vue | 11 ++++-
  client/src/theme/store.ts                     | 28 +++++++++++++
  client/tools/generate-css.ts                  | 24 +++++++++++
  client/tools/theme-css-plugin.ts              | 40 ++++++++++++++++---
  client/vite.config.ts                         | 10 +++--
- 6 files changed, 101 insertions(+), 12 deletions(-)
+ 6 files changed, 105 insertions(+), 12 deletions(-)
 
 diff --git a/client/index.html b/client/index.html
 index 3f61d21..091329a 100644
@@ -33,10 +33,10 @@ index 3f61d21..091329a 100644
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index 8823360..a5ca9c3 100644
+index 8823360..71ad627 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
 +++ b/client/src/components/sidebar/footer/SettingsTab.vue
-@@ -1,11 +1,14 @@
+@@ -1,11 +1,18 @@
  <script setup lang="ts">
 -import { ref, useTemplateRef, watch } from "vue";
 +import { defineAsyncComponent, ref, useTemplateRef, watch } from "vue";
@@ -47,9 +47,13 @@ index 8823360..a5ca9c3 100644
  import Blacklist from "./Blacklist.vue";
 -import ThemeSettings from "./ThemeSettings.vue";
 +// Lazy: pulls material-color-utilities, only needed in settings
-+const ThemeSettings = defineAsyncComponent(
-+    () => import("./ThemeSettings.vue"),
-+);
++const ThemeSettings = defineAsyncComponent({
++    loader: () => import("./ThemeSettings.vue"),
++    errorComponent: {
++        template: "<p>theme settings failed to load</p>",
++    },
++    timeout: 10000,
++});
  
  const columnSizingOptions: Record<ColumnSizing, string> = {
      dynamic: "dynamic",
