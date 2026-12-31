@@ -11,7 +11,7 @@
 // account data to null, and use the Booruview media CDN.
 
 import { createHash } from "node:crypto";
-import { cpSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -60,6 +60,13 @@ html = html.replace(/<script\b([^>]*)>([\s\S]*?)<\/script>/gi, (tag, attributes,
     scriptHashes.add(hash(body));
     return tag;
 });
+// Lazy chunks load by dynamic import and modulepreload, hash every
+// emitted script so script-src covers them without 'self'
+for (const name of readdirSync(join(out, "assets"))) {
+    if (name.endsWith(".js")) {
+        scriptHashes.add(hash(readFileSync(join(out, "assets", name))));
+    }
+}
 const policy = [
     "default-src 'none'",
     "script-src " + [...scriptHashes].map((value) => `'${value}'`).join(" ") + " 'strict-dynamic'",
