@@ -1,4 +1,4 @@
-From 5241e5d83d06fe43a620bd2a9a886d667cc87295 Mon Sep 17 00:00:00 2001
+From dbda2f604825221b5d6f46fefdbdd8007c738bc8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Split theme CSS per variant, lazy-load MCU
@@ -8,12 +8,12 @@ Theme variants generate at build time, one file per preset and style, loaded on 
 Assisted-By: Meta
 ---
  client/index.html                             |  4 +-
- .../components/sidebar/footer/SettingsTab.vue | 16 ++++++--
+ .../sidebar/footer/ThemeSettings.vue          | 17 +++++++-
  client/src/theme/store.ts                     | 28 +++++++++++++
  client/tools/generate-css.ts                  | 24 +++++++++++
  client/tools/theme-css-plugin.ts              | 40 ++++++++++++++++---
  client/vite.config.ts                         | 10 +++--
- 6 files changed, 109 insertions(+), 13 deletions(-)
+ 6 files changed, 111 insertions(+), 12 deletions(-)
 
 diff --git a/client/index.html b/client/index.html
 index 3f61d21..091329a 100644
@@ -32,43 +32,76 @@ index 3f61d21..091329a 100644
          <meta property="og:image" content="/favicon-64.png" />
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
-diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index 8823360..b8a71e7 100644
---- a/client/src/components/sidebar/footer/SettingsTab.vue
-+++ b/client/src/components/sidebar/footer/SettingsTab.vue
-@@ -1,11 +1,20 @@
- <script setup lang="ts">
--import { ref, useTemplateRef, watch } from "vue";
-+import { onMounted, ref, shallowRef, useTemplateRef, watch, type Component } from "vue";
- import store, {
-     type ColumnSizing,
-     type FullscreenViewMenuAnchorPoint,
- } from "@/store";
- import Blacklist from "./Blacklist.vue";
--import ThemeSettings from "./ThemeSettings.vue";
-+// Lazy: pulls material-color-utilities, only needed in settings
-+const ThemeSettings = shallowRef<Component | null>(null);
-+const themeLoadError = ref("");
-+onMounted(async () => {
-+    try {
-+        ThemeSettings.value = (await import("./ThemeSettings.vue")).default;
-+    } catch (e) {
-+        themeLoadError.value = e instanceof Error ? e.message : String(e);
-+    }
-+});
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+index ca788dd..bc81f54 100644
+--- a/client/src/components/sidebar/footer/ThemeSettings.vue
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -41,7 +41,14 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
+ import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/components/slider/md-gb-slider";
+-import * as schemes from "@/theme/schemes";
++// material-color-utilities loads on demand for previews and the
++// freeform picker, the base picker renders without it
++type Schemes = typeof import("@/theme/schemes");
++let schemesPromise: Promise<Schemes> | null = null;
++function loadSchemes(): Promise<Schemes> {
++    schemesPromise ??= import("@/theme/schemes");
++    return schemesPromise;
++}
  
- const columnSizingOptions: Record<ColumnSizing, string> = {
-     dynamic: "dynamic",
-@@ -268,7 +277,8 @@ function importData() {
-         <h2>theme</h2>
+ // The slice of the md-dialog element API this component uses.
+ interface MdDialogElement extends HTMLElement {
+@@ -105,6 +112,7 @@ const showCustomOption = computed(
+ );
  
-         <div class="settings-group">
--            <ThemeSettings class="settings-item" />
-+            <component :is="ThemeSettings" v-if="ThemeSettings" class="settings-item" />
-+            <p v-else-if="themeLoadError">theme settings failed: {{ themeLoadError }}</p>
-         </div>
+ async function refreshPreviews() {
++    const schemes = await loadSchemes();
+     const style = selection.value.style;
+     const dark = effectiveDark.value;
  
-         <h2>app</h2>
+@@ -221,6 +229,7 @@ async function onCustomClick() {
+     if (cached !== null) {
+         selectCustom(cached);
+     } else if (freeformHue.value !== null) {
++        const schemes = await loadSchemes();
+         selectCustom(
+             schemes.customVarsForHue(
+                 freeformHue.value,
+@@ -377,6 +386,7 @@ let snapshot: {
+ } | null = null;
+ 
+ async function openFreeform() {
++    const schemes = await loadSchemes();
+     snapshot = {
+         selection: loadSelection(),
+         customVars: loadCustomVars(),
+@@ -405,7 +415,7 @@ async function openFreeform() {
+ }
+ 
+ function applyPreview() {
+-    void Promise.resolve(schemes).then((schemes) => {
++    void loadSchemes().then((schemes) => {
+         applyCustomVars(
+             schemes.customVarsForHue(
+                 hue.value,
+@@ -422,6 +432,7 @@ function onHueInput(e: Event) {
+ }
+ 
+ async function onConfirmFreeform() {
++    const schemes = await loadSchemes();
+     const vars = schemes.customVarsForHue(
+         hue.value,
+         selection.value.style,
+@@ -506,6 +517,8 @@ onUnmounted(() => {
+                 size="sm"
+                 aria-label="Freeform colour picker"
+                 @click="openFreeform"
++                @pointerenter="loadSchemes"
++                @pointerdown="loadSchemes"
+             >
+                 <md-gb-icon class="icon-filled" aria-hidden="true"
+                     >palette</md-gb-icon
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
 index b5528f1..703f6f8 100644
 --- a/client/src/theme/store.ts
