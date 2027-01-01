@@ -67,6 +67,12 @@ Rules for anyone, human or agent, working in this repository.
 - Clean replay, green gate, zero resolutions:
   auto-merge squash. Agent-resolved conflicts or
   folded fixes: PR for review, judgement in PR body
+- Each daily attempt gets a dated branch,
+  `rebase-YYYY-MM-DD`. A red day retries fresh the
+  next day; once the new attempt succeeds, the
+  superseded PR closes and its branch is deleted.
+  A rebase PR with human commits is never
+  superseded or deleted by the workflow
 - Agents use the rebase pipeline skill for any pin
   bump, rebase, patch replay, or patch export
 
