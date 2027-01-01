@@ -1,4 +1,4 @@
-From 003f9fd254f87569b26b01bdf04ab0259a206b29 Mon Sep 17 00:00:00 2001
+From b2bc357a20e673786451ff66252c709a34ae2d03 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -17,13 +17,13 @@ menu button and Escape call the same settle function.
 Assisted-By: Meta
 ---
  client/src/components/sidebar/Sidebar.test.ts | 136 ++++++
- client/src/components/sidebar/Sidebar.vue     | 427 ++++++++++++++----
+ client/src/components/sidebar/Sidebar.vue     | 429 ++++++++++++++----
  .../components/sidebar/footer/SettingsTab.vue |  16 -
  .../sidebar/footer/SidebarFooter.vue          | 298 +++++++++---
  .../components/sidebar/main/SidebarMain.vue   | 149 ++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 7 files changed, 919 insertions(+), 180 deletions(-)
+ 7 files changed, 918 insertions(+), 183 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
@@ -171,7 +171,7 @@ index 0000000..3dc5c23
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..d0e5d30 100644
+index 3a9be0f..d97c212 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
 @@ -1,101 +1,336 @@
@@ -352,10 +352,7 @@ index 3a9be0f..d0e5d30 100644
 +                    aria-label="View search results"
 +                    title="View search results"
 +                    @click="goSearch"
-                 >
--                    <IconHeart class="bi" />
--                </button>
--            </RouterLink>
++                >
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
 +                        >search</md-gb-icon
 +                    >
@@ -368,7 +365,10 @@ index 3a9be0f..d0e5d30 100644
 +                    aria-label="View favorites"
 +                    title="View favorites"
 +                    @click="goFavorites"
-+                >
+                 >
+-                    <IconHeart class="bi" />
+-                </button>
+-            </RouterLink>
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
 +                        >favorite</md-gb-icon
 +                    >
@@ -561,7 +561,7 @@ index 3a9be0f..d0e5d30 100644
          }
      }
  }
-@@ -103,58 +338,96 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +338,92 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -577,17 +577,8 @@ index 3a9be0f..d0e5d30 100644
      align-items: center;
 -    padding-right: 10px;
  
-     .sidebar-open & {
-         width: 100%;
-     }
- 
--    .router-link-active {
--        .btn-sidebar {
--            color: $color-primary-light;
--            filter: drop-shadow(
--                0 0 5px transparentize($color-primary-light, 0.6)
--            );
--        }
+-    .sidebar-open & {
+-        width: 100%;
 +    @media (max-width: $mobile-width) {
 +        position: fixed;
 +        top: 0;
@@ -598,23 +589,17 @@ index 3a9be0f..d0e5d30 100644
 +        box-shadow: none;
 +        touch-action: pan-y;
      }
- }
++}
  
--.btn-sidebar {
--    background: none;
--    border: none;
--    cursor: pointer;
--    font-size: 0;
--    width: 60px;
--    height: 60px;
--    color: $color-primary-lighter;
+-    .router-link-active {
+-        .btn-sidebar {
+-            color: $color-primary-light;
+-            filter: drop-shadow(
+-                0 0 5px transparentize($color-primary-light, 0.6)
+-            );
 +.topbar-bg {
 +    display: none;
- 
--    .bi {
--        width: 100%;
--        height: 100%;
--        vertical-align: baseline;
++
 +    @media (max-width: $mobile-width) {
 +        display: block;
 +        position: absolute;
@@ -632,13 +617,23 @@ index 3a9be0f..d0e5d30 100644
 +
 +        .closed & {
 +            scale: 1 1;
-+        }
+         }
      }
  }
  
--.btn-toggle {
--    padding: 6px;
--}
+-.btn-sidebar {
+-    background: none;
+-    border: none;
+-    cursor: pointer;
+-    font-size: 0;
+-    width: 60px;
+-    height: 60px;
+-    color: $color-primary-lighter;
+-
+-    .bi {
+-        width: 100%;
+-        height: 100%;
+-        vertical-align: baseline;
 +.nav-button-group {
 +    @media (max-width: $mobile-width) {
 +        translate: 0 0;
@@ -646,8 +641,12 @@ index 3a9be0f..d0e5d30 100644
 +        .closed & {
 +            translate: var(--nav-closed-x, 0px) 0;
 +        }
-+    }
-+
+     }
+-}
+ 
+-.btn-toggle {
+-    padding: 6px;
+-}
 +    md-gb-button::part(btn) {
 +        --container-color: var(--md-sys-color-surface);
 +        --icon-color: var(--md-sys-color-on-surface-variant);
