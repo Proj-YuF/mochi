@@ -1,4 +1,4 @@
-From 31448a6f074b9e83480e705dabb74eebb0960617 Mon Sep 17 00:00:00 2001
+From c66eb55b30373beef344d1f046616ed86f2324ed Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -13,14 +13,14 @@ fold:shell
 Assisted-By: Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
- client/src/App.vue                          | 124 +++++++++++---------
+ client/src/App.vue                          | 127 +++++++++++---------
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 123 ++++++++++++++++++-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   1 +
- 8 files changed, 254 insertions(+), 127 deletions(-)
+ 8 files changed, 257 insertions(+), 127 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -60,7 +60,7 @@ index bc94a66..29c8e4d 100644
  
    vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 2d16aa0..d1c5a85 100644
+index 2d16aa0..c3a7c68 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -208,7 +208,7 @@ index 2d16aa0..d1c5a85 100644
  }
  
  .app {
-@@ -149,21 +157,25 @@ onUnmounted(() =>
+@@ -149,21 +157,28 @@ onUnmounted(() =>
      flex-direction: row;
      flex: 1;
      min-height: 0;
@@ -224,6 +224,9 @@ index 2d16aa0..d1c5a85 100644
      flex: 1;
      min-height: 0;
      overflow-y: auto;
++    // Vertical scroll stays native; horizontal swipes reach the
++    // sidebar drawer recognizer instead of browser pan takeover
++    touch-action: pan-y;
 +    // End clearance so the last row can scroll clear of the
 +    // gesture bar the shell now bleeds under.
 +    padding-bottom: env(safe-area-inset-bottom, 0px);

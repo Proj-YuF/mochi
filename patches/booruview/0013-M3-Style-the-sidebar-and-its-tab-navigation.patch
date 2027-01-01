@@ -1,4 +1,4 @@
-From 58a8b9d34456b87ee823512a7e8897ecb4c7839d Mon Sep 17 00:00:00 2001
+From e4f913dfa58856491e9d72e85b49605f2df8d6ab Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -12,23 +12,23 @@ fold:sidebar
 
 Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.test.ts | 182 +++++
- client/src/components/sidebar/Sidebar.vue     | 711 ++++++++++++++++--
- .../sidebar/footer/SidebarFooter.vue          | 343 +++++++--
+ client/src/components/sidebar/Sidebar.test.ts | 219 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 730 ++++++++++++++++--
+ .../sidebar/footer/SidebarFooter.vue          | 343 ++++++--
  .../components/sidebar/main/SidebarMain.vue   | 149 +++-
  .../src/components/sidebar/tab-indicator.ts   |  57 ++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 6 files changed, 1295 insertions(+), 163 deletions(-)
+ 6 files changed, 1349 insertions(+), 165 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
-index 0000000..d641733
+index 0000000..1f5ae53
 --- /dev/null
 +++ b/client/src/components/sidebar/Sidebar.test.ts
-@@ -0,0 +1,182 @@
+@@ -0,0 +1,219 @@
 +import { mount } from "@vue/test-utils";
 +import { nextTick, readonly, shallowRef } from "vue";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -59,6 +59,8 @@ index 0000000..d641733
 +    Object.defineProperty(e, "timeStamp", { value: timeStamp });
 +    el.dispatchEvent(e);
 +}
++
++let mounted: ReturnType<typeof mount> | null = null;
 +
 +async function mountSidebar() {
 +    const router = createRouter({
@@ -96,6 +98,7 @@ index 0000000..d641733
 +    scrim.setPointerCapture = vi.fn();
 +    scrim.releasePointerCapture = vi.fn();
 +    scrim.hasPointerCapture = vi.fn(() => true);
++    mounted = wrapper;
 +    return { wrapper, content, scrim, main };
 +}
 +
@@ -108,6 +111,8 @@ index 0000000..d641733
 +    });
 +
 +    afterEach(() => {
++        mounted?.unmount();
++        mounted = null;
 +        vi.unstubAllGlobals();
 +    });
 +
@@ -210,25 +215,53 @@ index 0000000..d641733
 +        fire(main, "pointerup", 110, 360, 60);
 +        expect(store.settings.sidebarClosed).toBe(true);
 +    });
++
++    it("right swipe anywhere opens, haptic once at MANUAL 0.4", async () => {
++        store.settings.sidebarClosed = true;
++        const vibrate = vi.fn();
++        vi.stubGlobal("navigator", { ...navigator, vibrate });
++        await mountSidebar();
++        const elsewhere = document.createElement("div");
++        document.body.append(elsewhere);
++        fire(elsewhere, "pointerdown", 50, 300, 0);
++        fire(elsewhere, "pointermove", 150, 300, 50);
++        expect(vibrate).not.toHaveBeenCalled();
++        fire(elsewhere, "pointermove", 220, 300, 100);
++        expect(vibrate).toHaveBeenCalledOnce();
++        // Back below 0.4 and re-cross in the same drag: no re-click
++        fire(elsewhere, "pointermove", 120, 300, 150);
++        fire(elsewhere, "pointermove", 260, 300, 200);
++        expect(vibrate).toHaveBeenCalledOnce();
++        fire(elsewhere, "pointerup", 260, 300, 600);
++        expect(store.settings.sidebarClosed).toBe(false);
++        expect(vibrate).toHaveBeenCalledOnce();
++    });
++
++    it("closing drag is silent", async () => {
++        const vibrate = vi.fn();
++        vi.stubGlobal("navigator", { ...navigator, vibrate });
++        const { content } = await mountSidebar();
++        fire(content, "pointerdown", 250, 300, 0);
++        fire(content, "pointermove", 80, 300, 100);
++        fire(content, "pointerup", 80, 300, 200);
++        expect(store.settings.sidebarClosed).toBe(true);
++        expect(vibrate).not.toHaveBeenCalled();
++    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..43c0b4c 100644
+index 3a9be0f..f29eb3a 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,56 +1,519 @@
+@@ -1,101 +1,639 @@
  <script setup lang="ts">
 +import {
 +    computed,
-+    inject,
 +    nextTick,
 +    onMounted,
 +    onUnmounted,
-+    readonly,
 +    ref,
-+    shallowRef,
 +    useTemplateRef,
 +    watch,
-+    type ShallowRef,
 +} from "vue";
 +import { useRoute, useRouter } from "vue-router";
 +import "@/material-web/labs/gb/components/button/md-gb-button";
@@ -267,6 +300,7 @@ index 3a9be0f..43c0b4c 100644
 +const buttonsRef = useTemplateRef<HTMLElement>("buttonsRef");
 +const topbarBgRef = useTemplateRef<HTMLElement>("topbarBgRef");
 +const navRef = useTemplateRef<HTMLElement>("navRef");
++const contentInnerRef = useTemplateRef<HTMLElement>("contentInnerRef");
 +const gestureActive = ref(false);
 +
 +let progress = store.settings.sidebarClosed ? 0 : 1;
@@ -299,8 +333,28 @@ index 3a9be0f..43c0b4c 100644
 +    }
 +}
 +
++let prevProgress = progress;
++
 +function render(p: number) {
-+    progress = Math.min(1, Math.max(0, p));
++    const next = Math.min(1, Math.max(0, p));
++    // AOSP MANUAL 0.4: one opening haptic crossing 0.4 upward,
++    // from collapsed drag or the menu button; silent closing,
++    // no re-click on re-crossing in the same opening.
++    if (
++        store.settings.sidebarGestures &&
++        isMobile() &&
++        !hapticFired &&
++        prevProgress < 0.4 &&
++        next >= 0.4
++    ) {
++        hapticFired = true;
++        navigator.vibrate?.(10);
++    }
++    if (next === 0) {
++        hapticFired = false;
++    }
++    prevProgress = next;
++    progress = next;
 +    if (!isMobile()) {
 +        return;
 +    }
@@ -333,6 +387,7 @@ index 3a9be0f..43c0b4c 100644
 +        scrimRef.value,
 +        topbarBgRef.value,
 +        navRef.value,
++        contentInnerRef.value,
 +    ]) {
 +        if (!el) {
 +            continue;
@@ -378,6 +433,7 @@ index 3a9be0f..43c0b4c 100644
 +    const duration = reducedMotion() ? 0 : settleDuration(target, velocityPx);
 +    if (duration <= 0 || from === target) {
 +        progress = target;
++        prevProgress = target;
 +        phase = "idle";
 +        gestureActive.value = false;
 +        clearInline();
@@ -396,12 +452,42 @@ index 3a9be0f..43c0b4c 100644
 +            rafId = requestAnimationFrame(frame);
 +        } else {
 +            progress = target;
++            prevProgress = target;
 +            phase = "idle";
 +            gestureActive.value = false;
 +            clearInline();
++            if (target === 1 && from < 1) {
++                stretchOnArrival(velocityPx);
++            }
 +        }
 +    };
 +    rafId = requestAnimationFrame(frame);
++}
++
++// Uniform unclipped contents stretch on opening arrival only:
++// absorb the settle velocity as a brief scaleX past the drawer
++// edge, decaying back. None after open, none closing.
++function stretchOnArrival(velocityPx: number) {
++    const inner = contentInnerRef.value;
++    if (!inner || reducedMotion() || !store.settings.sidebarGestures) {
++        return;
++    }
++    const amount = Math.min(0.08, Math.abs(velocityPx) / 20000 + 0.02);
++    const start = performance.now();
++    const frame = (now: number) => {
++        if (phase !== "idle" || progress !== 1) {
++            inner.style.transform = "";
++            return;
++        }
++        const t = Math.min(1, (now - start) / 200);
++        const eased = 1 - Math.pow(1 - t, 3.4);
++        inner.style.transform =
++            t < 1 ? `scaleX(${1 + amount * (1 - eased)})` : "";
++        if (t < 1) {
++            requestAnimationFrame(frame);
++        }
++    };
++    requestAnimationFrame(frame);
 +}
 +
 +function commitProgress(target: number, velocityPx = 0) {
@@ -466,9 +552,6 @@ index 3a9be0f..43c0b4c 100644
 +            : progress > 0.5
 +              ? 1
 +              : 0;
-+    if (store.settings.sidebarGestures && target === 1) {
-+        navigator.vibrate?.(10);
-+    }
 +    commitProgress(target, ended ? velocityPx : 0);
 +}
 +
@@ -479,7 +562,7 @@ index 3a9be0f..43c0b4c 100644
 +    }
 +    if (
 +        target.closest(
-+            "input, textarea, select, [contenteditable], dialog, .dropdown, [data-no-sidebar-gesture]",
++            "input, textarea, select, [contenteditable], dialog, .dropdown, .fullscreen-viewer, [data-no-sidebar-gesture]",
 +        )
 +    ) {
 +        return true;
@@ -499,26 +582,30 @@ index 3a9be0f..43c0b4c 100644
 +    return false;
 +}
 +
-+function drawerRecognizer(direction: 1 | -1) {
++// One recognizer on document.body: right swipe anywhere in the
++// app (grid, topbar, rail, scrim) past the angle/distance
++// threshold drags the drawer 1:1. Arbitration: the viewer is
++// excluded entirely (pager/dismiss win there), as are inputs,
++// dialogs, menus and horizontally scrolling strips; vertical
++// movement never begins, so native scroll keeps it. Either
++// direction may begin whenever progress allows, so a tap
++// mid-settle resumes the drag from the current progress.
++function drawerRecognizer() {
 +    return {
-+        name: direction > 0 ? "drawer-open" : "drawer-close",
++        name: "drawer",
 +        priority: 10,
 +        canCompete: (ae: ArenaEvent) =>
 +            isMobile() &&
 +            store.settings.sidebarGestures &&
 +            ae.firstPointerType === "touch" &&
-+            (direction > 0
-+                ? store.settings.sidebarClosed &&
-+                  store.fullscreenPostIndex === null &&
-+                  !excludedTarget(ae.event)
-+                : !store.settings.sidebarClosed),
++            store.fullscreenPostIndex === null &&
++            !excludedTarget(ae.event),
 +        shouldBegin: (ae: ArenaEvent) => {
 +            const { x, y } = ae.translation;
-+            return (
-+                Math.sign(x) === direction &&
-+                Math.abs(x) > 10 &&
-+                Math.abs(x) > 1.73 * Math.abs(y)
-+            );
++            if (Math.abs(x) <= 10 || Math.abs(x) <= 1.73 * Math.abs(y)) {
++                return false;
++            }
++            return x > 0 ? progress < 1 : progress > 0;
 +        },
 +        onBegin: (ae: ArenaEvent) => {
 +            cancelAnimationFrame(rafId);
@@ -527,9 +614,8 @@ index 3a9be0f..43c0b4c 100644
 +            phase = "dragging";
 +            gestureActive.value = true;
 +            dragStartProgress = progress;
-+            hapticFired = false;
-+            if (store.settings.sidebarGestures) {
-+                navigator.vibrate?.(5);
++            if (progress === 0) {
++                hapticFired = false;
 +            }
 +            onDragMove(ae);
 +        },
@@ -545,81 +631,37 @@ index 3a9be0f..43c0b4c 100644
 +    }
 +    const sign = Math.sign(ae.translation.x) || 1;
 +    const travel = ae.translation.x - sign * 10;
-+    const p = dragStartProgress + travel / drawerWidth;
-+    render(p);
-+    if (
-+        store.settings.sidebarGestures &&
-+        !hapticFired &&
-+        dragStartProgress < 0.5 &&
-+        progress >= 0.5
-+    ) {
-+        hapticFired = true;
-+        navigator.vibrate?.(10);
-+    }
++    render(dragStartProgress + travel / drawerWidth);
 +}
-+
-+const mainContainer = inject<Readonly<ShallowRef<HTMLElement>>>(
-+    "mainContainer",
-+    shallowRef(null as unknown as HTMLElement) as Readonly<
-+        ShallowRef<HTMLElement>
-+    >,
-+);
-+let openArenaRegistered = false;
 +
 +function registerArenas() {
-+    const onPointerDown = (ae: ArenaEvent) => {
-+        if (ae.pointers.length > 1) {
-+            settleFromDrag(0, false);
-+        }
-+    };
-+    for (const el of [contentRef.value, buttonsRef.value]) {
-+        if (el) {
-+            arenas.push(
-+                createGestureArena(el, [drawerRecognizer(-1)], {
-+                    captureOnBegin: true,
-+                    onPointerDown,
-+                }),
-+            );
-+        }
-+    }
-+    if (scrimRef.value) {
-+        arenas.push(
-+            createGestureArena(
-+                scrimRef.value,
-+                [
-+                    drawerRecognizer(-1),
-+                    {
-+                        name: "scrim-tap",
-+                        winsOnUp: (ae: ArenaEvent) =>
-+                            Math.hypot(ae.translation.x, ae.translation.y) < 12,
-+                        onEnd: () => closeSidebar(),
-+                    },
-+                ],
-+                { captureOnBegin: true, onPointerDown },
-+            ),
-+        );
-+    }
++    arenas.push(
++        createGestureArena(
++            document.body,
++            [
++                drawerRecognizer(),
++                {
++                    name: "scrim-tap",
++                    winsOnUp: (ae: ArenaEvent) =>
++                        progress > 0.5 &&
++                        Math.hypot(ae.translation.x, ae.translation.y) < 12 &&
++                        !!(ae.event.target as Element | null)?.closest?.(
++                            ".sidebar-scrim",
++                        ),
++                    onEnd: () => closeSidebar(),
++                },
++            ],
++            {
++                captureOnBegin: true,
++                onPointerDown: (ae: ArenaEvent) => {
++                    if (ae.pointers.length > 1) {
++                        settleFromDrag(0, false);
++                    }
++                },
++            },
++        ),
++    );
 +}
-+
-+watch(
-+    () => mainContainer.value,
-+    (main) => {
-+        if (main && !openArenaRegistered) {
-+            openArenaRegistered = true;
-+            arenas.push(
-+                createGestureArena(main, [drawerRecognizer(1)], {
-+                    captureOnBegin: true,
-+                    onPointerDown: (ae: ArenaEvent) => {
-+                        if (ae.pointers.length > 1) {
-+                            settleFromDrag(0, false);
-+                        }
-+                    },
-+                }),
-+            );
-+        }
-+    },
-+    { immediate: true },
-+);
 +
 +function onKeyDown(e: KeyboardEvent) {
 +    if (e.key === "Escape" && isMobile() && !store.settings.sidebarClosed) {
@@ -758,6 +800,8 @@ index 3a9be0f..43c0b4c 100644
          </div>
  
 -        <div class="content" v-show="!store.settings.sidebarClosed">
+-            <SidebarMain />
+-            <SidebarFooter />
 +        <div ref="scrimRef" class="sidebar-scrim" aria-hidden="true"></div>
 +
 +        <div
@@ -766,10 +810,12 @@ index 3a9be0f..43c0b4c 100644
 +            class="content"
 +            :inert="store.settings.sidebarClosed && !gestureActive"
 +        >
-             <SidebarMain />
-             <SidebarFooter />
++            <div ref="contentInnerRef" class="content-inner">
++                <SidebarMain />
++                <SidebarFooter />
++            </div>
          </div>
-@@ -58,44 +521,104 @@ import SidebarMain from "./main/SidebarMain.vue";
+     </header>
  </template>
  
  <style lang="scss" scoped>
@@ -840,10 +886,8 @@ index 3a9be0f..43c0b4c 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
- 
-     @media (max-width: $mobile-width) {
--        .sidebar-open & {
--            width: 100%;
++
++    @media (max-width: $mobile-width) {
 +        position: fixed;
 +        top: 0;
 +        bottom: 0;
@@ -867,10 +911,20 @@ index 3a9be0f..43c0b4c 100644
 +    }
 +}
 +
++.content-inner {
++    display: flex;
++    flex-direction: column;
++    flex: 1;
++    min-height: 0;
++    transform-origin: left center;
++}
++
 +.sidebar-scrim {
 +    display: none;
-+
-+    @media (max-width: $mobile-width) {
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
 +        display: block;
 +        position: fixed;
 +        inset: 0;
@@ -889,7 +943,7 @@ index 3a9be0f..43c0b4c 100644
          }
      }
  }
-@@ -103,58 +626,94 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +641,94 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -978,15 +1032,15 @@ index 3a9be0f..43c0b4c 100644
 +        --container-color: var(--md-sys-color-surface);
 +        --icon-color: var(--md-sys-color-on-surface-variant);
 +    }
-+
-+    md-gb-button[selected]::part(btn) {
-+        --container-color: var(--md-sys-color-tertiary-container);
-+        --icon-color: var(--md-sys-color-on-tertiary-container);
-+    }
  
 -.btn-nav {
 -    padding: 14px 9px;
 -    width: $sidebar-btn-width - 10px;
++    md-gb-button[selected]::part(btn) {
++        --container-color: var(--md-sys-color-tertiary-container);
++        --icon-color: var(--md-sys-color-on-tertiary-container);
++    }
++
 +    .ui-icon {
 +        font-size: var(--icon-size);
 +    }
