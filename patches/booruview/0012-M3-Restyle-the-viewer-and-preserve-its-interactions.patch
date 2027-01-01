@@ -1,4 +1,4 @@
-From 41bffad3951ac810559746ecfca9ee5eb56debb9 Mon Sep 17 00:00:00 2001
+From 9f928310f6a421d17d85eb05220f40cab18939af Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -15,6 +15,10 @@ blur/entry/keyboard fixes carried over from old staging,
 improved, with recognizers competing in the arena.
 
 Assisted-By: Meta
+
+fold:viewer
+
+Assisted-By: Meta
 ---
  client/src/components/PostContent.vue         |   82 +-
  client/src/components/ProgressiveImage.vue    |   38 +-
@@ -22,7 +26,7 @@ Assisted-By: Meta
  .../fullscreen-view/ContentTab.test.ts        |  144 +-
  .../components/fullscreen-view/ContentTab.vue |  524 +++-
  .../fullscreen-view/FullscreenView.test.ts    |   81 +-
- .../fullscreen-view/FullscreenView.vue        |  507 +++-
+ .../fullscreen-view/FullscreenView.vue        |  515 +++-
  .../components/fullscreen-view/InfoTab.vue    |   40 +-
  .../fullscreen-view/ViewSourceButton.vue      |   75 +-
  .../fullscreen-view/shared-element.test.ts    |  104 +
@@ -32,7 +36,7 @@ Assisted-By: Meta
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 16 files changed, 4650 insertions(+), 362 deletions(-)
+ 16 files changed, 4657 insertions(+), 363 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
@@ -1202,10 +1206,10 @@ index 67b84cb..413c969 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..fde1e3f 100644
+index 3341518..36c6c78 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -1,25 +1,30 @@
+@@ -1,25 +1,31 @@
  <script setup lang="ts">
 -import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
 +import {
@@ -1218,6 +1222,7 @@ index 3341518..fde1e3f 100644
 +    watch,
 +} from "vue";
  import { useRouter } from "vue-router";
++import { isBackDismissPopState } from "@/back-dismiss";
  import {
      useDownloadURL,
      useIsVideo,
@@ -1246,7 +1251,7 @@ index 3341518..fde1e3f 100644
  import InfoTab from "./InfoTab.vue";
  
  type Tab = "content" | "info";
-@@ -37,81 +42,162 @@ const { posts, page, nextPost, prevPost } = usePostList();
+@@ -37,81 +43,162 @@ const { posts, page, nextPost, prevPost } = usePostList();
  const viewPosts = ref<Post[]>(posts.value);
  const post = computed(() => viewPosts.value[postIndex]);
  
@@ -1460,7 +1465,7 @@ index 3341518..fde1e3f 100644
          caught = true;
          showNextPost();
      } else if (e.key.toUpperCase() === "F") {
-@@ -136,7 +222,33 @@ const tabClasses = computed(() => {
+@@ -136,7 +223,33 @@ const tabClasses = computed(() => {
      };
  });
  
@@ -1495,7 +1500,7 @@ index 3341518..fde1e3f 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +262,14 @@ async function showNextPost() {
+@@ -150,7 +263,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1511,7 +1516,7 @@ index 3341518..fde1e3f 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +288,12 @@ async function showPrevPost() {
+@@ -169,7 +289,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1525,7 +1530,7 @@ index 3341518..fde1e3f 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,21 +303,89 @@ async function showPrevPost() {
+@@ -179,25 +304,98 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1620,7 +1625,17 @@ index 3341518..fde1e3f 100644
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
-@@ -206,6 +398,8 @@ const downloadUrl = useDownloadURL(() => post.value);
+-function onBrowserBack() {
++function onBrowserBack(event: PopStateEvent) {
++    // A back press that dismissed a menu over the viewer is not
++    // a back press out of the viewer
++    if (isBackDismissPopState(event)) {
++        return;
++    }
+     wasClosedFromBackButton.value = true;
+     close();
+ }
+@@ -206,6 +404,8 @@ const downloadUrl = useDownloadURL(() => post.value);
  
  onMounted(() => {
      document.addEventListener("keydown", onKeyDown, { capture: true });
@@ -1629,7 +1644,7 @@ index 3341518..fde1e3f 100644
  
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
-@@ -223,6 +417,8 @@ onMounted(() => {
+@@ -223,6 +423,8 @@ onMounted(() => {
  
  onUnmounted(() => {
      document.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -1638,7 +1653,7 @@ index 3341518..fde1e3f 100644
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
  
-@@ -235,22 +431,34 @@ onUnmounted(() => {
+@@ -235,22 +437,34 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1678,7 +1693,7 @@ index 3341518..fde1e3f 100644
                      />
                      <InfoTab v-else-if="currentTab == 'info'" :post="post" />
                  </KeepAlive>
-@@ -262,22 +470,32 @@ onUnmounted(() => {
+@@ -262,22 +476,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1713,7 +1728,7 @@ index 3341518..fde1e3f 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +503,30 @@ onUnmounted(() => {
+@@ -285,14 +509,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1748,7 +1763,7 @@ index 3341518..fde1e3f 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +534,44 @@ onUnmounted(() => {
+@@ -300,29 +540,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1796,7 +1811,7 @@ index 3341518..fde1e3f 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +582,7 @@ onUnmounted(() => {
+@@ -333,6 +588,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1804,7 +1819,7 @@ index 3341518..fde1e3f 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +599,7 @@ onUnmounted(() => {
+@@ -349,6 +605,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1812,7 +1827,7 @@ index 3341518..fde1e3f 100644
  }
  
  .tab {
-@@ -363,54 +614,71 @@ onUnmounted(() => {
+@@ -363,54 +620,71 @@ onUnmounted(() => {
      padding: 2rem 0.8rem 4rem;
  }
  
@@ -1915,7 +1930,7 @@ index 3341518..fde1e3f 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +692,17 @@ onUnmounted(() => {
+@@ -424,20 +698,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  

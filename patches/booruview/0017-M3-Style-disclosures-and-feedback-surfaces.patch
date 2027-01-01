@@ -1,4 +1,4 @@
-From c5cdef1d53250b225bf2ee4d3d906f5e898731ed Mon Sep 17 00:00:00 2001
+From b4f9085e270ff93be2a7b840c7a4727fc71365dc Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH] [M3] Style disclosures and feedback surfaces
@@ -7,11 +7,18 @@ Preserve disclosure and feedback transitions with Material dialog and
 snackbar styles.
 
 Assisted-By: OpenAI
+
+fold:disclosures
+
+Assisted-By: Meta
 ---
- client/src/components/Collapsable.vue   | 153 ++++++++++++++++--
- client/src/components/FeedbackModal.vue | 206 +++++++++++++-----------
- client/src/components/Toast.vue         |  17 +-
- 3 files changed, 254 insertions(+), 122 deletions(-)
+ client/src/components/Collapsable.vue         | 153 +++++++++++--
+ client/src/components/FeedbackModal.vue       | 210 ++++++++++--------
+ client/src/components/Toast.vue               |  17 +-
+ .../components/sidebar/footer/AboutTab.vue    |   2 +-
+ client/src/main.ts                            |   2 +
+ client/src/views/LandingView.vue              |   1 +
+ 6 files changed, 262 insertions(+), 123 deletions(-)
 
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
 index d4dbf21..b1fa42b 100644
@@ -195,13 +202,14 @@ index d4dbf21..b1fa42b 100644
 +}
 +</style>
 diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
-index 9f48d7d..1a54002 100644
+index 9f48d7d..e985cd2 100644
 --- a/client/src/components/FeedbackModal.vue
 +++ b/client/src/components/FeedbackModal.vue
-@@ -1,17 +1,21 @@
+@@ -1,17 +1,25 @@
  <script setup lang="ts">
 -import { ref } from "vue";
 +import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import { useDialogBackDismiss } from "@/back-dismiss";
  import { DISCORD_LINK } from "@/config";
  import store from "@/store";
 -import IconEmojiFrown from "~icons/bi/emoji-frown";
@@ -226,10 +234,13 @@ index 9f48d7d..1a54002 100644
 +});
 +
 +onUnmounted(() => opener?.focus());
++
++// Mounted open; back dismisses where close watchers do not
++useDialogBackDismiss(() => true, onClose, true);
  const submitting = ref(false);
  const submitted = ref(false);
  
-@@ -44,6 +48,8 @@ async function onSubmit() {
+@@ -44,6 +52,8 @@ async function onSubmit() {
          }
  
          submitted.value = true;
@@ -238,7 +249,7 @@ index 9f48d7d..1a54002 100644
          store.feedbackFormHappiness = null;
          store.feedbackFormText = "";
      } catch (e) {
-@@ -58,27 +64,36 @@ async function onSubmit() {
+@@ -58,27 +68,36 @@ async function onSubmit() {
  }
  
  function onClose() {
@@ -290,7 +301,7 @@ index 9f48d7d..1a54002 100644
                      <p>
                          I read everyone's feedback. It really helps me to know
                          what I should focus on.
-@@ -94,59 +109,62 @@ function onClose() {
+@@ -94,59 +113,62 @@ function onClose() {
                      >
                          Close
                      </button>
@@ -381,7 +392,7 @@ index 9f48d7d..1a54002 100644
                                  required
                                  v-model="store.feedbackFormHappiness"
                          /></label>
-@@ -158,6 +176,7 @@ function onClose() {
+@@ -158,6 +180,7 @@ function onClose() {
                      <textarea
                          v-model="store.feedbackFormText"
                          class="text-input rounded input-block"
@@ -389,7 +400,7 @@ index 9f48d7d..1a54002 100644
                          maxlength="1000"
                          rows="4"
                          placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
-@@ -180,62 +199,40 @@ function onClose() {
+@@ -180,62 +203,40 @@ function onClose() {
                          Submit
                      </button>
                  </form>
@@ -468,7 +479,7 @@ index 9f48d7d..1a54002 100644
      padding: 0.5em;
      height: auto;
  }
-@@ -258,11 +255,16 @@ function onClose() {
+@@ -258,11 +259,16 @@ function onClose() {
      label {
          font-size: 2.2em;
          cursor: pointer;
@@ -487,7 +498,7 @@ index 9f48d7d..1a54002 100644
          }
  
          input {
-@@ -274,13 +276,29 @@ function onClose() {
+@@ -274,13 +280,29 @@ function onClose() {
          }
  
          .selected {
@@ -566,6 +577,51 @@ index a3cb605..143dd53 100644
 +    @include md-snackbar-error;
  }
  </style>
+diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
+index a3aaef3..07ccd3a 100644
+--- a/client/src/components/sidebar/footer/AboutTab.vue
++++ b/client/src/components/sidebar/footer/AboutTab.vue
+@@ -34,7 +34,7 @@ import ChangeLog from "./ChangeLog.vue";
+                 >Report a bug</a
+             >
+         </li>
+-        <li>
++        <li v-if="false">
+             <a href="#" @click.prevent="store.openFeedbackModal()"
+                 ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
+                     >send</md-gb-icon
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 4db9071..fdf1861 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -4,6 +4,7 @@ import "virtual:mochi-theme.css";
+ import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
++import { initBackDismiss } from "./back-dismiss";
+ import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+ import { initRipple } from "./ripple/ripple";
+@@ -58,6 +59,7 @@ if (buildId) {
+     }, APP_VERSION_TTL_MS);
+ }
+ 
++initBackDismiss();
+ initTheme();
+ store.loadSettingsFromLocalStorage();
+ // fetchAccountData reports its own failures via toast
+diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
+index 170ba2c..777a62a 100644
+--- a/client/src/views/LandingView.vue
++++ b/client/src/views/LandingView.vue
+@@ -72,6 +72,7 @@ function openGelbooruImportModal() {
+         </div>
+ 
+         <button
++            v-if="false"
+             class="btn-primary btn-rounded btn-feedback"
+             @click="store.openFeedbackModal()"
+         >
 -- 
 2.43.0
 
