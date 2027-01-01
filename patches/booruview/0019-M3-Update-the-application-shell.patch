@@ -1,4 +1,4 @@
-From 6da23d522d5f09912a8224615dea73d89f5c0ba6 Mon Sep 17 00:00:00 2001
+From e016a5172cebd6c67f26a9240319a7f0a76c89d7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -19,11 +19,13 @@ Assisted-By: Meta
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 129 ++++++++++++++++++-
  client/src/components/PostContent.vue       |  58 ++++++++-
+ client/src/router.ts                        |   7 +-
+ client/src/searchable-route.ts              |   1 +
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 11 files changed, 344 insertions(+), 139 deletions(-)
+ 13 files changed, 351 insertions(+), 140 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -694,6 +696,33 @@ index 017ee31..c8fe1df 100644
 +    }
 +}
 +</style>
+diff --git a/client/src/router.ts b/client/src/router.ts
+index 8403041..d4e8fda 100644
+--- a/client/src/router.ts
++++ b/client/src/router.ts
+@@ -46,4 +46,9 @@ export const router = createRouter({
+     ],
+ });
+ 
+-router.beforeEach((to, from) => store.routeFor(to.name)?.onEnter(to, from));
++// Non-blocking: awaiting onEnter (tags + search) here would
++// keep the results view unmounted until posts arrive, so the
++// dummy masonry skeleton could never show on initial search
++router.beforeEach((to, from) => {
++    void store.routeFor(to.name)?.onEnter(to, from);
++});
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index e364fc1..6cff5b2 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -308,6 +308,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         to: RouteLocationNormalized,
+         from: RouteLocationNormalized,
+     ): Promise<RouteLocationRaw | undefined> {
++        state.isFetching = true;
+         const page = parseInt(to.params.page as string, 10);
+         let rawQuery: string[];
+ 
 diff --git a/client/src/store.ts b/client/src/store.ts
 index b191e74..012a393 100644
 --- a/client/src/store.ts
