@@ -1,4 +1,4 @@
-From 89030270d1a7e858b5fd9863598bc94c44b80936 Mon Sep 17 00:00:00 2001
+From 032edb4854cf1240b77f0425ba3ddfb165b49e0e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
@@ -31,11 +31,11 @@ cancel, stale regeneration, and custom style gradients.
 Assisted-By: Meta
 ---
  client/index.html                             |   9 +-
- client/pnpm-lock.yaml                         | 266 +++++++++++-----
+ client/pnpm-lock.yaml                         | 266 ++++++++++-----
  client/src/assets/_md-button.scss             |   5 +-
  client/src/assets/_md-theme.scss              |   4 -
  .../sidebar/footer/ThemeSettings.test.ts      |  57 ++++
- .../sidebar/footer/ThemeSettings.vue          |  36 +--
+ .../sidebar/footer/ThemeSettings.vue          |  36 +-
  client/src/main.ts                            |   3 -
  client/src/theme/prepaint-entry.ts            |   3 +
  client/src/theme/prepaint.ts                  |  59 ++++
@@ -44,16 +44,16 @@ Assisted-By: Meta
  client/src/theme/selection.ts                 |  29 ++
  client/src/theme/semantic-colors.ts           |   6 +-
  client/src/theme/storage.ts                   |  42 +++
- client/src/theme/store.test.ts                | 245 +++++++++++++++
- client/src/theme/store.ts                     | 297 ++++++++++++++----
+ client/src/theme/store.test.ts                | 252 ++++++++++++++
+ client/src/theme/store.ts                     | 314 ++++++++++++++----
  client/tools/generate-css.ts                  | 137 ++------
  client/tools/prepaint-plugin.test.ts          |  27 ++
- client/tools/prepaint-plugin.ts               | 108 +++++++
+ client/tools/prepaint-plugin.ts               | 108 ++++++
  client/tools/theme-css-plugin.ts              |  15 +-
  client/tsconfig.node.json                     |   2 +
  client/vite.config.ts                         |   4 +-
  client/vitest.config.ts                       |   4 +-
- 23 files changed, 1079 insertions(+), 335 deletions(-)
+ 23 files changed, 1103 insertions(+), 335 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
  create mode 100644 client/src/theme/prepaint-entry.ts
  create mode 100644 client/src/theme/prepaint.ts
@@ -1176,10 +1176,10 @@ index 0000000..e7f9c05
 +}
 diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
 new file mode 100644
-index 0000000..5815d72
+index 0000000..ea2e931
 --- /dev/null
 +++ b/client/src/theme/store.test.ts
-@@ -0,0 +1,245 @@
+@@ -0,0 +1,252 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { applyPrepaint } from "./prepaint";
 +import { ALL_PRESETS } from "./presets";
@@ -1413,20 +1413,27 @@ index 0000000..5815d72
 +
 +    it("viewer dark scope holds the dark variant in light mode", async () => {
 +        await selectSeed("paper");
-+        const style = document.getElementById("mochi-viewer-dark-vars");
-+        expect(style).not.toBeNull();
++        const sheetText = [
++            ...document.adoptedStyleSheets,
++        ]
++            .flatMap((sheet) => [...sheet.cssRules].map((r) => r.cssText))
++            .join(" ");
++        const styleText =
++            document.getElementById("mochi-viewer-dark-vars")?.textContent ??
++            "";
++        const text = sheetText + styleText;
 +        const paper = ALL_PRESETS.find((p) => p.slug === "paper")!;
 +        const dark = presetVars(paper, "soft", true);
-+        expect(style!.textContent).toContain(".mochi-viewer-dark");
-+        expect(style!.textContent).toContain("color-scheme: only dark");
-+        expect(style!.textContent).toContain(
++        expect(text).toContain(".mochi-viewer-dark");
++        expect(text).toMatch(/color-scheme: (only dark|dark only)/);
++        expect(text).toContain(
 +            `--md-sys-color-surface-container: ${dark["--md-sys-color-surface-container"]}`,
 +        );
-+        expect(style!.textContent).toContain("--mochi-sys-color-artist:");
++        expect(text).toContain("--mochi-sys-color-artist:");
 +    });
 +});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..b5bf011 100644
+index b5528f1..111b851 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
 @@ -1,35 +1,35 @@
@@ -1510,7 +1517,7 @@ index b5528f1..b5bf011 100644
  }
  
  export function applyCustomVars(
-@@ -90,6 +90,54 @@ export function applyCustomVars(
+@@ -90,6 +90,71 @@ export function applyCustomVars(
      }
  }
  
@@ -1518,11 +1525,33 @@ index b5528f1..b5bf011 100644
 +// current seed/style/hue, scoped to .mochi-viewer-dark so the
 +// viewer (and its teleported menus) stay dark in a light app.
 +// Tokens are plain hex, so color-scheme alone cannot do this.
++let viewerDarkSheet: CSSStyleSheet | null = null;
++
 +export function applyViewerDarkVars(
 +    vars: Record<string, string>,
 +    root: HTMLElement = document.documentElement,
 +): void {
 +    const doc = root.ownerDocument;
++    const decls = Object.entries(vars)
++        .map(([name, value]) => `${name}: ${value};`)
++        .join(" ");
++    const rule =
++        `.mochi-viewer-dark { color-scheme: only dark; ` +
++        `color: var(--md-sys-color-on-surface); ${decls} }`;
++    // A constructed stylesheet, not a <style> element: the CSP
++    // style-src hash list blocks runtime style elements, while
++    // script-constructed sheets are allowed.
++    if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in doc) {
++        viewerDarkSheet ??= new CSSStyleSheet();
++        viewerDarkSheet.replaceSync(rule);
++        if (!doc.adoptedStyleSheets.includes(viewerDarkSheet)) {
++            doc.adoptedStyleSheets = [
++                ...doc.adoptedStyleSheets,
++                viewerDarkSheet,
++            ];
++        }
++        return;
++    }
 +    let style = doc.getElementById(
 +        "mochi-viewer-dark-vars",
 +    ) as HTMLStyleElement | null;
@@ -1531,12 +1560,7 @@ index b5528f1..b5bf011 100644
 +        style.id = "mochi-viewer-dark-vars";
 +        doc.head.append(style);
 +    }
-+    const decls = Object.entries(vars)
-+        .map(([name, value]) => `${name}: ${value};`)
-+        .join(" ");
-+    style.textContent =
-+        `.mochi-viewer-dark { color-scheme: only dark; ` +
-+        `color: var(--md-sys-color-on-surface); ${decls} }`;
++    style.textContent = rule;
 +}
 +
 +function darkVarsForSelection(
@@ -1565,7 +1589,7 @@ index b5528f1..b5bf011 100644
  export function saveCustomVars(vars: Record<string, string>): void {
      localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
  }
-@@ -110,12 +158,7 @@ export function saveFreeformHue(hue: number): void {
+@@ -110,12 +175,7 @@ export function saveFreeformHue(hue: number): void {
      localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
  }
  
@@ -1579,7 +1603,7 @@ index b5528f1..b5bf011 100644
      const names: string[] = [];
      for (let i = 0; i < root.style.length; i++) {
          const name = root.style.item(i);
-@@ -129,20 +172,79 @@ export function clearCustomVars(
+@@ -129,20 +189,79 @@ export function clearCustomVars(
      for (const name of names) {
          root.style.removeProperty(name);
      }
@@ -1664,7 +1688,7 @@ index b5528f1..b5bf011 100644
  }
  
  export async function selectStyle(
-@@ -165,36 +267,17 @@ function resolvesDark(theme: ThemeMode): boolean {
+@@ -165,36 +284,17 @@ function resolvesDark(theme: ThemeMode): boolean {
      if (theme === "light") {
          return false;
      }
@@ -1706,7 +1730,7 @@ index b5528f1..b5bf011 100644
  }
  
  export async function selectTheme(
-@@ -217,16 +300,92 @@ export function selectCustom(
+@@ -217,16 +317,92 @@ export function selectCustom(
      saveSelection(selection);
      applySelection(selection, root);
      saveCustomVars(vars);
@@ -1753,11 +1777,8 @@ index b5528f1..b5bf011 100644
 +    } else {
 +        void regenerateVars(snapshot.selection, root);
 +    }
- }
- 
--// Applies the stored selection (and any cached freeform colors) to
--// <html>. Runs once at startup; the pre-paint script in index.html has
--// already applied the same state before first paint.
++}
++
 +let systemQuery: MediaQueryList | null = null;
 +
 +// Inline vars are generated for one resolved scheme, so a system
@@ -1777,8 +1798,11 @@ index b5528f1..b5bf011 100644
 +    if (selection.theme === "system") {
 +        void regenerateVars(selection, document.documentElement);
 +    }
-+}
-+
+ }
+ 
+-// Applies the stored selection (and any cached freeform colors) to
+-// <html>. Runs once at startup; the pre-paint script in index.html has
+-// already applied the same state before first paint.
 +// Applies the stored selection (and its cached colors) to <html>.
 +// Runs once at startup; the pre-paint script in index.html has
 +// already applied the same state before first paint. While custom

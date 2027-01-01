@@ -1,4 +1,4 @@
-From c5421cdd4d79ee2a5df67235258ba85446789de8 Mon Sep 17 00:00:00 2001
+From ef0c91b0e308aa2f38d3debac450150283661629 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -14,15 +14,16 @@ Assisted-By: Meta
 ---
  client/src/back-dismiss.test.ts               | 194 ++++++++++
  client/src/back-dismiss.ts                    | 284 ++++++++++++++
- client/src/components/DropdownMenu.vue        | 185 +++++++--
+ client/src/components/DropdownMenu.test.ts    |  27 ++
+ client/src/components/DropdownMenu.vue        | 186 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
  client/src/components/tag-chip/Chip.test.ts   |  93 +++++
  client/src/components/tag-chip/Chip.vue       | 199 ++++++----
  client/src/components/tag-chip/ChipMenu.vue   |   6 +
  .../tag-chip/ChipMenuOptions.test.ts          | 135 +++++++
- .../components/tag-chip/ChipMenuOptions.vue   | 358 ++++++++++++------
+ .../components/tag-chip/ChipMenuOptions.vue   | 359 ++++++++++++------
  client/src/types.ts                           |   4 +
- 10 files changed, 1244 insertions(+), 216 deletions(-)
+ 11 files changed, 1273 insertions(+), 216 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -518,8 +519,46 @@ index 0000000..8a0055a
 +        },
 +    };
 +}
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index 9d932ba..ac85958 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -210,6 +210,33 @@ describe("DropdownMenu", () => {
+             expect(dropdown()).not.toBeNull();
+         });
+ 
++
++        it("menuitem click closes, data-keep-open item does not", async () => {
++            document.body.appendChild(anchorEl!);
++            wrapper = mount(DropdownMenu, {
++                props: {
++                    el: () => anchorEl,
++                    show: true,
++                    menuLabel: "Actions",
++                    "onUpdate:show": (v: boolean) => {
++                        wrapper!.setProps({ show: v });
++                    },
++                },
++                slots: {
++                    default:
++                        '<button role="menuitem" data-keep-open>Hide tag</button>' +
++                        '<button role="menuitem">Confirm hide tag</button>',
++                },
++            });
++            await nextTick();
++            const [hide, confirm] = dropdown()!.querySelectorAll("button");
++            await click(hide);
++            expect(dropdown()).not.toBeNull();
++            await click(confirm);
++            await nextTick();
++            expect(dropdown()).toBeNull();
++        });
++
+         it("closes when clicking elsewhere", async () => {
+             await opened();
+ 
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 488ac47..4a956c3 100644
+index 488ac47..1dd9101 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
 @@ -1,13 +1,25 @@
@@ -550,7 +589,7 @@ index 488ac47..4a956c3 100644
  useDismiss(
      () => [container, props.el],
      () => {
-@@ -15,6 +27,80 @@ useDismiss(
+@@ -15,6 +27,81 @@ useDismiss(
      },
  );
  
@@ -618,7 +657,8 @@ index 488ac47..4a956c3 100644
 +    if (
 +        !props.menuLabel ||
 +        !(event.target instanceof Element) ||
-+        !event.target.closest('[role="menuitem"]')
++        !event.target.closest('[role="menuitem"]') ||
++        event.target.closest("[data-keep-open]")
 +    )
 +        return;
 +    const trigger = toValue(props.el);
@@ -631,7 +671,7 @@ index 488ac47..4a956c3 100644
  const menuPosition = computed(() => {
      const el = toValue(props.el);
  
-@@ -54,7 +140,17 @@ const menuPosition = computed(() => {
+@@ -54,7 +141,17 @@ const menuPosition = computed(() => {
  
  <template>
      <Teleport to="body">
@@ -650,7 +690,7 @@ index 488ac47..4a956c3 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,45 +159,88 @@ const menuPosition = computed(() => {
+@@ -63,45 +160,88 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -1311,7 +1351,7 @@ index 0000000..b955b5a
 +    });
 +});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..d9acc61 100644
+index e863c18..c35b456 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
 @@ -1,16 +1,9 @@
@@ -1454,7 +1494,7 @@ index e863c18..d9acc61 100644
  }
  
  function onExclude() {
-@@ -95,101 +186,162 @@ function onUnfavorite() {
+@@ -95,101 +186,163 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
@@ -1670,6 +1710,7 @@ index e863c18..d9acc61 100644
 +                !isBlacklisted &&
 +                !showBlacklistConfirm
 +            "
++            data-keep-open
 +            @click="onBlacklist"
 +        >
 +            <md-gb-icon class="ui-icon" aria-hidden="true"
@@ -1705,7 +1746,7 @@ index e863c18..d9acc61 100644
  </template>
  
  <style lang="scss" scoped>
-@@ -197,17 +349,7 @@ function onWhitelist() {
+@@ -197,17 +350,7 @@ function onWhitelist() {
  
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  
