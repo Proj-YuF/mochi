@@ -1,4 +1,4 @@
-From 9a08bd2f6d7770af093cec770617dac6b6a3a817 Mon Sep 17 00:00:00 2001
+From aadb8b1ae5a340245284ad14e374adeadbc3e2d7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -6,16 +6,251 @@ Subject: [PATCH] [Mochi] Add the application-wide gesture arena
 Recognizers register per surface and compete for each
 gesture; the arena owns pointer tracking, capture, and
 cancel settle so the viewer and drawer share one set of
-semantics, modelled on Astryx's GestureHost.
+semantics, modelled on Astryx's GestureHost. The arena is
+the sole pointer owner: background taps are recognizers,
+not handlers beside it.
+
+The animation registry drives every settle from one rAF
+loop per surface, writing state through the surface's
+single render function. No WAAPI fill outlives a fade;
+grabbing mid-flight cancels the travel and the shown
+state persists. Motion modules are bounded and
+flag-gated (motion-flags.ts) so each can be disabled or
+removed without touching the others.
 
 Assisted-By: Meta
 ---
- client/src/gesture-arena.test.ts | 261 +++++++++++++++++
- client/src/gesture-arena.ts      | 485 +++++++++++++++++++++++++++++++
- 2 files changed, 746 insertions(+)
+ client/src/animation-registry.test.ts |  77 ++++
+ client/src/animation-registry.ts      | 130 +++++++
+ client/src/gesture-arena.test.ts      | 261 ++++++++++++++
+ client/src/gesture-arena.ts           | 485 ++++++++++++++++++++++++++
+ client/src/motion-flags.ts            |  29 ++
+ 5 files changed, 982 insertions(+)
+ create mode 100644 client/src/animation-registry.test.ts
+ create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
  create mode 100644 client/src/gesture-arena.ts
+ create mode 100644 client/src/motion-flags.ts
 
+diff --git a/client/src/animation-registry.test.ts b/client/src/animation-registry.test.ts
+new file mode 100644
+index 0000000..3dc50fa
+--- /dev/null
++++ b/client/src/animation-registry.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, it, vi } from "vitest";
++import { createAnimationRegistry } from "./animation-registry";
++import { motionFlags } from "./motion-flags";
++
++const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
++
++describe("animation registry", () => {
++    it("drives frames from one rAF loop and completes", async () => {
++        const registry = createAnimationRegistry();
++        const frames: number[] = [];
++        const done = vi.fn();
++        const handle = registry.run(
++            "settle",
++            60,
++            (progress) => frames.push(progress),
++            done,
++        );
++        expect(frames).toEqual([0]);
++        await expect(handle.finished).resolves.toBe(true);
++        expect(frames[frames.length - 1]).toBe(1);
++        expect(done).toHaveBeenCalledWith(true);
++        expect(registry.has("settle")).toBe(false);
++        registry.dispose();
++    });
++
++    it("grab mid-flight cancels without a final frame, state persists", async () => {
++        const registry = createAnimationRegistry();
++        let shown = 0;
++        const done = vi.fn();
++        const handle = registry.run(
++            "travel",
++            5000,
++            (progress) => {
++                shown = progress;
++            },
++            done,
++        );
++        await sleep(50);
++        const caught = shown;
++        expect(caught).toBeGreaterThan(0);
++        handle.cancel();
++        await expect(handle.finished).resolves.toBe(false);
++        expect(done).toHaveBeenCalledWith(false);
++        await sleep(50);
++        expect(shown).toBe(caught);
++        registry.dispose();
++    });
++
++    it("starting the same name cancels the previous run", async () => {
++        const registry = createAnimationRegistry();
++        const firstDone = vi.fn();
++        const first = registry.run("page", 5000, () => {}, firstDone);
++        registry.run("page", 10, () => {});
++        await expect(first.finished).resolves.toBe(false);
++        expect(firstDone).toHaveBeenCalledWith(false);
++        registry.dispose();
++    });
++
++    it("zero duration lands synchronously at the end state", () => {
++        const registry = createAnimationRegistry();
++        const frames: number[] = [];
++        const done = vi.fn();
++        registry.run("instant", 0, (progress) => frames.push(progress), done);
++        expect(frames).toEqual([1]);
++        expect(done).toHaveBeenCalledWith(true);
++        expect(registry.has("instant")).toBe(false);
++        registry.dispose();
++    });
++});
++
++describe("motion flags", () => {
++    it("every gesture surface is flag-gated and removable", () => {
++        expect(motionFlags.viewer).toBe(true);
++        expect(motionFlags.sharedElement).toBe(true);
++        expect(motionFlags.sidebar).toBe(true);
++    });
++});
+diff --git a/client/src/animation-registry.ts b/client/src/animation-registry.ts
+new file mode 100644
+index 0000000..717d35f
+--- /dev/null
++++ b/client/src/animation-registry.ts
+@@ -0,0 +1,130 @@
++// Cancellable animation registry: one rAF loop per surface drives
++// every named animation, and each frame writes the surface's own
++// state through its single render function. There is no WAAPI
++// fill to outlive a fade or override later inline writes: the
++// shown state is always the last frame the registry wrote, so
++// grabbing mid-flight cancels the travel and the state persists
++// exactly where it was caught.
++//
++// Starting a name that is already running cancels the previous
++// run (its done callback hears `false`). A zero duration lands
++// synchronously at the end state, which is how reduced motion
++// and disabled motion modules settle.
++
++export type AnimationHandle = {
++    cancel: () => void;
++    /** Resolves true on completion, false on cancel */
++    finished: Promise<boolean>;
++};
++
++export type AnimationRegistry = {
++    run: (
++        name: string,
++        durationMs: number,
++        frame: (progress: number, now: number) => void,
++        onDone?: (completed: boolean) => void,
++    ) => AnimationHandle;
++    cancel: (name: string) => boolean;
++    cancelAll: () => void;
++    has: (name: string) => boolean;
++    dispose: () => void;
++};
++
++type Running = {
++    start: number;
++    durationMs: number;
++    frame: (progress: number, now: number) => void;
++    settle: (completed: boolean) => void;
++};
++
++export function createAnimationRegistry(): AnimationRegistry {
++    const running = new Map<string, Running>();
++    let rafId = 0;
++    let disposed = false;
++
++    function loop(now: number) {
++        rafId = 0;
++        for (const [name, animation] of [...running]) {
++            if (running.get(name) !== animation) {
++                continue;
++            }
++            const progress = Math.min(
++                1,
++                (now - animation.start) / animation.durationMs,
++            );
++            animation.frame(progress, now);
++            if (progress >= 1 && running.get(name) === animation) {
++                running.delete(name);
++                animation.settle(true);
++            }
++        }
++        if (running.size > 0 && !disposed) {
++            rafId = requestAnimationFrame(loop);
++        }
++    }
++
++    function ensureLoop() {
++        if (!rafId && running.size > 0 && !disposed) {
++            rafId = requestAnimationFrame(loop);
++        }
++    }
++
++    function cancel(name: string): boolean {
++        const animation = running.get(name);
++        if (!animation) {
++            return false;
++        }
++        running.delete(name);
++        animation.settle(false);
++        return true;
++    }
++
++    return {
++        run(name, durationMs, frame, onDone) {
++            cancel(name);
++            let resolve!: (completed: boolean) => void;
++            const finished = new Promise<boolean>((r) => {
++                resolve = r;
++            });
++            const settle = (completed: boolean) => {
++                resolve(completed);
++                onDone?.(completed);
++            };
++            if (disposed || !(durationMs > 0)) {
++                frame(1, performance.now());
++                settle(true);
++                return { cancel: () => {}, finished };
++            }
++            const start = performance.now();
++            running.set(name, { start, durationMs, frame, settle });
++            // Paint the from-state synchronously: a class flip in
++            // the same task must not flash the target state for a
++            // frame before the first rAF.
++            frame(0, start);
++            ensureLoop();
++            return {
++                cancel: () => {
++                    cancel(name);
++                },
++                finished,
++            };
++        },
++        cancel,
++        cancelAll() {
++            for (const name of [...running.keys()]) {
++                cancel(name);
++            }
++        },
++        has: (name) => running.has(name),
++        dispose() {
++            disposed = true;
++            if (rafId) {
++                cancelAnimationFrame(rafId);
++                rafId = 0;
++            }
++            for (const name of [...running.keys()]) {
++                cancel(name);
++            }
++        },
++    };
++}
 diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
 new file mode 100644
 index 0000000..20780fc
@@ -774,6 +1009,41 @@ index 0000000..1e24a8a
 +        },
 +    };
 +}
+diff --git a/client/src/motion-flags.ts b/client/src/motion-flags.ts
+new file mode 100644
+index 0000000..dfd7e26
+--- /dev/null
++++ b/client/src/motion-flags.ts
+@@ -0,0 +1,29 @@
++// Bounded motion modules, one flag each, ahead of the extreme
++// UX/UI revamps: flipping a flag disables that surface's motion
++// without touching the others, and deleting the module removes
++// exactly its removal surface.
++//
++// - viewer (components/fullscreen-view/zoom-gestures.ts):
++//   off = no arena recognizers and no settles; the viewer is
++//   static, button/keyboard navigation swaps posts instantly.
++//   Removal: zoom-gestures.ts, crop.ts, and the ContentTab
++//   wiring that constructs the controller.
++// - sharedElement (components/fullscreen-view/shared-element.ts):
++//   off = enter/leave are instant, tile and chrome opacity are
++//   never written. Removal: shared-element.ts and the App.vue
++//   Transition hooks that call it.
++// - sidebar (components/sidebar/Sidebar.vue drawer motion):
++//   off = no drawer recognizer, no settle or stretch; the menu
++//   button toggles the class state instantly. Removal: the
++//   drawer recognizer and render/settle code in Sidebar.vue.
++//
++// User settings stay separate: enablePanZoom gates zoom only,
++// sidebarGestures gates the drawer gesture and haptics.
++
++export type MotionModule = "viewer" | "sharedElement" | "sidebar";
++
++export const motionFlags: Record<MotionModule, boolean> = {
++    viewer: true,
++    sharedElement: true,
++    sidebar: true,
++};
 -- 
 2.43.0
 

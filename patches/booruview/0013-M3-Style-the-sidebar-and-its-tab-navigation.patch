@@ -1,34 +1,38 @@
-From 48333f7be2299734e54a7cf16a58a646b396ffa6 Mon Sep 17 00:00:00 2001
+From 44a7846cb62462360d53581f2d451ae3e3cdc733 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
 
-Retain keyboard navigation, focus behavior and sidebar transitions with
-the Material surfaces.
-
-Assisted-By: OpenAI, Xiaomi
-
-fold:sidebar
+One progress value plus the arrival stretch drives
+drawer, scrim, and topbar FLIP through a single render
+function, fed by the arena drag and the animation
+registry during settle and stretch. Right swipe
+anywhere past the angle threshold opens 1:1 with the
+cursor; AOSP drawer semantics (MANUAL 0.4 opening
+haptic, silent closing, SUCCESS 0.5, fling 1000,
+DECELERATE_1_7 calculateDuration settle, stretch on
+opening arrival only, tap mid-settle resumes) and the
+menu button and Escape call the same settle function.
 
 Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.test.ts | 237 ++++++
- client/src/components/sidebar/Sidebar.vue     | 737 ++++++++++++++++--
+ client/src/components/sidebar/Sidebar.test.ts | 247 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 769 ++++++++++++++++--
  .../sidebar/footer/SidebarFooter.vue          | 343 ++++++--
  .../components/sidebar/main/SidebarMain.vue   | 149 +++-
  .../src/components/sidebar/tab-indicator.ts   |  57 ++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 6 files changed, 1374 insertions(+), 165 deletions(-)
+ 6 files changed, 1416 insertions(+), 165 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
-index 0000000..a5f3c2f
+index 0000000..224cb0c
 --- /dev/null
 +++ b/client/src/components/sidebar/Sidebar.test.ts
-@@ -0,0 +1,237 @@
+@@ -0,0 +1,247 @@
 +import { mount } from "@vue/test-utils";
 +import { nextTick, readonly, shallowRef } from "vue";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -252,25 +256,35 @@ index 0000000..a5f3c2f
 +        store.settings.sidebarClosed = true;
 +        const { wrapper, content } = await mountSidebar();
 +        const bg = wrapper.find(".topbar-bg").element as HTMLElement;
-+        const nav = wrapper.find(".nav-button-group")
-+            .element as HTMLElement;
++        const nav = wrapper.find(".nav-button-group").element as HTMLElement;
 +        Object.defineProperty(bg, "clientWidth", { value: 400 });
 +        const toggle = wrapper.find(
 +            'md-gb-icon-button[aria-label="Toggle sidebar"]',
 +        );
 +        await toggle.trigger("click");
-+        // Synchronously at the closed endpoint, not flashed open:
-+        // bg full width, nav at viewport right, drawer offscreen.
-+        expect(bg.style.transform).toBe("scaleX(1)");
-+        expect(nav.style.transform).toBe("translateX(94px)");
-+        expect(content.style.transform).toBe("translateX(-306px)");
++        // At the closed endpoint, not flashed open: bg full
++        // width, nav at viewport right, drawer offscreen. The
++        // first settle frame may have stepped a hair past it.
++        const scaleX = parseFloat(
++            bg.style.transform.match(/scaleX\(([\d.]+)\)/)?.[1] ?? "0",
++        );
++        expect(scaleX).toBeGreaterThan(0.99);
++        const navX = parseFloat(
++            nav.style.transform.match(/translateX\((-?[\d.]+)px\)/)?.[1] ?? "0",
++        );
++        expect(navX).toBeGreaterThan(90);
++        const contentX = parseFloat(
++            content.style.transform.match(/translateX\((-?[\d.]+)px\)/)?.[1] ??
++                "0",
++        );
++        expect(contentX).toBeLessThan(-300);
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..ff753d0 100644
+index 3a9be0f..58eb9a2 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,101 +1,646 @@
+@@ -1,101 +1,678 @@
  <script setup lang="ts">
 +import {
 +    computed,
@@ -286,7 +300,9 @@ index 3a9be0f..ff753d0 100644
 +import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
 +import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
 +import "@/material-web/labs/gb/styles/icon/md-gb-icon";
++import { createAnimationRegistry } from "@/animation-registry";
 +import { useBackDismiss } from "@/back-dismiss";
++import { motionFlags } from "@/motion-flags";
 +import { useIsMobile } from "@/composable";
 +import {
 +    createGestureArena,
@@ -308,10 +324,13 @@ index 3a9be0f..ff753d0 100644
 +const favoritesActive = computed(() => route.name === "favorites");
 +const isMobile = useIsMobile();
 +
-+// One progress value (0 closed, 1 open) drives drawer, scrim,
-+// and topbar FLIP, written straight to DOM style in rAF during
-+// drag/settle: transform/opacity only, no per-move Vue render
-+// and no layout reads after the gesture-start measure.
++// One progress value (0 closed, 1 open) plus the arrival
++// stretch drives drawer, scrim, and topbar FLIP through the
++// single render() below, fed by drag moves and the animation
++// registry during settle/stretch: transform/opacity only, no
++// per-move Vue render and no layout reads after the
++// gesture-start measure. The arena is the only pointer owner;
++// menu button and Escape call the same settle functions.
 +const containerRef = useTemplateRef<HTMLElement>("containerRef");
 +const contentRef = useTemplateRef<HTMLElement>("contentRef");
 +const scrimRef = useTemplateRef<HTMLElement>("scrimRef");
@@ -326,8 +345,8 @@ index 3a9be0f..ff753d0 100644
 +let drawerWidth = 306;
 +let viewportWidth = 400;
 +let topbarBgWidth = 400;
-+let rafId = 0;
-+let animToken = 0;
++const registry = createAnimationRegistry();
++let stretch = 0;
 +let dragStartProgress = 0;
 +let hapticFired = false;
 +let arenas: GestureArena[] = [];
@@ -397,6 +416,10 @@ index 3a9be0f..ff753d0 100644
 +    if (nav) {
 +        nav.style.transform = `translateX(${(1 - progress) * (viewportWidth - drawerWidth)}px)`;
 +    }
++    const inner = contentInnerRef.value;
++    if (inner) {
++        inner.style.transform = stretch > 0 ? `scaleX(${1 + stretch})` : "";
++    }
 +}
 +
 +function clearInline() {
@@ -442,13 +465,17 @@ index 3a9be0f..ff753d0 100644
 +}
 +
 +function animateTo(target: number, velocityPx = 0) {
-+    cancelAnimationFrame(rafId);
-+    const token = ++animToken;
++    registry.cancel("settle");
++    registry.cancel("stretch");
++    stretch = 0;
 +    phase = "settling";
 +    gestureActive.value = true;
 +    measure();
 +    const from = progress;
-+    const duration = reducedMotion() ? 0 : settleDuration(target, velocityPx);
++    const duration =
++        reducedMotion() || !motionFlags.sidebar
++            ? 0
++            : settleDuration(target, velocityPx);
 +    if (duration <= 0 || from === target) {
 +        progress = target;
 +        prevProgress = target;
@@ -463,54 +490,71 @@ index 3a9be0f..ff753d0 100644
 +    // inverted FLIP.
 +    render(from);
 +    const start = performance.now();
-+    const frame = (now: number) => {
-+        if (token !== animToken) {
-+            return;
-+        }
-+        const t = Math.min(1, (now - start) / duration);
-+        // DECELERATE_1_7
-+        const eased = 1 - Math.pow(1 - t, 3.4);
-+        render(from + (target - from) * eased);
-+        if (t < 1) {
-+            rafId = requestAnimationFrame(frame);
-+        } else {
++    registry.run(
++        "settle",
++        duration,
++        (_progress, now) => {
++            const t = Math.min(1, (now - start) / duration);
++            // DECELERATE_1_7
++            const eased = 1 - Math.pow(1 - t, 3.4);
++            render(from + (target - from) * eased);
++        },
++        (completed) => {
++            if (!completed) {
++                // Grabbed mid-settle: progress persists where
++                // caught and the drag owns it from here.
++                return;
++            }
 +            progress = target;
 +            prevProgress = target;
 +            phase = "idle";
 +            gestureActive.value = false;
-+            clearInline();
 +            if (target === 1 && from < 1) {
 +                stretchOnArrival(velocityPx);
++            } else {
++                clearInline();
 +            }
-+        }
-+    };
-+    rafId = requestAnimationFrame(frame);
++        },
++    );
 +}
 +
 +// Uniform unclipped contents stretch on opening arrival only:
 +// absorb the settle velocity as a brief scaleX past the drawer
-+// edge, decaying back. None after open, none closing.
++// edge, decaying back through the same render(). None after
++// open, none closing.
 +function stretchOnArrival(velocityPx: number) {
-+    const inner = contentInnerRef.value;
-+    if (!inner || reducedMotion() || !store.settings.sidebarGestures) {
++    if (
++        !contentInnerRef.value ||
++        reducedMotion() ||
++        !motionFlags.sidebar ||
++        !store.settings.sidebarGestures
++    ) {
++        clearInline();
 +        return;
 +    }
 +    const amount = Math.min(0.08, Math.abs(velocityPx) / 20000 + 0.02);
 +    const start = performance.now();
-+    const frame = (now: number) => {
-+        if (phase !== "idle" || progress !== 1) {
-+            inner.style.transform = "";
-+            return;
-+        }
-+        const t = Math.min(1, (now - start) / 200);
-+        const eased = 1 - Math.pow(1 - t, 3.4);
-+        inner.style.transform =
-+            t < 1 ? `scaleX(${1 + amount * (1 - eased)})` : "";
-+        if (t < 1) {
-+            requestAnimationFrame(frame);
-+        }
-+    };
-+    requestAnimationFrame(frame);
++    registry.run(
++        "stretch",
++        200,
++        (_progress, now) => {
++            if (phase !== "idle" || progress !== 1) {
++                stretch = 0;
++                render(progress);
++                return;
++            }
++            const t = Math.min(1, (now - start) / 200);
++            const eased = 1 - Math.pow(1 - t, 3.4);
++            stretch = t < 1 ? amount * (1 - eased) : 0;
++            render(progress);
++        },
++        (completed) => {
++            stretch = 0;
++            if (completed && phase === "idle") {
++                clearInline();
++            }
++        },
++    );
 +}
 +
 +function commitProgress(target: number, velocityPx = 0) {
@@ -621,6 +665,7 @@ index 3a9be0f..ff753d0 100644
 +        priority: 10,
 +        canCompete: (ae: ArenaEvent) =>
 +            isMobile() &&
++            motionFlags.sidebar &&
 +            store.settings.sidebarGestures &&
 +            ae.firstPointerType === "touch" &&
 +            store.fullscreenPostIndex === null &&
@@ -633,8 +678,9 @@ index 3a9be0f..ff753d0 100644
 +            return x > 0 ? progress < 1 : progress > 0;
 +        },
 +        onBegin: (ae: ArenaEvent) => {
-+            cancelAnimationFrame(rafId);
-+            animToken += 1;
++            registry.cancel("settle");
++            registry.cancel("stretch");
++            stretch = 0;
 +            measure();
 +            phase = "dragging";
 +            gestureActive.value = true;
@@ -710,7 +756,7 @@ index 3a9be0f..ff753d0 100644
 +});
 +
 +onUnmounted(() => {
-+    cancelAnimationFrame(rafId);
++    registry.dispose();
 +    for (const arena of arenas) {
 +        arena.dispose();
 +    }
@@ -800,7 +846,10 @@ index 3a9be0f..ff753d0 100644
 +                    aria-label="View search results"
 +                    title="View search results"
 +                    @click="goSearch"
-+                >
+                 >
+-                    <IconHeart class="bi" />
+-                </button>
+-            </RouterLink>
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
 +                        >search</md-gb-icon
 +                    >
@@ -813,10 +862,7 @@ index 3a9be0f..ff753d0 100644
 +                    aria-label="View favorites"
 +                    title="View favorites"
 +                    @click="goFavorites"
-                 >
--                    <IconHeart class="bi" />
--                </button>
--            </RouterLink>
++                >
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
 +                        >favorite</md-gb-icon
 +                    >
@@ -911,8 +957,10 @@ index 3a9be0f..ff753d0 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
-+
-+    @media (max-width: $mobile-width) {
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
 +        position: fixed;
 +        top: 0;
 +        bottom: 0;
@@ -946,10 +994,8 @@ index 3a9be0f..ff753d0 100644
 +
 +.sidebar-scrim {
 +    display: none;
- 
-     @media (max-width: $mobile-width) {
--        .sidebar-open & {
--            width: 100%;
++
++    @media (max-width: $mobile-width) {
 +        display: block;
 +        position: fixed;
 +        inset: 0;
@@ -968,7 +1014,7 @@ index 3a9be0f..ff753d0 100644
          }
      }
  }
-@@ -103,58 +648,94 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +680,94 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -1057,15 +1103,15 @@ index 3a9be0f..ff753d0 100644
 +        --container-color: var(--md-sys-color-surface);
 +        --icon-color: var(--md-sys-color-on-surface-variant);
 +    }
- 
--.btn-nav {
--    padding: 14px 9px;
--    width: $sidebar-btn-width - 10px;
++
 +    md-gb-button[selected]::part(btn) {
 +        --container-color: var(--md-sys-color-tertiary-container);
 +        --icon-color: var(--md-sys-color-on-tertiary-container);
 +    }
-+
+ 
+-.btn-nav {
+-    padding: 14px 9px;
+-    width: $sidebar-btn-width - 10px;
 +    .ui-icon {
 +        font-size: var(--icon-size);
 +    }
