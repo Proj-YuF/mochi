@@ -1,4 +1,4 @@
-From e4f913dfa58856491e9d72e85b49605f2df8d6ab Mon Sep 17 00:00:00 2001
+From 0dab02d949d135e02b12a9e91684e99f66b5fd4c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -12,23 +12,23 @@ fold:sidebar
 
 Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.test.ts | 219 ++++++
- client/src/components/sidebar/Sidebar.vue     | 730 ++++++++++++++++--
+ client/src/components/sidebar/Sidebar.test.ts | 237 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 742 ++++++++++++++++--
  .../sidebar/footer/SidebarFooter.vue          | 343 ++++++--
  .../components/sidebar/main/SidebarMain.vue   | 149 +++-
  .../src/components/sidebar/tab-indicator.ts   |  57 ++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 6 files changed, 1349 insertions(+), 165 deletions(-)
+ 6 files changed, 1379 insertions(+), 165 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
-index 0000000..1f5ae53
+index 0000000..a5f3c2f
 --- /dev/null
 +++ b/client/src/components/sidebar/Sidebar.test.ts
-@@ -0,0 +1,219 @@
+@@ -0,0 +1,237 @@
 +import { mount } from "@vue/test-utils";
 +import { nextTick, readonly, shallowRef } from "vue";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -247,12 +247,30 @@ index 0000000..1f5ae53
 +        expect(store.settings.sidebarClosed).toBe(true);
 +        expect(vibrate).not.toHaveBeenCalled();
 +    });
++
++    it("topbar FLIP endpoints step with progress, no target flash", async () => {
++        store.settings.sidebarClosed = true;
++        const { wrapper, content } = await mountSidebar();
++        const bg = wrapper.find(".topbar-bg").element as HTMLElement;
++        const nav = wrapper.find(".nav-button-group")
++            .element as HTMLElement;
++        Object.defineProperty(bg, "clientWidth", { value: 400 });
++        const toggle = wrapper.find(
++            'md-gb-icon-button[aria-label="Toggle sidebar"]',
++        );
++        await toggle.trigger("click");
++        // Synchronously at the closed endpoint, not flashed open:
++        // bg full width, nav at viewport right, drawer offscreen.
++        expect(bg.style.transform).toBe("scaleX(1)");
++        expect(nav.style.transform).toBe("translateX(94px)");
++        expect(content.style.transform).toBe("translateX(-306px)");
++    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..f29eb3a 100644
+index 3a9be0f..86d5675 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,101 +1,639 @@
+@@ -1,101 +1,651 @@
  <script setup lang="ts">
 +import {
 +    computed,
@@ -439,6 +457,11 @@ index 3a9be0f..f29eb3a 100644
 +        clearInline();
 +        return;
 +    }
++    // Paint the from-state synchronously: the closed class may
++    // already have flipped (button path), and waiting for the
++    // first rAF would flash the target state, reading as an
++    // inverted FLIP.
++    render(from);
 +    const start = performance.now();
 +    const frame = (now: number) => {
 +        if (token !== animToken) {
@@ -473,6 +496,11 @@ index 3a9be0f..f29eb3a 100644
 +        return;
 +    }
 +    const amount = Math.min(0.08, Math.abs(velocityPx) / 20000 + 0.02);
++    // Paint the from-state synchronously: the closed class may
++    // already have flipped (button path), and waiting for the
++    // first rAF would flash the target state, reading as an
++    // inverted FLIP.
++    render(from);
 +    const start = performance.now();
 +    const frame = (now: number) => {
 +        if (phase !== "idle" || progress !== 1) {
@@ -492,6 +520,8 @@ index 3a9be0f..f29eb3a 100644
 +
 +function commitProgress(target: number, velocityPx = 0) {
 +    phase = "settling";
++    measure();
++    render(progress);
 +    store.settings.sidebarClosed = target === 0;
 +    store.saveSettings();
 +    animateTo(target, velocityPx);
@@ -943,7 +973,7 @@ index 3a9be0f..f29eb3a 100644
          }
      }
  }
-@@ -103,58 +641,94 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +653,94 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
