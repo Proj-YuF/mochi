@@ -1,4 +1,4 @@
-From 66e963fb78f7d2733182a1a6702217b6bd016430 Mon Sep 17 00:00:00 2001
+From ce6064dbdbc0254d0af91c88208bb8e8fdf0a73c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -17,11 +17,12 @@ Assisted-By: Meta
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 127 ++++++++++++++++++-
+ client/src/components/PostContent.vue       |  26 +++-
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   1 +
- 9 files changed, 261 insertions(+), 134 deletions(-)
+ 10 files changed, 285 insertions(+), 136 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -546,6 +547,57 @@ index dc28d18..2ba896d 100644
  .post-container {
      display: flex;
      flex-direction: row;
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 017ee31..06f0546 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -78,7 +78,21 @@ function openPost() {
+               }
+             : null;
+     // Opening a post supersedes any dismiss flight in progress
+-    window.dispatchEvent(new CustomEvent("mochi-open-post"));
++    const tileRect = containerRef.value
++        ?.closest("button")
++        ?.getBoundingClientRect();
++    window.dispatchEvent(
++        new CustomEvent("mochi-open-post", {
++            detail: tileRect
++                ? {
++                      left: tileRect.left,
++                      top: tileRect.top,
++                      width: tileRect.width,
++                      height: tileRect.height,
++                  }
++                : null,
++        }),
++    );
+     store.fullscreenPostIndex = index;
+ }
+ 
+@@ -122,7 +136,11 @@ onUnmounted(() => {
+         type="button"
+         class="post"
+         :aria-label="`Open post ${post.id}`"
+-        :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
++        :style="{
++            maxHeight: maxHeight + 'px',
++            height: renderHeight + 'px',
++            containIntrinsicSize: `auto ${renderHeight}px`,
++        }"
+         @click="openPost"
+         @pointerdown="onPointerDown"
+         @pointerup="onPointerUp"
+@@ -164,6 +182,10 @@ onUnmounted(() => {
+     font-size: 0;
+     position: relative;
+     cursor: pointer;
++    // Masonry tiles off-screen skip layout/paint; intrinsic
++    // size (inline, exact render height, auto remembers) is
++    // the mandatory pair so no CLS or scrollbar jump
++    content-visibility: auto;
+ }
+ 
+ .content {
 diff --git a/client/src/store.ts b/client/src/store.ts
 index b191e74..012a393 100644
 --- a/client/src/store.ts

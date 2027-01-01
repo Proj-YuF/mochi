@@ -1,4 +1,4 @@
-From 8c0db77cafec49e7ffa23c035e4c5818e1ab6022 Mon Sep 17 00:00:00 2001
+From d5947bbc927a4243460f743d96c50e7c76259f8d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -26,7 +26,7 @@ Assisted-By: Meta
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../fullscreen-view/ContentTab.test.ts        |  179 +-
- .../components/fullscreen-view/ContentTab.vue |  666 +++-
+ .../components/fullscreen-view/ContentTab.vue |  682 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
  .../fullscreen-view/FullscreenView.vue        |  640 +++-
  .../fullscreen-view/InfoTab.test.ts           |    8 +
@@ -36,15 +36,15 @@ Assisted-By: Meta
  client/src/components/fullscreen-view/crop.ts |   82 +
  .../fullscreen-view/shared-element.test.ts    |  149 +
  .../fullscreen-view/shared-element.ts         |  525 ++++
- .../fullscreen-view/viewer-physics.test.ts    |   60 +
- .../fullscreen-view/viewer-physics.ts         |  437 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1140 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2676 +++++++++++++++++
+ .../fullscreen-view/viewer-physics.test.ts    |   87 +
+ .../fullscreen-view/viewer-physics.ts         |  462 +++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1163 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2755 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 27 files changed, 6807 insertions(+), 429 deletions(-)
+ 27 files changed, 6977 insertions(+), 429 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -705,7 +705,7 @@ index d98a10a..19e56f1 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..d44977f 100644
+index abd188a..7da8614 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,59 @@
@@ -916,7 +916,7 @@ index abd188a..d44977f 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,46 +202,174 @@ const previewUrls = computed(() => {
+@@ -37,46 +202,190 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -1059,9 +1059,25 @@ index abd188a..d44977f 100644
 -        emit("next");
 -    } else {
 -        emit("prev");
-+function onOpenPost() {
++function onOpenPost(e: Event) {
 +    interruptedDismiss = zoomGestures?.isDismissing() ?? false;
-+    zoomGestures?.cancelDismissFlight();
++    const detail = (e as CustomEvent).detail as {
++        left: number;
++        top: number;
++        width: number;
++        height: number;
++    } | null;
++    const stageRect = contentTab.value?.getBoundingClientRect();
++    zoomGestures?.cancelDismissFlight(
++        detail && stageRect
++            ? {
++                  left: detail.left - stageRect.left,
++                  top: detail.top - stageRect.top,
++                  width: detail.width,
++                  height: detail.height,
++              }
++            : null,
++    );
 +    const viewer = contentTab.value?.closest<HTMLElement>(
 +        ".fullscreen-viewer",
 +    );
@@ -1124,7 +1140,7 @@ index abd188a..d44977f 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -85,62 +378,137 @@ onMounted(() => {
+@@ -85,62 +394,137 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1312,7 +1328,7 @@ index abd188a..d44977f 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +517,109 @@ onUnmounted(() => {
+@@ -149,33 +533,109 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -3691,12 +3707,14 @@ index 0000000..057de93
 +}
 diff --git a/client/src/components/fullscreen-view/viewer-physics.test.ts b/client/src/components/fullscreen-view/viewer-physics.test.ts
 new file mode 100644
-index 0000000..e0def5c
+index 0000000..d29815c
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.test.ts
-@@ -0,0 +1,60 @@
+@@ -0,0 +1,87 @@
 +import { describe, expect, it } from "vitest";
 +import {
++    dismissScale,
++    dismissScaleRate,
 +    pageDirectionForRelease,
 +    pagingSettleVelocity,
 +    solveAnimatedPageScroll,
@@ -3755,12 +3773,37 @@ index 0000000..e0def5c
 +        expect(curve.at(300)).toBe(0);
 +    });
 +});
++
++describe("dismiss scale rubber-band", () => {
++    it("quadratic until 10%, then damped toward 2.5% floor", () => {
++        expect(dismissScale(0)).toBe(1);
++        expect(dismissScale(200)).toBeCloseTo(1 - 4.91e-6 * 40000, 10);
++        // Travel where raw quadratic hits 10%
++        const join = Math.sqrt(0.9 / 4.91e-6);
++        expect(dismissScale(join)).toBeCloseTo(0.1, 6);
++        expect(dismissScale(join + 200)).toBeLessThan(0.1);
++        expect(dismissScale(join + 200)).toBeGreaterThan(0.025);
++    });
++    it("never reaches floor or inverts, however hard the flick", () => {
++        for (const travel of [500, 1000, 5000, 100000]) {
++            expect(dismissScale(travel)).toBeGreaterThanOrEqual(0.025);
++            expect(dismissScale(travel)).toBeLessThanOrEqual(0.1);
++        }
++        expect(dismissScale(100000)).toBeCloseTo(0.025, 6);
++    });
++    it("rate weakens exponentially below 10%", () => {
++        const join = Math.sqrt(0.9 / 4.91e-6);
++        expect(Math.abs(dismissScaleRate(join + 400))).toBeLessThan(
++            Math.abs(dismissScaleRate(join)),
++        );
++    });
++});
 diff --git a/client/src/components/fullscreen-view/viewer-physics.ts b/client/src/components/fullscreen-view/viewer-physics.ts
 new file mode 100644
-index 0000000..9ef4964
+index 0000000..ca51f9e
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.ts
-@@ -0,0 +1,437 @@
+@@ -0,0 +1,462 @@
 +// Viewer physics: Astryx Lightbox springs/coast curves and
 +// constants, pure functions shared by the recognizer module.
 +// Split from zoom-gestures.ts so a revamp can replace the
@@ -3867,6 +3910,31 @@ index 0000000..9ef4964
 +        }
 +    }
 +    return hi;
++}
++
++// Dismiss shrink: Photos quadratic until 10% scale, then
++// exponentially damped toward a 2.5% lower bound so a hard
++// flick can never reach zero or invert. Derivative is
++// continuous at the 10% join
++export const DISMISS_SCALE_FLOOR = 0.025;
++export function dismissScale(travel: number): number {
++    const raw = 1 - 4.91e-6 * travel * travel;
++    if (raw >= 0.1) {
++        return raw;
++    }
++    return (
++        DISMISS_SCALE_FLOOR +
++        0.075 * Math.exp(-(0.1 - raw) / 0.075)
++    );
++}
++
++export function dismissScaleRate(travel: number): number {
++    const raw = 1 - 4.91e-6 * travel * travel;
++    const base = -2 * 4.91e-6 * travel;
++    if (raw >= 0.1) {
++        return base;
++    }
++    return base * Math.exp(-(0.1 - raw) / 0.075);
 +}
 +
 +export function decayRest(from: number, vel: number): number {
@@ -4200,10 +4268,10 @@ index 0000000..9ef4964
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e8c6495
+index 0000000..304bb0d
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1140 @@
+@@ -0,0 +1,1163 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5343,13 +5411,36 @@ index 0000000..e8c6495
 +        fire("pointerup", 1, 200, 400, "mouse");
 +        expect(onBackgroundTap).not.toHaveBeenCalled();
 +    });
++
++    it("second finger during dismiss drag settles to rest, never stranded", async () => {
++        fire("pointerdown", 1, 200, 300);
++        fire("pointermove", 1, 200, 460);
++        await sleep(30);
++        fire("pointerdown", 2, 260, 460);
++        // Drag both fingers, span changing then steady
++        fire("pointermove", 1, 180, 520);
++        fire("pointermove", 2, 300, 520);
++        await sleep(30);
++        fire("pointermove", 1, 180, 580);
++        fire("pointermove", 2, 300, 580);
++        await sleep(30);
++        fire("pointerup", 2, 300, 580);
++        fire("pointerup", 1, 180, 580);
++        await until(() => gestures.getScale() === 1, 3000);
++        await sleep(100);
++        expect(gestures.getScale()).toBe(1);
++        expect(gestures.isDismissing()).toBe(false);
++        expect(onDismissCommit).not.toHaveBeenCalled();
++        // Chrome/scrim restored, not stranded faded
++        expect(scrim.style.opacity === "" || scrim.style.opacity === "1").toBe(true);
++    });
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..41a21b4
+index 0000000..a5156ee
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2676 @@
+@@ -0,0 +1,2755 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -5509,7 +5600,12 @@ index 0000000..41a21b4
 +    restoreChrome: () => void;
 +    // Opening another post supersedes a dismiss flight: cancel
 +    // it cleanly, no commit callback for the old post
-+    cancelDismissFlight: () => void;
++    cancelDismissFlight: (originTile?: {
++        left: number;
++        top: number;
++        width: number;
++        height: number;
++    } | null) => void;
 +    zoomBy: (factor: number) => void;
 +    resetZoom: () => void;
 +    panBy: (dx: number, dy: number) => void;
@@ -5551,6 +5647,9 @@ index 0000000..41a21b4
 +    springVelocityAt,
 +    springSettleTime,
 +    decayRest,
++    dismissScale,
++    dismissScaleRate,
++    DISMISS_SCALE_FLOOR,
 +    evaluateCurve,
 +    curveEnd,
 +    curveDuration,
@@ -6012,7 +6111,10 @@ index 0000000..41a21b4
 +        model = {
 +            x: evaluateCurve(curves.x, now).value,
 +            y: evaluateCurve(curves.y, now).value,
-+            s: evaluateCurve(curves.s, now).value,
++            s: Math.max(
++                    DISMISS_SCALE_FLOOR,
++                    evaluateCurve(curves.s, now).value,
++                ),
 +        };
 +        if (clipCurves) {
 +            clip = {
@@ -6074,7 +6176,10 @@ index 0000000..41a21b4
 +                model = {
 +                    x: evaluateCurve(curves.x, now).value,
 +                    y: evaluateCurve(curves.y, now).value,
-+                    s: evaluateCurve(curves.s, now).value,
++                    s: Math.max(
++                    DISMISS_SCALE_FLOOR,
++                    evaluateCurve(curves.s, now).value,
++                ),
 +                };
 +                if (clipCurves) {
 +                    clip = {
@@ -6614,10 +6719,9 @@ index 0000000..41a21b4
 +            // the spring, no restart from rest. ds/dt of the
 +            // quadratic shrink at release travel.
 +            vel:
-+                -2 *
-+                4.91e-6 *
-+                Math.max(0, gesture?.lastDismissTrans.y ?? 0) *
-+                vel.y,
++                dismissScaleRate(
++                    Math.max(0, gesture?.lastDismissTrans.y ?? 0),
++                ) * vel.y,
 +            target: endModel.s,
 +            ...DISMISS_SIZE,
 +            t0: performance.now(),
@@ -7050,7 +7154,11 @@ index 0000000..41a21b4
 +            return;
 +        }
 +        const pinch = gesture.pinch;
-+        const target = releaseTarget(geom, model, pinch.centroid);
++        // Pinch that interrupted dismiss/page rests at fit on
++        // release, never strands a zoomed offset centre-screen
++        const target = gesture.restAfterPinch
++            ? { x: 0, y: 0, s: 1 }
++            : releaseTarget(geom, model, pinch.centroid);
 +        if (!sameModel(target, model)) {
 +            settleTo(target, {
 +                scaleVelocity: pinchReleaseScaleVelocity(pinch, now, ended),
@@ -7505,11 +7613,9 @@ index 0000000..41a21b4
 +                    }
 +                    if (g.mode === "pinch" && g.pinch?.begun && geom) {
 +                        const pinch = g.pinch;
-+                        const target = releaseTarget(
-+                            geom,
-+                            model,
-+                            pinch.centroid,
-+                        );
++                        const target = g.restAfterPinch
++                            ? { x: 0, y: 0, s: 1 }
++                            : releaseTarget(geom, model, pinch.centroid);
 +                        if (!sameModel(target, model)) {
 +                            settleTo(target, {
 +                                scaleVelocity: pinchReleaseScaleVelocity(
@@ -7566,6 +7672,24 @@ index 0000000..41a21b4
 +                    if (gesture?.caught && !tapHandled && !opts.isBusy()) {
 +                        settleAfterCatch();
 +                    }
++                    // Watchdog: recognizer transitions (dismiss
++                    // -> pinch/pan) must never strand model or
++                    // chrome mid-fade. Idle always settles.
++                    if (
++                        !dismissCommitting &&
++                        (chromeState === "drag" ||
++                            chromeState === "fading-rest")
++                    ) {
++                        restoreChrome(true);
++                    }
++                    if (
++                        gesture?.restAfterPinch &&
++                        !dismissCommitting &&
++                        !activeCurves &&
++                        (model.s !== 1 || model.x !== 0 || model.y !== 0)
++                    ) {
++                        settleTo({ x: 0, y: 0, s: 1 });
++                    }
 +                    pointers.clear();
 +                    gesture = null;
 +                    maybeReleasePromotion();
@@ -7588,7 +7712,7 @@ index 0000000..41a21b4
 +        // Astryx dismissTransform: centre follows finger, shrink
 +        // 1 - 4.91e-6 * travel^2 about the centre. No tile scrub
 +        // during drag; crop interpolates only on commit flight.
-+        const scale = Math.max(0, 1 - 4.91e-6 * travel * travel);
++        const scale = dismissScale(travel);
 +        model = {
 +            x: trans.x + ((1 - scale) * geom.fitW) / 2,
 +            y: trans.y + ((1 - scale) * geom.fitH) / 2,
@@ -7804,17 +7928,43 @@ index 0000000..41a21b4
 +            // in-flight gesture/settle; only model/chrome reset.
 +            const inFlight = pointers.size > 0 || pageCurve !== null;
 +            cancelAnimations();
-+            if (!inFlight) {
++            // Swipe right fast, swipe left fast: reversal can
++            // settle/drag back toward the old post after the
++            // commit fired but before identity lands. Resetting
++            // to 0 then jumps to the committed post. Compensate
++            // by one stride so shown content never moves; a
++            // reversal settle landing on the neighbour commits
++            // identity back.
++            const compensated =
++                commitDir !== 0 && pageCommitFired
++                    ? pageOffset + commitDir * pageStride()
++                    : 0;
++            if (compensated !== 0) {
++                const curveVel = pageCurve
++                    ? pageCurve.velocityAt(
++                          performance.now() - pageCurve.t0,
++                      )
++                    : 0;
++                cancelPageAnim();
++                renderPage(compensated);
++                if (gesture) {
++                    gesture.pageBase += commitDir * pageStride();
++                }
++                pageCommitFired = false;
++                if (pointers.size === 0) {
++                    const backDir = (commitDir * -1) as -1 | 1;
++                    settlePage(commitDir * pageStride(), curveVel, () => {
++                        pageCommitFired = true;
++                        opts.page?.onCommit(backDir);
++                    });
++                }
++            } else if (!inFlight) {
 +                cancelPageAnim();
 +                renderPage(0);
-+            } else if (commitDir !== 0) {
-+                // Identity shifted one page under the drag:
-+                // compensate track by one stride, kill the old
-+                // settle curve, keep pointers/arena alive.
-+                cancelPageAnim();
-+                renderPage(pageOffset + commitDir * pageStride());
++                pageCommitFired = false;
++            } else {
++                pageCommitFired = false;
 +            }
-+            pageCommitFired = false;
 +            // Post change (pager commit) must not resurrect
 +            // chrome the user hid.
 +            restoreChrome(true);
@@ -7875,7 +8025,7 @@ index 0000000..41a21b4
 +        restoreChrome() {
 +            restoreChrome();
 +        },
-+        cancelDismissFlight() {
++        cancelDismissFlight(originTile) {
 +            if (!dismissCommitting) {
 +                return;
 +            }
@@ -7895,8 +8045,28 @@ index 0000000..41a21b4
 +            // jump cut when another post supersedes.
 +            const { duration, easing } = motionTokens(el);
 +            const ease = bezierEasing(easing);
-+            const from = { ...model };
-+            const fromClip = { ...clip };
++            // Scale-up origin is the NEW tile tapped, not the
++            // old post's caught dismiss position
++            geom ??= measure();
++            const origin =
++                originTile && geom
++                    ? coverCrop(originTile, {
++                          left: geom.fitX,
++                          top: geom.fitY,
++                          width: geom.fitW,
++                          height: geom.fitH,
++                      })
++                    : null;
++            const from = origin
++                ? { x: origin.x, y: origin.y, s: origin.s }
++                : { ...model };
++            const fromClip = origin
++                ? { clipX: origin.clipX, clipY: origin.clipY }
++                : { ...clip };
++            if (origin) {
++                model = { ...from };
++                clip = { ...fromClip };
++            }
 +            const chrome = getChrome();
 +            const fromScrim = readOpacity("scrim", chrome.scrim, 1);
 +            const fromBar = readOpacity("bar", chrome.bar, 1);

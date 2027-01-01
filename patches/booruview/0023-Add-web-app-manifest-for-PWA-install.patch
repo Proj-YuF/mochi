@@ -1,4 +1,4 @@
-From 091278eedeef1b8b62b3d76fdb57b4facc80e5e0 Mon Sep 17 00:00:00 2001
+From c8b878b12e5e9ebba3dc792165f533af3c035231 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 09:04:41 +0000
 Subject: [PATCH] Add web app manifest for PWA install
