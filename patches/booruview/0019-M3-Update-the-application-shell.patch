@@ -1,4 +1,4 @@
-From ac6ad28f20a64d404bb28849aa7d744dd7efa031 Mon Sep 17 00:00:00 2001
+From 66e963fb78f7d2733182a1a6702217b6bd016430 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -16,11 +16,12 @@ Assisted-By: Meta
  client/src/App.vue                          | 130 +++++++++++---------
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 123 +++++++++++++++++-
+ client/src/components/PostContainer.vue     | 127 ++++++++++++++++++-
+ client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   1 +
- 8 files changed, 257 insertions(+), 130 deletions(-)
+ 9 files changed, 261 insertions(+), 134 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -60,7 +61,7 @@ index bc94a66..29c8e4d 100644
  
    vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 36ba468..ac895d7 100644
+index 4bd2dcf..1f59bd8 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -210,7 +211,7 @@ index 36ba468..ac895d7 100644
  }
  
  .app {
-@@ -163,24 +171,28 @@ onUnmounted(() => {
+@@ -163,12 +171,6 @@ onUnmounted(() => {
      flex-direction: row;
      flex: 1;
      min-height: 0;
@@ -222,7 +223,8 @@ index 36ba468..ac895d7 100644
 -    }
  }
  
- main {
+ /* Grid under a fully opaque viewer scrim need not paint:
+@@ -188,12 +190,22 @@ main {
      flex: 1;
      min-height: 0;
      overflow-y: auto;
@@ -370,7 +372,7 @@ index a70d397..e24814c 100644
 +    });
  });
 diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
-index dc28d18..362b0b5 100644
+index dc28d18..2ba896d 100644
 --- a/client/src/components/PostContainer.vue
 +++ b/client/src/components/PostContainer.vue
 @@ -1,5 +1,12 @@
@@ -387,7 +389,7 @@ index dc28d18..362b0b5 100644
  import store from "@/store";
  import PostContent from "./PostContent.vue";
  
-@@ -16,10 +23,16 @@ type ColumnDimensions = {
+@@ -16,18 +23,24 @@ type ColumnDimensions = {
      width: number;
  };
  
@@ -405,6 +407,16 @@ index dc28d18..362b0b5 100644
  }>();
  
  const container = useTemplateRef("container");
+ const containerWidth = ref(0);
+ 
+ const maxPostHeight = computed(() => store.settings.maxPostHeight ?? 99999);
+-const colGap = 5;
+-const postGap = 5;
++const colGap = 2;
++const postGap = 2;
+ 
+ const theme = {
+     colGap: `${colGap}px`,
 @@ -126,8 +139,38 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
      return ordered;
  });
@@ -534,6 +546,28 @@ index dc28d18..362b0b5 100644
  .post-container {
      display: flex;
      flex-direction: row;
+diff --git a/client/src/store.ts b/client/src/store.ts
+index b191e74..012a393 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1150,7 +1150,7 @@ const store = reactive<Store>({
+         sidebarClosed: true,
+         columnCount: 3,
+         columnSizing: "dynamic",
+-        columnWidth: 400,
++        columnWidth: 180,
+         consented: false,
+         enableClickImageToChange: true,
+         enablePanZoom: true,
+@@ -1164,7 +1164,7 @@ const store = reactive<Store>({
+         highResImages: true,
+         highResVideos: true,
+         lastViewedTipIndex: -1,
+-        maxPostHeight: 600,
++        maxPostHeight: 350,
+         muteVideo: true,
+         newsLastViewedAt: new Date(0),
+         queryHistory: [],
 diff --git a/client/src/views/FavoritesView.test.ts b/client/src/views/FavoritesView.test.ts
 index f147325..518d058 100644
 --- a/client/src/views/FavoritesView.test.ts

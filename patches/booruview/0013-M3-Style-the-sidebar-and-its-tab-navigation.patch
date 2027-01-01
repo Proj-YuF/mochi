@@ -1,4 +1,4 @@
-From fe3ff4de2419e9b9e46820558a9ebcd129e51a68 Mon Sep 17 00:00:00 2001
+From 55e2a394bf49dbcc25fb6ac78fa257cdb17d8187 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -16,24 +16,24 @@ menu button and Escape call the same settle function.
 
 Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.test.ts | 136 ++++++
- client/src/components/sidebar/Sidebar.vue     | 429 ++++++++++++++----
+ client/src/components/sidebar/Sidebar.test.ts | 134 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 385 ++++++++++++++----
  .../components/sidebar/footer/SettingsTab.vue |  16 -
- .../sidebar/footer/SidebarFooter.vue          | 298 +++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 149 ++++--
+ .../sidebar/footer/SidebarFooter.vue          | 298 +++++++++++---
+ .../components/sidebar/main/SidebarMain.vue   | 149 +++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 7 files changed, 918 insertions(+), 183 deletions(-)
+ 7 files changed, 871 insertions(+), 184 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
-index 0000000..3dc5c23
+index 0000000..0773c6d
 --- /dev/null
 +++ b/client/src/components/sidebar/Sidebar.test.ts
-@@ -0,0 +1,136 @@
+@@ -0,0 +1,134 @@
 +import { mount } from "@vue/test-utils";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { readonly, shallowRef } from "vue";
@@ -141,19 +141,17 @@ index 0000000..3dc5c23
 +        expect(store.settings.sidebarClosed).toBe(true);
 +    });
 +
-+    it("toggle writes no inline transforms, endpoints are CSS vars", async () => {
++    it("toggle writes no inline transforms, topbar always full width", async () => {
 +        store.settings.sidebarClosed = true;
 +        const { wrapper, content } = await mountSidebar();
 +        const container = wrapper.find(".sidebar-container")
 +            .element as HTMLElement;
-+        // Drawer 306 of a 400 viewport: topbar scale and nav
-+        // offset align the open endpoints exactly.
++        // No topbar scale/nav offset vars: sidebar state never
++        // impacts topbar width.
 +        expect(
 +            container.style.getPropertyValue("--topbar-open-scale"),
-+        ).toBe("0.765");
-+        expect(container.style.getPropertyValue("--nav-closed-x")).toBe(
-+            "94px",
-+        );
++        ).toBe("");
++        expect(container.style.getPropertyValue("--nav-closed-x")).toBe("");
 +        const toggle = wrapper.find(
 +            'md-gb-icon-button[aria-label="Toggle sidebar"]',
 +        );
@@ -171,10 +169,10 @@ index 0000000..3dc5c23
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..d97c212 100644
+index 3a9be0f..567bbcf 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,101 +1,336 @@
+@@ -1,101 +1,304 @@
  <script setup lang="ts">
 +import { computed, nextTick, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import { useRoute, useRouter } from "vue-router";
@@ -203,33 +201,8 @@ index 3a9be0f..d97c212 100644
 +// Drawer gestures are scrapped: menu button, scrim tap, and
 +// Escape only. Open/close is a CSS transition (expressive
 +// default spatial spring) on transform/opacity, so no
-+// per-frame JS runs on low-end devices. measure() only sets
-+// the two endpoint variables the topbar transition needs,
-+// on mount and resize; endpoints align by construction.
-+const containerRef = useTemplateRef<HTMLElement>("containerRef");
-+const contentRef = useTemplateRef<HTMLElement>("contentRef");
-+const topbarBgRef = useTemplateRef<HTMLElement>("topbarBgRef");
-+
-+function measure() {
-+    const container = containerRef.value;
-+    if (!container) {
-+        return;
-+    }
-+    const viewportWidth = window.innerWidth || 400;
-+    const drawerWidth =
-+        contentRef.value?.clientWidth ||
-+        Math.min(306, Math.max(1, viewportWidth - 64));
-+    const topbarBgWidth = topbarBgRef.value?.clientWidth || viewportWidth;
-+    container.style.setProperty(
-+        "--topbar-open-scale",
-+        `${drawerWidth / topbarBgWidth}`,
-+    );
-+    container.style.setProperty(
-+        "--nav-closed-x",
-+        `${viewportWidth - drawerWidth}px`,
-+    );
-+}
-+
++// per-frame JS runs on low-end devices. Topbar is always
++// full width; drawer open/close never changes its geometry.
 +function setClosed(closed: boolean) {
 +    store.settings.sidebarClosed = closed;
 +    store.saveSettings();
@@ -259,14 +232,11 @@ index 3a9be0f..d97c212 100644
 +}
 +
 +onMounted(() => {
-+    measure();
 +    document.addEventListener("keydown", onKeyDown);
-+    window.addEventListener("resize", measure);
 +});
 +
 +onUnmounted(() => {
 +    document.removeEventListener("keydown", onKeyDown);
-+    window.removeEventListener("resize", measure);
 +});
 +
 +function goSearch() {
@@ -285,7 +255,6 @@ index 3a9be0f..d97c212 100644
  
  <template>
      <header
-+        ref="containerRef"
          class="sidebar-container"
 -        :class="{ closed: store.settings.sidebarClosed }"
 +        :class="{
@@ -302,7 +271,7 @@ index 3a9be0f..d97c212 100644
 -                    store.saveSettings();
 -                "
 -                title="toggle sidebar"
-+            <div ref="topbarBgRef" class="topbar-bg" aria-hidden="true"></div>
++            <div class="topbar-bg" aria-hidden="true"></div>
 +            <md-gb-icon-button
 +                color="tonal"
 +                size="sm"
@@ -383,7 +352,6 @@ index 3a9be0f..d97c212 100644
 +
 +        <div
 +            id="sidebar-content"
-+            ref="contentRef"
 +            class="content"
 +            :inert="store.settings.sidebarClosed"
 +        >
@@ -451,22 +419,18 @@ index 3a9be0f..d97c212 100644
  
 -        .sidebar-closed & {
 -            height: auto;
-+        // Expressive default spatial spring, CSS only: the
++        // Default spatial spring, overbounce removed
++        // (cubic-bezier y <= 1), drawer + scrim only: topbar
++        // geometry snaps, no scale FLIP repaint. CSS only: the
 +        // compositor runs it, no per-frame JS or layout.
 +        @media (prefers-reduced-motion: no-preference) {
 +            &.sidebar-motion {
-+                .content,
-+                .nav-button-group {
++                .content {
 +                    transition: translate
 +                        var(--md-sys-motion-spring-default-spatial-duration)
-+                        var(--md-sys-motion-spring-default-spatial);
++                        cubic-bezier(0.38, 1, 0.22, 1);
 +                }
 +
-+                .topbar-bg {
-+                    transition: scale
-+                        var(--md-sys-motion-spring-default-spatial-duration)
-+                        var(--md-sys-motion-spring-default-spatial);
-+                }
 +
 +                .sidebar-scrim {
 +                    transition:
@@ -474,7 +438,7 @@ index 3a9be0f..d97c212 100644
 +                            var(
 +                                --md-sys-motion-spring-default-spatial-duration
 +                            )
-+                            var(--md-sys-motion-spring-default-spatial),
++                            cubic-bezier(0.38, 1, 0.22, 1),
 +                        visibility 0s linear
 +                            var(
 +                                --md-sys-motion-spring-default-spatial-duration
@@ -487,7 +451,7 @@ index 3a9be0f..d97c212 100644
 +                            var(
 +                                --md-sys-motion-spring-default-spatial-duration
 +                            )
-+                            var(--md-sys-motion-spring-default-spatial),
++                            cubic-bezier(0.38, 1, 0.22, 1),
 +                        visibility 0s;
 +                }
 +            }
@@ -504,8 +468,10 @@ index 3a9be0f..d97c212 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
-+
-+    @media (max-width: $mobile-width) {
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
 +        position: fixed;
 +        top: 0;
 +        bottom: 0;
@@ -517,7 +483,9 @@ index 3a9be0f..d97c212 100644
 +        background-color: var(--md-sys-color-surface-container);
 +        border-start-end-radius: var(--md-sys-shape-corner-xl);
 +        border-end-end-radius: var(--md-sys-shape-corner-xl);
-+        box-shadow: var(--md-sys-elevation-shadow-2);
++        box-shadow: none;
++        contain: layout paint;
++        will-change: translate;
 +        translate: 0 0;
 +        // Horizontal drags go to the arena, vertical scroll stays native
 +        touch-action: pan-y;
@@ -539,10 +507,8 @@ index 3a9be0f..d97c212 100644
 +
 +.sidebar-scrim {
 +    display: none;
- 
-     @media (max-width: $mobile-width) {
--        .sidebar-open & {
--            width: 100%;
++
++    @media (max-width: $mobile-width) {
 +        display: block;
 +        position: fixed;
 +        inset: 0;
@@ -561,7 +527,7 @@ index 3a9be0f..d97c212 100644
          }
      }
  }
-@@ -103,58 +338,92 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +306,78 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -584,19 +550,13 @@ index 3a9be0f..d97c212 100644
 +        top: 0;
 +        left: 0;
 +        z-index: 2;
-+        inline-size: var(--sidebar-drawer-inline-size);
++        inline-size: 100%;
 +        background-color: transparent;
 +        box-shadow: none;
 +        touch-action: pan-y;
      }
 +}
- 
--    .router-link-active {
--        .btn-sidebar {
--            color: $color-primary-light;
--            filter: drop-shadow(
--                0 0 5px transparentize($color-primary-light, 0.6)
--            );
++
 +.topbar-bg {
 +    display: none;
 +
@@ -608,16 +568,16 @@ index 3a9be0f..d97c212 100644
 +        z-index: -1;
 +        block-size: 100%;
 +        // Radius sits offscreen when closed at scaleX(1)
-+        inline-size: calc(100vw + var(--md-sys-shape-corner-xl));
++        inline-size: 100%;
 +        background-color: var(--container-color);
-+        border-start-end-radius: var(--md-sys-shape-corner-xl);
-+        border-end-end-radius: var(--md-sys-shape-corner-xl);
-+        transform-origin: left center;
-+        scale: var(--topbar-open-scale, 1) 1;
-+
-+        .closed & {
-+            scale: 1 1;
-         }
+ 
+-    .router-link-active {
+-        .btn-sidebar {
+-            color: $color-primary-light;
+-            filter: drop-shadow(
+-                0 0 5px transparentize($color-primary-light, 0.6)
+-            );
+-        }
      }
  }
  
@@ -635,31 +595,24 @@ index 3a9be0f..d97c212 100644
 -        height: 100%;
 -        vertical-align: baseline;
 +.nav-button-group {
-+    @media (max-width: $mobile-width) {
-+        translate: 0 0;
 +
-+        .closed & {
-+            translate: var(--nav-closed-x, 0px) 0;
-+        }
++    md-gb-button::part(btn) {
++        --container-color: var(--md-sys-color-surface);
++        --icon-color: var(--md-sys-color-on-surface-variant);
      }
 -}
  
 -.btn-toggle {
 -    padding: 6px;
 -}
-+    md-gb-button::part(btn) {
-+        --container-color: var(--md-sys-color-surface);
-+        --icon-color: var(--md-sys-color-on-surface-variant);
++    md-gb-button[selected]::part(btn) {
++        --container-color: var(--md-sys-color-tertiary-container);
++        --icon-color: var(--md-sys-color-on-tertiary-container);
 +    }
  
 -.btn-nav {
 -    padding: 14px 9px;
 -    width: $sidebar-btn-width - 10px;
-+    md-gb-button[selected]::part(btn) {
-+        --container-color: var(--md-sys-color-tertiary-container);
-+        --icon-color: var(--md-sys-color-on-tertiary-container);
-+    }
-+
 +    .ui-icon {
 +        font-size: var(--icon-size);
 +    }
