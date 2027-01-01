@@ -1,4 +1,4 @@
-From e792f39044c2e116c94499cd9c4d7c7e39baf086 Mon Sep 17 00:00:00 2001
+From 29af2844dba1bd90928aa4267f382eba9701442c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -11,7 +11,7 @@ Assisted-By: OpenAI, Meta, Xiaomi
  client/src/back-dismiss.test.ts               | 194 +++++++++
  client/src/back-dismiss.ts                    | 284 +++++++++++++
  client/src/components/DropdownMenu.test.ts    |  27 ++
- client/src/components/DropdownMenu.vue        | 186 +++++++--
+ client/src/components/DropdownMenu.vue        | 196 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
  client/src/components/tag-chip/Chip.test.ts   | 104 +++++
  client/src/components/tag-chip/Chip.vue       | 220 +++++++----
@@ -19,7 +19,7 @@ Assisted-By: OpenAI, Meta, Xiaomi
  .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
  .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
  client/src/types.ts                           |   4 +
- 11 files changed, 1326 insertions(+), 216 deletions(-)
+ 11 files changed, 1335 insertions(+), 217 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -554,10 +554,10 @@ index 9d932ba..ac85958 100644
              await opened();
  
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 488ac47..1dd9101 100644
+index 488ac47..d6d34d4 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
-@@ -1,13 +1,25 @@
+@@ -1,13 +1,33 @@
  <script setup lang="ts">
 -import { computed, toValue, useTemplateRef } from "vue";
 +import { computed, nextTick, toValue, useTemplateRef, watch } from "vue";
@@ -575,6 +575,14 @@ index 488ac47..1dd9101 100644
  const show = defineModel("show", { required: true });
  
  const viewport = useViewportSize();
++// A menu anchored inside the modal viewer dialog must
++// render inside it: teleported to body it sits under the
++// top layer and inert
++const teleportTarget = computed(() =>
++    toValue(props.el)?.closest(".fullscreen-viewer")
++        ? ".fullscreen-viewer"
++        : "body",
++);
 +// Back dismisses the menu instead of navigating away
 +useBackDismiss(
 +    () => show.value === true,
@@ -585,7 +593,7 @@ index 488ac47..1dd9101 100644
  useDismiss(
      () => [container, props.el],
      () => {
-@@ -15,6 +27,81 @@ useDismiss(
+@@ -15,6 +35,81 @@ useDismiss(
      },
  );
  
@@ -667,11 +675,13 @@ index 488ac47..1dd9101 100644
  const menuPosition = computed(() => {
      const el = toValue(props.el);
  
-@@ -54,7 +141,17 @@ const menuPosition = computed(() => {
+@@ -53,8 +148,18 @@ const menuPosition = computed(() => {
+ </script>
  
  <template>
-     <Teleport to="body">
+-    <Teleport to="body">
 -        <div v-if="show" ref="container" class="dropdown" :style="menuPosition">
++    <Teleport :to="teleportTarget">
 +        <div
 +            v-if="show"
 +            ref="container"
@@ -686,7 +696,7 @@ index 488ac47..1dd9101 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,45 +160,88 @@ const menuPosition = computed(() => {
+@@ -63,45 +168,88 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>

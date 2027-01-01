@@ -1,4 +1,4 @@
-From 99c54068d1e838c6fdaa023a53f0167c7cbd66c5 Mon Sep 17 00:00:00 2001
+From 759bdcecafb851ed1ec513fd5c1cbc2aa6fa7c22 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH] [M3] Style disclosures and feedback surfaces
@@ -14,7 +14,7 @@ Assisted-By: OpenAI, Meta
  client/src/components/FeedbackModal.vue       | 225 ++++++++++--------
  .../components/NightlyMaintenanceBanner.vue   |  33 ++-
  client/src/components/SnackbarHost.test.ts    |  49 ++++
- client/src/components/SnackbarHost.vue        |  69 ++++++
+ client/src/components/SnackbarHost.vue        |  76 ++++++
  client/src/components/StaticBanner.vue        |  44 ----
  client/src/components/Toast.test.ts           |  36 ---
  client/src/components/Toast.vue               |  66 -----
@@ -22,7 +22,7 @@ Assisted-By: OpenAI, Meta
  client/src/main.test.ts                       |  25 +-
  client/src/main.ts                            |  14 +-
  client/src/views/LandingView.vue              |   1 +
- 14 files changed, 427 insertions(+), 369 deletions(-)
+ 14 files changed, 434 insertions(+), 369 deletions(-)
  delete mode 100644 client/src/components/Banner.test.ts
  delete mode 100644 client/src/components/Banner.vue
  create mode 100644 client/src/components/SnackbarHost.test.ts
@@ -762,10 +762,10 @@ index 0000000..acfe7c3
 +});
 diff --git a/client/src/components/SnackbarHost.vue b/client/src/components/SnackbarHost.vue
 new file mode 100644
-index 0000000..ecb4e17
+index 0000000..3945c04
 --- /dev/null
 +++ b/client/src/components/SnackbarHost.vue
-@@ -0,0 +1,69 @@
+@@ -0,0 +1,76 @@
 +<script setup lang="ts">
 +import { computed, watch } from "vue";
 +import "@/material-web/labs/gb/components/snackbar/md-gb-snackbar";
@@ -803,21 +803,28 @@ index 0000000..ecb4e17
 +</script>
 +
 +<template>
-+    <md-gb-snackbar
-+        v-if="head"
-+        :key="head.id"
-+        fixed
-+        open
-+        :label-text="head.label"
-+        :action-label="head.actionLabel || undefined"
-+        :has-close-button="head.hasCloseButton"
-+        :timeout-ms="head.timeoutMs"
-+        :class="{
-+            'snackbar-error': head.kind === 'error',
-+            'mochi-viewer-dark': store.fullscreenPostIndex !== null,
-+        }"
-+        @close="onClose"
-+    ></md-gb-snackbar>
++    <!-- Inside the modal viewer dialog while it is open,
++         or the snackbar is inert under the top layer -->
++    <Teleport
++        to=".fullscreen-viewer"
++        :disabled="store.fullscreenPostIndex === null"
++    >
++        <md-gb-snackbar
++            v-if="head"
++            :key="head.id"
++            fixed
++            open
++            :label-text="head.label"
++            :action-label="head.actionLabel || undefined"
++            :has-close-button="head.hasCloseButton"
++            :timeout-ms="head.timeoutMs"
++            :class="{
++                'snackbar-error': head.kind === 'error',
++                'mochi-viewer-dark': store.fullscreenPostIndex !== null,
++            }"
++            @close="onClose"
++        ></md-gb-snackbar>
++    </Teleport>
 +</template>
 +
 +<style lang="scss" scoped>

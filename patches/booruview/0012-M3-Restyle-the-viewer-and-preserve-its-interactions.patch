@@ -1,4 +1,4 @@
-From 37d28fd3a61f9267c8f42b0be2bae11b1a10cc16 Mon Sep 17 00:00:00 2001
+From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -30,12 +30,12 @@ Assisted-By: Meta
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    4 +-
- .../fullscreen-view/ContentTab.test.ts        |  169 +-
- .../components/fullscreen-view/ContentTab.vue |  679 +++-
- .../fullscreen-view/FullscreenView.test.ts    |  144 +-
- .../fullscreen-view/FullscreenView.vue        |  698 +++-
+ .../fullscreen-view/ContentTab.test.ts        |  180 +-
+ .../components/fullscreen-view/ContentTab.vue |  769 +++-
+ .../fullscreen-view/FullscreenView.test.ts    |  185 +-
+ .../fullscreen-view/FullscreenView.vue        |  834 ++++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
- .../components/fullscreen-view/InfoTab.vue    |  139 +-
+ .../components/fullscreen-view/InfoTab.vue    |  153 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
@@ -43,15 +43,15 @@ Assisted-By: Meta
  .../fullscreen-view/shared-element.ts         |  614 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1406 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3157 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8097 insertions(+), 448 deletions(-)
+ 30 files changed, 8416 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -529,12 +529,13 @@ index 0a9f084..4aebdd1 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..288528b 100644
+index d98a10a..6926e05 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
-@@ -1,21 +1,10 @@
+@@ -1,21 +1,11 @@
  import { mount } from "@vue/test-utils";
  import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { nextTick } from "vue";
  import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
 +import { createGestureHost, gestureHostKey } from "@/gesture-arena";
  import store from "@/store";
@@ -555,7 +556,7 @@ index d98a10a..288528b 100644
  const route = { name: "search", params: { page: "1", query: "" } };
  const push = vi.fn();
  
-@@ -46,10 +35,13 @@ const makePost = (
+@@ -46,10 +36,13 @@ const makePost = (
  
  let wrapper: ReturnType<typeof mount> | null = null;
  
@@ -571,7 +572,7 @@ index d98a10a..288528b 100644
      wrapper = w;
      return w;
  }
-@@ -67,7 +59,6 @@ describe("ContentTab", () => {
+@@ -67,7 +60,6 @@ describe("ContentTab", () => {
          store.settings.swapLeftRightPostNavButtons = false;
          store.settings.favorites = [];
          store.missingUrls.clear();
@@ -579,7 +580,7 @@ index d98a10a..288528b 100644
      });
  
      afterEach(() => {
-@@ -76,34 +67,63 @@ describe("ContentTab", () => {
+@@ -76,40 +68,75 @@ describe("ContentTab", () => {
          vi.restoreAllMocks();
      });
  
@@ -656,15 +657,29 @@ index d98a10a..288528b 100644
 -        const w = mountContentTab(makePost(1));
 -        expect(w.find(".hidden-nav-left-btn").exists()).toBe(false);
 -        expect(w.find(".hidden-nav-right-btn").exists()).toBe(false);
-+    it("wraps the current video for paging gestures", () => {
++    it("wraps the current video for paging gestures", async () => {
 +        const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++        await nextTick();
 +        expect(
 +            w.find(".pager-slide-current .fullscreen-video-box video").exists(),
 +        ).toBe(true);
      });
  
-     it("renders a video element for a video post", () => {
-@@ -141,20 +161,6 @@ describe("ContentTab", () => {
+-    it("renders a video element for a video post", () => {
++    it("sample image covers the video until it can play", async () => {
+         const w = mountContentTab(makePost(1, "https://example.com/movie.mp4"));
++        await nextTick();
+         expect(w.find("video").exists()).toBe(true);
+-        expect(w.find("img.fullscreen-content").exists()).toBe(false);
++        const sample = w.find("img.video-sample");
++        expect(sample.exists()).toBe(true);
++        expect(sample.classes()).not.toContain("fading");
++        await w.find("video").trigger("canplay");
++        expect(w.find("img.video-sample").classes()).toContain("fading");
+     });
+ 
+     it("renders an image element for a static post", () => {
+@@ -141,20 +168,6 @@ describe("ContentTab", () => {
          );
      });
  
@@ -685,7 +700,7 @@ index d98a10a..288528b 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
-@@ -206,4 +212,67 @@ describe("ContentTab", () => {
+@@ -206,4 +219,67 @@ describe("ContentTab", () => {
              "https://example.com/anim.gif",
          );
      });
@@ -754,7 +769,7 @@ index d98a10a..288528b 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..f49f68c 100644
+index abd188a..d2dbc18 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,64 @@
@@ -832,14 +847,17 @@ index abd188a..f49f68c 100644
 +const contentTab = useTemplateRef("contentTab");
  const isVideo = useIsVideo(() => post);
 -const emit = defineEmits(["prev", "next"]);
-+const emit = defineEmits(["dismiss"]);
++const emit = defineEmits(["dismiss", "page-settled"]);
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +70,140 @@ const media = computed(() => [
+@@ -30,117 +70,509 @@ const media = computed(() => [
      },
  ]);
  
+-const previewUrls = computed(() => {
+-    if (!post.lowres_url_optimized.length) {
+-        return [];
 +function neighborData(getPost: () => Post | null) {
 +    const neighborContent = useFullscreenMediaURLs(() => getPost() ?? post);
 +    const neighborIsVideo = useIsVideo(() => getPost() ?? post);
@@ -897,13 +915,76 @@ index abd188a..f49f68c 100644
 +const displayedNext = nextNeighbor;
 +const activeKinds = new Set<string>();
 +const motionActive = ref(false);
++// Videos show the sample image until enter/pager motion
++// fully settles, then switch to the actual video: decoding
++// and playing mid-flight is the lag. Sample fades out over
++// the video once it can play
++const videoSettled = ref(false);
++const videoReady = ref(false);
++const sampleGone = ref(false);
++watch(videoReady, (ready) => {
++    if (ready) {
++        setTimeout(() => {
++            sampleGone.value = true;
++        }, 120);
+     }
+-    return [post.lowres_url_optimized];
+ });
+-
+-usePanZoom({
+-    enable: () => store.settings.enablePanZoom && !isVideo.value,
+-    el: () => imgRef.value?.img ?? null,
+-    key: () => post.id,
+-});
+-
+-function onNavLeftClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("next");
+-    } else {
+-        emit("prev");
++let enterObserver: MutationObserver | null = null;
++function maybeSettleVideo() {
++    if (!isVideo.value || videoSettled.value) {
++        return;
++    }
++    const viewer = contentTab.value?.closest(".fullscreen-viewer");
++    const entering = viewer?.classList.contains("viewer-enter-active");
++    if (!entering && !motionActive.value) {
++        videoSettled.value = true;
++        enterObserver?.disconnect();
++        enterObserver = null;
+     }
+ }
+-
+-function onNavRightClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("prev");
++function watchEnterSettle() {
++    const viewer = contentTab.value?.closest(".fullscreen-viewer");
++    if (!viewer) {
++        maybeSettleVideo();
++        return;
++    }
++    enterObserver?.disconnect();
++    enterObserver = new MutationObserver(() => maybeSettleVideo());
++    enterObserver.observe(viewer, {
++        attributes: true,
++        attributeFilter: ["class"],
++    });
++    maybeSettleVideo();
++}
 +function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
 +    if (active) {
 +        activeKinds.add(kind);
-+    } else {
+     } else {
+-        emit("next");
 +        activeKinds.delete(kind);
 +    }
 +    motionActive.value = activeKinds.size > 0;
++    if (kind === "page" && !active) {
++        emit("page-settled");
++        maybeSettleVideo();
++    }
 +    if (kind === "dismiss" && !active) {
 +        // Dismiss settled back (or finished): clear the flight
 +        // state so the grid re-hides under the opaque viewer
@@ -918,9 +999,19 @@ index abd188a..f49f68c 100644
 +                el.style.pointerEvents = "";
 +            }
 +        }
-+    }
-+}
-+
+     }
+ }
+ 
+-// Allows stationary clicks to "pass-through" the image and hit the nav buttons
+-const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
+-    if (e.button !== 0) {
+-        return;
+-    }
+-    const x = e.clientX;
+-    const y = e.clientY;
+-    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
+-        if (!el) {
+-            continue;
 +// A gesture commit settles the track onto the neighbor slide,
 +// then navigation swaps the post; the track resets with no
 +// animation. Button/keyboard navigation instead slides the
@@ -930,20 +1021,39 @@ index abd188a..f49f68c 100644
 +let commitDir: -1 | 0 | 1 = 0;
 +watch(
 +    () => post.id,
-+    async () => {
++    async (_newId, oldId) => {
++        videoSettled.value = false;
++        videoReady.value = false;
++        sampleGone.value = false;
 +        zoomGestures?.reset(commitPending ? commitDir : 0, interruptedDismiss);
 +        if (commitPending) {
 +            commitPending = false;
++            watchEnterSettle();
 +            return;
-+        }
+         }
+-        const r = el.getBoundingClientRect();
+-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+-            el.click();
 +        if (interruptedDismiss) {
 +            interruptedDismiss = false;
-+            return;
-+        }
++            watchEnterSettle();
+             return;
+         }
 +        await nextTick();
 +        // Button/keyboard slide goes through the pager settle
-+        // owner, so a grab catches it like a gesture settle
-+        zoomGestures?.slideFrom(slideFrom === "right" ? 1 : -1);
++        // owner, so a grab catches it like a gesture settle.
++        // Presses coalesced into one watch advance identity
++        // by more than one page: compensate every page, or
++        // the excess snaps. Old post offset in the new
++        // window is the page delta
++        const oldOffset = windowPosts.findIndex((p) => p?.id === oldId) - 2;
++        const delta = oldOffset !== -3 ? -oldOffset : 0;
++        if (delta !== 0) {
++            zoomGestures?.slideFrom(delta > 0 ? 1 : -1, Math.abs(delta));
++        } else {
++            zoomGestures?.slideFrom(slideFrom === "right" ? 1 : -1);
++        }
++        watchEnterSettle();
 +    },
 +);
 +
@@ -958,10 +1068,11 @@ index abd188a..f49f68c 100644
 +
 +defineExpose({
 +    getScale: () => zoomGestures?.getScale() ?? 1,
++    getPageOffset: () => zoomGestures?.getPageOffset() ?? 0,
++    getPageStride: () => zoomGestures?.getPageStride() ?? 0,
 +    canKeyboardZoom: () =>
 +        !!zoomGestures &&
 +        store.settings.enablePanZoom &&
-+        !isVideo.value &&
 +        !zoomGestures.isActive() &&
 +        !contentTab.value
 +            ?.closest(".fullscreen-viewer")
@@ -974,18 +1085,13 @@ index abd188a..f49f68c 100644
 +    panBy: (dx: number, dy: number) => zoomGestures?.panBy(dx, dy),
 +});
 +
- const previewUrls = computed(() => {
-     if (!post.lowres_url_optimized.length) {
-         return [];
-@@ -37,110 +211,292 @@ const previewUrls = computed(() => {
-     return [post.lowres_url_optimized];
++const previewUrls = computed(() => {
++    if (!post.lowres_url_optimized.length) {
++        return [];
+     }
++    return [post.lowres_url_optimized];
  });
  
--usePanZoom({
--    enable: () => store.settings.enablePanZoom && !isVideo.value,
--    el: () => imgRef.value?.img ?? null,
--    key: () => post.id,
--});
 +// Astryx-modelled gestures (zoom-gestures.ts): pinch/double-tap
 +// zoom-to-point with overshoot, touch momentum coast and
 +// rubber-banding, drag-to-dismiss at fitted size, and the
@@ -1017,7 +1123,7 @@ index abd188a..f49f68c 100644
 +                contentTab.value?.closest<HTMLElement>(".tab") ??
 +                contentTab.value ??
 +                null,
-+            enabled: () => store.settings.enablePanZoom && !isVideo.value,
++            enabled: () => store.settings.enablePanZoom,
 +            isBusy: () =>
 +                contentTab.value
 +                    ?.closest(".fullscreen-viewer")
@@ -1122,12 +1228,7 @@ index abd188a..f49f68c 100644
 +    },
 +    { flush: "post" },
 +);
- 
--function onNavLeftClick() {
--    if (store.settings.swapLeftRightPostNavButtons) {
--        emit("next");
--    } else {
--        emit("prev");
++
 +function onOpenPost(e: Event) {
 +    interruptedDismiss = zoomGestures?.isDismissing() ?? false;
 +    const detail = (e as CustomEvent).detail as {
@@ -1151,32 +1252,21 @@ index abd188a..f49f68c 100644
 +    if (viewer) {
 +        viewer.style.pointerEvents = "";
 +        viewer.classList.remove("viewer-dismissing");
-     }
--}
--
--function onNavRightClick() {
--    if (store.settings.swapLeftRightPostNavButtons) {
--        emit("prev");
--    } else {
--        emit("next");
++    }
 +    const el = imgRef.value?.img ?? videoWrapRef.value;
 +    if (el) {
 +        el.style.pointerEvents = "";
-     }
- }
-+onMounted(() => window.addEventListener("mochi-open-post", onOpenPost));
++    }
++}
+ onMounted(() => {
+-    // Since the touch event isn't being blocked we need to prevent the user from
+-    // overscrolling the page (refresh by pulling down)
+-    htmlRoot.classList.add(overscrollCssClass);
++    window.addEventListener("mochi-open-post", onOpenPost);
++    watchEnterSettle();
+ });
 +onUnmounted(() => window.removeEventListener("mochi-open-post", onOpenPost));
- 
--// Allows stationary clicks to "pass-through" the image and hit the nav buttons
--const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
--    if (e.button !== 0) {
--        return;
--    }
--    const x = e.clientX;
--    const y = e.clientY;
--    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
--        if (!el) {
--            continue;
++
 +watch(
 +    () => post.id,
 +    () => {
@@ -1188,28 +1278,17 @@ index abd188a..f49f68c 100644
 +        if (viewer) {
 +            viewer.style.pointerEvents = "";
 +            viewer.classList.remove("viewer-dismissing");
-         }
--        const r = el.getBoundingClientRect();
--        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
--            el.click();
--            return;
++        }
 +        const el = imgRef.value?.img ?? videoWrapRef.value;
 +        if (el) {
 +            el.style.pointerEvents = "";
-         }
--    }
--});
--
--onMounted(() => {
--    // Since the touch event isn't being blocked we need to prevent the user from
--    // overscrolling the page (refresh by pulling down)
--    htmlRoot.classList.add(overscrollCssClass);
--});
++        }
 +    },
 +);
  
  onUnmounted(() => {
 -    htmlRoot.classList.remove(overscrollCssClass);
++    enterObserver?.disconnect();
 +    mounted = false;
 +    zoomGestures?.dispose();
 +    zoomGestures = null;
@@ -1294,6 +1373,7 @@ index abd188a..f49f68c 100644
 +                        class="fullscreen-video-box"
 +                    >
 +                        <FallbackVideo
++                            v-if="videoSettled"
 +                            class="fullscreen-content"
 +                            :media="media"
 +                            :posterUrls="[post.lowres_url_optimized]"
@@ -1302,6 +1382,15 @@ index abd188a..f49f68c 100644
 +                            :key="`video-${post.id}`"
 +                            controls
 +                            loop
++                            @canplay="videoReady = true"
++                        />
++                        <img
++                            v-if="!sampleGone"
++                            draggable="false"
++                            class="video-sample"
++                            :class="{ fading: videoReady }"
++                            :src="post.lowres_url_optimized || post.lowres_url"
++                            alt=""
 +                        />
 +                    </div>
 +                    <div v-else class="fullscreen-image-box">
@@ -1360,7 +1449,7 @@ index abd188a..f49f68c 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +505,114 @@ onUnmounted(() => {
+@@ -149,33 +581,132 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1438,14 +1527,10 @@ index abd188a..f49f68c 100644
 +
 +.pager-slide:not(.pager-slide-current) {
 +    overflow: hidden;
- }
- 
--.hidden-nav-btn {
--    z-index: 1;
++}
++
 +.pager-loading {
-     position: absolute;
--    top: 0;
--    bottom: 0;
++    position: absolute;
 +    inset: 0;
 +    display: grid;
 +    place-items: center;
@@ -1459,16 +1544,38 @@ index abd188a..f49f68c 100644
 +        border-top-color: var(--md-sys-color-primary);
 +        animation: pager-spin 800ms linear infinite;
 +    }
++}
++
++@keyframes pager-spin {
++    to {
++        transform: rotate(360deg);
++    }
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
++.pager-slide {
+     position: absolute;
+-    top: 0;
+-    bottom: 0;
++    inset: 0;
++    will-change: transform;
  }
  
 -.hidden-nav-left-btn {
 -    /* left button takes up 33% of the screen */
 -    left: 0;
 -    right: 67%;
-+@keyframes pager-spin {
-+    to {
-+        transform: rotate(360deg);
-+    }
++.fullscreen-video-box {
++    position: absolute;
++    inset: 0;
++    display: flex;
++    justify-content: center;
++    align-items: center;
++    touch-action: none;
++    // Zoom/pan model pivots top-left like the image
++    transform-origin: 0 0;
++    user-select: none;
  }
  
 -.hidden-nav-right-btn {
@@ -1477,23 +1584,23 @@ index abd188a..f49f68c 100644
 -    */
 -    left: 33%;
 -    right: 0;
-+.pager-slide {
++.video-sample {
 +    position: absolute;
 +    inset: 0;
-+    will-change: transform;
-+}
++    inline-size: 100%;
++    block-size: 100%;
++    object-fit: contain;
++    pointer-events: none;
++    opacity: 1;
++    transition: opacity 100ms linear;
 +
-+.fullscreen-video-box {
-+    position: absolute;
-+    inset: 0;
-+    display: flex;
-+    justify-content: center;
-+    align-items: center;
-+    touch-action: none;
++    &.fading {
++        opacity: 0;
++    }
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..5ca2f99 100644
+index 67b84cb..5d33aba 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1541,16 +1648,63 @@ index 67b84cb..5ca2f99 100644
  function pressKey(key: string) {
      document.dispatchEvent(
          new KeyboardEvent("keydown", { key, bubbles: true }),
-@@ -130,6 +145,50 @@ describe("FullscreenView", () => {
-         expect(contentBtn.classes()).not.toContain("active");
+@@ -116,18 +131,89 @@ describe("FullscreenView", () => {
+         vi.useRealTimers();
      });
  
+-    it("renders content tab by default and switches to info tab on button click", async () => {
++    it("info button toggles the overlay, no image button", async () => {
+         await setupPosts(3);
+         const wrapper = mountView(0);
+ 
+-        const contentBtn = wrapper.find('button[title="view content"]');
++        expect(wrapper.find('button[title="view content"]').exists()).toBe(
++            false,
++        );
+         const infoBtn = wrapper.find('button[title="view tags"]');
+-        expect(contentBtn.classes()).toContain("active");
+-        expect(infoBtn.classes()).not.toContain("active");
++        expect(infoBtn.attributes("aria-pressed")).toBe("false");
++        expect(wrapper.find(".info-overlay").exists()).toBe(false);
++
++        await infoBtn.trigger("click");
++        expect(infoBtn.attributes("aria-pressed")).toBe("true");
++        expect(wrapper.find(".info-overlay").exists()).toBe(true);
++        // Overlay lives in the chrome layer so it fades with it
++        expect(wrapper.find(".viewer-chrome .info-overlay").exists()).toBe(
++            true,
++        );
+ 
+         await infoBtn.trigger("click");
+-        expect(infoBtn.classes()).toContain("active");
+-        expect(contentBtn.classes()).not.toContain("active");
++        expect(infoBtn.attributes("aria-pressed")).toBe("false");
++        expect(wrapper.find(".info-overlay").exists()).toBe(false);
++    });
++
++    it("gesture-active clears after a window pointerup", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(0);
++        const viewer = wrapper.find(".fullscreen-viewer");
++        viewer.element.dispatchEvent(
++            new MouseEvent("pointerdown", { bubbles: true }),
++        );
++        await nextTick();
++        expect(viewer.classes()).toContain("viewer-gesture-active");
++        // Pointer capture retargets the up to the arena host;
++        // the window listener must still end the gesture
++        window.dispatchEvent(new MouseEvent("pointerup"));
++        await new Promise((r) => setTimeout(r, 700));
++        await nextTick();
++        expect(viewer.classes()).not.toContain("viewer-gesture-active");
++    });
++
 +    it("toolbar is one tab stop, arrows rove, info overlays viewer", async () => {
 +        await setupPosts(3);
 +        const wrapper = mountView(0);
 +        document.body.append(wrapper.element);
 +        const controls = wrapper.findAll(".tab-menu button, .tab-menu a");
-+        expect(controls).toHaveLength(4);
++        expect(controls).toHaveLength(3);
 +        const stops = () =>
 +            controls.filter((c) => c.attributes("tabindex") === "0");
 +        expect(stops()).toHaveLength(1);
@@ -1567,7 +1721,7 @@ index 67b84cb..5ca2f99 100644
 +        expect(stops()).toHaveLength(1);
 +        expect(controls[1].attributes("tabindex")).toBe("0");
 +        // Info overlays: content stays mounted under it
-+        await controls[1].trigger("click");
++        await controls[0].trigger("click");
 +        expect(wrapper.find(".info-overlay").exists()).toBe(true);
 +        expect(wrapper.find(".content-tab").exists()).toBe(true);
 +    });
@@ -1587,12 +1741,10 @@ index 67b84cb..5ca2f99 100644
 +        );
 +        await btn.trigger("click");
 +        expect(store.tagsForPost).toHaveBeenCalled();
-+    });
-+
+     });
+ 
      it("escape closes the viewer by resetting fullscreenPostIndex", async () => {
-         await setupPosts(3);
-         store.fullscreenPostIndex = 1;
-@@ -226,8 +285,8 @@ describe("FullscreenView", () => {
+@@ -226,8 +312,8 @@ describe("FullscreenView", () => {
          vi.spyOn(store, "maxPage").mockReturnValue(1);
          const wrapper = mountView(2);
  
@@ -1603,7 +1755,7 @@ index 67b84cb..5ca2f99 100644
  
          const before = store.fullscreenPostIndex;
          pressKey("ArrowRight");
-@@ -266,7 +325,11 @@ describe("FullscreenView", () => {
+@@ -266,7 +352,11 @@ describe("FullscreenView", () => {
          store.fullscreenPostIndex = 0;
          const addFav = vi
              .spyOn(store, "addFavoritePosts")
@@ -1616,7 +1768,7 @@ index 67b84cb..5ca2f99 100644
          const wrapper = mountView(0);
  
          await wrapper.find('button[title="favorite"]').trigger("click");
-@@ -340,10 +403,12 @@ describe("FullscreenView", () => {
+@@ -340,10 +430,12 @@ describe("FullscreenView", () => {
      it("previous-image button is disabled when there is no previous post", async () => {
          await setupPosts(3);
          const wrapper = mountView(0);
@@ -1633,7 +1785,7 @@ index 67b84cb..5ca2f99 100644
      });
  
      it("adds and then removes the fav-animation class around the favorite toggle", async () => {
-@@ -365,15 +430,16 @@ describe("FullscreenView", () => {
+@@ -365,15 +457,16 @@ describe("FullscreenView", () => {
          expect(favBtn.classes()).not.toContain("fav-animation");
      });
  
@@ -1654,7 +1806,7 @@ index 67b84cb..5ca2f99 100644
      });
  
      it("click with cursor movement beyond the threshold does not close the viewer", async () => {
-@@ -382,8 +448,8 @@ describe("FullscreenView", () => {
+@@ -382,8 +475,8 @@ describe("FullscreenView", () => {
          expect(store.fullscreenPostIndex).toBe(0);
  
          const tab = wrapper.find(".tab");
@@ -1665,7 +1817,7 @@ index 67b84cb..5ca2f99 100644
          expect(store.fullscreenPostIndex).toBe(0);
      });
  
-@@ -399,4 +465,56 @@ describe("FullscreenView", () => {
+@@ -399,4 +492,58 @@ describe("FullscreenView", () => {
          pressKey("Escape");
          expect(store.chipMenu).toBeNull();
      });
@@ -1695,11 +1847,13 @@ index 67b84cb..5ca2f99 100644
 +        expect(store.fullscreenPostIndex).toBe(0);
 +    });
 +
-+    it("exposes dialog semantics and image alt text", async () => {
++    it("is a native modal dialog with image alt text", async () => {
 +        await setupPosts(3);
 +        const wrapper = mountView(1);
 +        const viewer = wrapper.find(".fullscreen-viewer");
-+        expect(viewer.attributes("role")).toBe("dialog");
++        expect(viewer.element.tagName).toBe("DIALOG");
++        expect((viewer.element as HTMLDialogElement).open).toBe(true);
++        expect(viewer.attributes("role")).toBeUndefined();
 +        expect(viewer.attributes("aria-label")).toBe("Post 1");
 +        expect(
 +            wrapper.find("img.fullscreen-content").attributes("alt"),
@@ -1723,10 +1877,10 @@ index 67b84cb..5ca2f99 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..9ef319a 100644
+index 3341518..98135d1 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -1,29 +1,50 @@
+@@ -1,29 +1,54 @@
  <script setup lang="ts">
 -import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
 +import {
@@ -1783,11 +1937,15 @@ index 3341518..9ef319a 100644
 +        gestureActive.value = false;
 +    }, 600);
 +}
++// Pointer capture retargets pointerup to the arena host, so
++// an up handler on the viewer never fires and the class
++// stuck on. Window sees every release and cancel
++const viewerRef = useTemplateRef<HTMLDialogElement>("viewerRef");
 +
  const { postIndex, pushExtraRoute } = defineProps<{
      postIndex: number;
      pushExtraRoute: boolean;
-@@ -37,81 +58,215 @@ const { posts, page, nextPost, prevPost } = usePostList();
+@@ -37,81 +62,235 @@ const { posts, page, nextPost, prevPost } = usePostList();
  const viewPosts = ref<Post[]>(posts.value);
  const post = computed(() => viewPosts.value[postIndex]);
  
@@ -1811,7 +1969,9 @@ index 3341518..9ef319a 100644
 +// in offscreen slots so rapid swipes never wait on pool rotation.
 +const windowPosts = computed<(Post | null)[]>(() =>
 +    [-2, -1, 0, 1, 2].map((offset) =>
-+        offset === 0 ? post.value : (viewPosts.value[postIndex + offset] ?? null),
++        offset === 0
++            ? post.value
++            : (viewPosts.value[postIndex + offset] ?? null),
 +    ),
 +);
  
@@ -1831,6 +1991,18 @@ index 3341518..9ef319a 100644
 +});
 +const contentTabRef =
 +    useTemplateRef<InstanceType<typeof ContentTab>>("contentTabRef");
++// Rapid arrow/button presses queue instead of advancing
++// identity past the pager's two-slide compensation cover,
++// which snapped. One queued page drains per settle rest
++let pendingNav = 0;
++function onPageSettled() {
++    if (pendingNav === 0 || store.fullscreenPostIndex === null) {
++        return;
++    }
++    const dir = pendingNav > 0 ? 1 : -1;
++    pendingNav -= dir;
++    void navigate(dir as -1 | 1);
++}
 +const favAnimation = ref(false);
 +// Prev/next are fine-pointer only: media query plus actual
 +// fine-pointer activity, so touch laptops/phones never show
@@ -1844,10 +2016,7 @@ index 3341518..9ef319a 100644
 +function onFocusIn(e: FocusEvent) {
 +    // Tap focus on a phone also fires focusin; only keyboard
 +    // focus is :focus-visible, and only that shows prev/next.
-+    if (
-+        e.target instanceof Element &&
-+        e.target.matches(":focus-visible")
-+    ) {
++    if (e.target instanceof Element && e.target.matches(":focus-visible")) {
 +        finePointer.value = true;
 +    }
 +}
@@ -1916,6 +2085,14 @@ index 3341518..9ef319a 100644
  
 -function close() {
 +function close(animated = true) {
++    pendingNav = 0;
++    // Release the modal at once: the leave flight is
++    // non-blocking and the grid must be interactive during
++    // it, not inert under a top-layer dialog. The element
++    // stays rendered (display override) for the flight
++    if (viewerRef.value?.open) {
++        viewerRef.value.close();
++    }
      store.chipMenu = null;
 +    openingSample.value = null;
 +    // Content-policy exclusion closes immediately, without the
@@ -1944,7 +2121,8 @@ index 3341518..9ef319a 100644
 +    // Viewer shortcuts must let open menus and dialogs handle their own keys.
 +    if (
 +        e.target instanceof Element &&
-+        e.target.closest('[role="menu"], dialog')
++        (e.target.closest('[role="menu"]') ||
++            e.target.closest("dialog:not(.fullscreen-viewer)"))
 +    ) {
 +        return;
 +    }
@@ -2054,7 +2232,7 @@ index 3341518..9ef319a 100644
          caught = true;
          showNextPost();
      } else if (e.key.toUpperCase() === "F") {
-@@ -130,13 +285,16 @@ const isVideo = useIsVideo(() => post.value);
+@@ -130,17 +309,30 @@ const isVideo = useIsVideo(() => post.value);
  const tabClasses = computed(() => {
      // Center unless we're displaying an image and viewing the content tab.
      // Image viewing uses panzoom which breaks when the container is flexbox
@@ -2073,7 +2251,21 @@ index 3341518..9ef319a 100644
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +308,14 @@ async function showNextPost() {
+ async function showNextPost() {
++    const offset = contentTabRef.value?.getPageOffset() ?? 0;
++    const stride = contentTabRef.value?.getPageStride() ?? 0;
++    if (stride > 0 && offset > stride) {
++        // Still settling from more than a stride behind:
++        // queue this press, identity advances at rest. An
++        // opposite press first cancels queued pages
++        pendingNav =
++            pendingNav < 0 ? pendingNav + 1 : Math.min(pendingNav + 1, 8);
++        return;
++    }
+     const nav = nextPost.value;
+     if (nav === null) {
+         return;
+@@ -150,7 +342,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -2089,7 +2281,21 @@ index 3341518..9ef319a 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +334,12 @@ async function showPrevPost() {
+@@ -160,6 +359,13 @@ async function showNextPost() {
+ }
+ 
+ async function showPrevPost() {
++    const offset = contentTabRef.value?.getPageOffset() ?? 0;
++    const stride = contentTabRef.value?.getPageStride() ?? 0;
++    if (stride > 0 && offset < -stride) {
++        pendingNav =
++            pendingNav > 0 ? pendingNav - 1 : Math.max(pendingNav - 1, -8);
++        return;
++    }
+     const nav = prevPost.value;
+     if (nav === null) {
+         return;
+@@ -169,7 +375,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -2103,7 +2309,7 @@ index 3341518..9ef319a 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,25 +349,98 @@ async function showPrevPost() {
+@@ -179,34 +390,133 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -2208,44 +2414,81 @@ index 3341518..9ef319a 100644
      wasClosedFromBackButton.value = true;
      close();
  }
-@@ -205,8 +448,10 @@ function onBrowserBack() {
+ 
  const downloadUrl = useDownloadURL(() => post.value);
  
++function onDialogCancel(e: Event) {
++    // Escape with a menu open dismisses the menu only
++    e.preventDefault();
++    if (store.chipMenu) {
++        store.chipMenu = null;
++        return;
++    }
++    close();
++}
++
  onMounted(() => {
-+    window.addEventListener("pointermove", onPointerActivity, { passive: true });
-+    window.addEventListener("pointerdown", onPointerActivity, { passive: true });
++    // Native modal: top layer, background inert, focus
++    // contained, tab cannot reach the sidebar (MWG dialog)
++    if (viewerRef.value && !viewerRef.value.open) {
++        viewerRef.value.showModal();
++    }
++    window.addEventListener("pointerup", gestureEnded, { passive: true });
++    window.addEventListener("pointercancel", gestureEnded, {
++        passive: true,
++    });
++    window.addEventListener("blur", gestureEnded);
++    window.addEventListener("pointermove", onPointerActivity, {
++        passive: true,
++    });
++    window.addEventListener("pointerdown", onPointerActivity, {
++        passive: true,
++    });
 +    document.addEventListener("focusin", onFocusIn);
      document.addEventListener("keydown", onKeyDown, { capture: true });
 -
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
      // can't override the back button behavior
-@@ -222,6 +467,9 @@ onMounted(() => {
+@@ -222,6 +532,17 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
++    if (gestureIdleTimer) clearTimeout(gestureIdleTimer);
++    gestureActive.value = false;
++    if (viewerRef.value?.open) {
++        viewerRef.value.close();
++    }
++    window.removeEventListener("pointerup", gestureEnded);
++    window.removeEventListener("pointercancel", gestureEnded);
++    window.removeEventListener("blur", gestureEnded);
 +    window.removeEventListener("pointermove", onPointerActivity);
 +    window.removeEventListener("pointerdown", onPointerActivity);
 +    document.removeEventListener("focusin", onFocusIn);
      document.removeEventListener("keydown", onKeyDown, { capture: true });
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
-@@ -235,49 +483,124 @@ onUnmounted(() => {
+@@ -235,104 +556,167 @@ onUnmounted(() => {
  </script>
  
  <template>
 -    <div class="fullscreen-viewer">
 -        <ScreenCover />
-+    <div
++    <dialog
++        ref="viewerRef"
 +        class="fullscreen-viewer mochi-viewer-dark"
 +        :class="{ 'viewer-gesture-active': gestureActive }"
 +        @pointerdown.capture="gestureBegan"
-+        @pointerup.capture="gestureEnded"
-+        @pointercancel.capture="gestureEnded"
-+        @wheel.capture="gestureBegan(); gestureEnded()"
-+        @keydown.capture="gestureBegan(); gestureEnded()"
++        @wheel.capture="
++            gestureBegan();
++            gestureEnded();
++        "
++        @keydown.capture="
++            gestureBegan();
++            gestureEnded();
++        "
++        @cancel="onDialogCancel"
 +        :data-post-id="post.id"
-+        role="dialog"
 +        :aria-label="`Post ${post.id}`"
 +    >
 +        <ScreenCover blackout />
@@ -2278,108 +2521,52 @@ index 3341518..9ef319a 100644
 +                    :slide-from="slideFrom"
 +                    :navigate="navigate"
 +                    @dismiss="close"
-+                />
-+                <!-- Tag info overlays the viewer on a surface
-+                     background instead of replacing it as a tab -->
-+                <InfoTab
-+                    v-if="currentTab == 'info'"
-+                    class="info-overlay"
-+                    :post="post"
-+                    :active="currentTab == 'info'"
++                    @page-settled="onPageSettled"
 +                />
              </div>
  
+-            <footer
+-                class="tab-menu"
+-                :class="{ flipped: store.settings.fullscreenViewMenuRotate }"
+-                :style="
+-                    menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
+-                "
+-            >
+-                <button
+-                    class="menu-btn"
+-                    :class="{ active: currentTab == 'content' }"
+-                    @click="currentTab = 'content'"
+-                    title="view content"
+-                >
+-                    <IconImage class="bi" />
+-                </button>
+-                <button
+-                    class="menu-btn"
+-                    :class="{ active: currentTab == 'info' }"
+-                    @click="currentTab = 'info'"
+-                    title="view tags"
+-                >
+-                    <IconInfoCircle class="bi" />
+-                </button>
+-                <button
+-                    class="menu-btn fav-btn"
+-                    :class="{
+-                        favorited: isFavorited,
+-                        'fav-animation': favAnimation,
+-                    }"
+-                    @click="toggleFavorite"
+-                    title="favorite"
 +            <!-- Back top-left only (tonal, toolbar container
 +                 colour); prev/next fine-pointer only, mid-edge,
 +                 standard, no backgrounds. Layer passes clicks
 +                 through; buttons and toolbar take their own. -->
-+            <div
-+                class="viewer-chrome"
-+                :class="{ 'fine-pointer': finePointer }"
-+            >
++            <div class="viewer-chrome" :class="{ 'fine-pointer': finePointer }">
 +                <md-gb-icon-button
 +                    class="chrome-btn chrome-back"
 +                    type="button"
 +                    @click="close()"
 +                    title="back"
 +                    aria-label="back"
-+                >
-+                    <md-gb-icon aria-hidden="true">arrow_back</md-gb-icon>
-+                </md-gb-icon-button>
-+                <md-gb-icon-button
-+                    class="chrome-btn chrome-prev"
-+                    color="standard"
-+                    type="button"
-+                    title="previous image"
-+                    aria-label="previous image"
-+                    @click="showPrevPost"
-+                    :disabled="prevPost === null"
-+                >
-+                    <md-gb-icon aria-hidden="true">arrow_back</md-gb-icon>
-+                </md-gb-icon-button>
-+                <md-gb-icon-button
-+                    class="chrome-btn chrome-next"
-+                    color="standard"
-+                    type="button"
-+                    title="next image"
-+                    aria-label="next image"
-+                    @click="showNextPost"
-+                    :disabled="nextPost === null"
-+                >
-+                    <md-gb-icon aria-hidden="true">arrow_forward</md-gb-icon>
-+                </md-gb-icon-button>
-+
-             <footer
-                 class="tab-menu"
-                 :class="{ flipped: store.settings.fullscreenViewMenuRotate }"
-                 :style="
-                     menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
-                 "
-+                role="toolbar"
-+                aria-label="Fullscreen viewer actions"
-             >
-                 <button
-                     class="menu-btn"
-                     :class="{ active: currentTab == 'content' }"
-+                    :aria-pressed="currentTab == 'content'"
-+                    :tabindex="toolbarIndex === 0 ? 0 : -1"
-+                    @focus="toolbarIndex = 0"
-                     @click="currentTab = 'content'"
-                     title="view content"
-+                    aria-label="view content"
-                 >
--                    <IconImage class="bi" />
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >image</md-gb-icon
-+                    >
-                 </button>
-                 <button
-                     class="menu-btn"
-                     :class="{ active: currentTab == 'info' }"
-+                    :aria-pressed="currentTab == 'info'"
-+                    :tabindex="toolbarIndex === 1 ? 0 : -1"
-+                    @focus="toolbarIndex = 1"
-                     @click="currentTab = 'info'"
-                     title="view tags"
-+                    aria-label="view tags"
-                 >
--                    <IconInfoCircle class="bi" />
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >info</md-gb-icon
-+                    >
-                 </button>
-                 <button
-                     class="menu-btn fav-btn"
-@@ -285,46 +608,37 @@ onUnmounted(() => {
-                         favorited: isFavorited,
-                         'fav-animation': favAnimation,
-                     }"
-+                    :aria-pressed="isFavorited"
-+                    :tabindex="toolbarIndex === 2 ? 0 : -1"
-+                    @focus="toolbarIndex = 2"
-                     @click="toggleFavorite"
-                     title="favorite"
-+                    aria-label="favorite"
                  >
 -                    <IconHeartFill v-if="isFavorited" class="bi" />
 -                    <IconHeart v-else class="bi" />
@@ -2396,32 +2583,31 @@ index 3341518..9ef319a 100644
 -                ></div>
 -                <button
 -                    class="menu-btn"
--                    title="previous image"
--                    @click="showPrevPost"
--                    :disabled="prevPost === null"
--                >
++                    <md-gb-icon aria-hidden="true">arrow_back</md-gb-icon>
++                </md-gb-icon-button>
++                <md-gb-icon-button
++                    class="chrome-btn chrome-prev"
++                    color="standard"
++                    type="button"
+                     title="previous image"
++                    aria-label="previous image"
+                     @click="showPrevPost"
+                     :disabled="prevPost === null"
+                 >
 -                    <IconArrowLeft class="bi" />
-+                    <md-gb-icon
-+                        v-if="isFavorited"
-+                        class="icon-filled ui-icon"
-+                        aria-hidden="true"
-+                        >favorite</md-gb-icon
-+                    >
-+                    <md-gb-icon v-else class="ui-icon" aria-hidden="true"
-+                        >favorite</md-gb-icon
-+                    >
-                 </button>
+-                </button>
 -                <button
-+                <a
-                     class="menu-btn"
--                    title="next image"
--                    @click="showNextPost"
--                    :disabled="nextPost === null"
-+                    title="download"
-+                    aria-label="download"
-+                    :href="downloadUrl"
-+                    :tabindex="toolbarIndex === 3 ? 0 : -1"
-+                    @focus="toolbarIndex = 3"
+-                    class="menu-btn"
++                    <md-gb-icon aria-hidden="true">arrow_back</md-gb-icon>
++                </md-gb-icon-button>
++                <md-gb-icon-button
++                    class="chrome-btn chrome-next"
++                    color="standard"
++                    type="button"
+                     title="next image"
++                    aria-label="next image"
+                     @click="showNextPost"
+                     :disabled="nextPost === null"
                  >
 -                    <IconArrowRight class="bi" />
 -                </button>
@@ -2429,19 +2615,93 @@ index 3341518..9ef319a 100644
 -                    class="menu-btn close-btn"
 -                    @click="close()"
 -                    title="close"
--                >
++                    <md-gb-icon aria-hidden="true">arrow_forward</md-gb-icon>
++                </md-gb-icon-button>
++
++                <!-- Tag info overlays the viewer and fades with
++                 the rest of the chrome (same opacity writer) -->
++                <InfoTab
++                    v-if="currentTab == 'info'"
++                    class="info-overlay"
++                    :post="post"
++                    :active="currentTab == 'info'"
++                />
++                <footer
++                    class="tab-menu"
++                    :class="{
++                        flipped: store.settings.fullscreenViewMenuRotate,
++                    }"
++                    :style="
++                        menuAnchorPoints[
++                            store.settings.fullscreenViewMenuAnchor
++                        ]
++                    "
++                    role="toolbar"
++                    aria-label="Fullscreen viewer actions"
+                 >
 -                    <IconXLg class="bi" />
 -                </button>
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >download</md-gb-icon
+-            </footer>
++                    <button
++                        class="menu-btn"
++                        :class="{ active: currentTab == 'info' }"
++                        :aria-pressed="currentTab == 'info'"
++                        :tabindex="toolbarIndex === 0 ? 0 : -1"
++                        @focus="toolbarIndex = 0"
++                        @click="
++                            currentTab =
++                                currentTab == 'info' ? 'content' : 'info'
++                        "
++                        title="view tags"
++                        aria-label="view tags"
 +                    >
-+                </a>
-             </footer>
++                        <md-gb-icon class="ui-icon" aria-hidden="true"
++                            >info</md-gb-icon
++                        >
++                    </button>
++                    <button
++                        class="menu-btn fav-btn"
++                        :class="{
++                            favorited: isFavorited,
++                            'fav-animation': favAnimation,
++                        }"
++                        :aria-pressed="isFavorited"
++                        :tabindex="toolbarIndex === 1 ? 0 : -1"
++                        @focus="toolbarIndex = 1"
++                        @click="toggleFavorite"
++                        title="favorite"
++                        aria-label="favorite"
++                    >
++                        <md-gb-icon
++                            v-if="isFavorited"
++                            class="icon-filled ui-icon"
++                            aria-hidden="true"
++                            >favorite</md-gb-icon
++                        >
++                        <md-gb-icon v-else class="ui-icon" aria-hidden="true"
++                            >favorite</md-gb-icon
++                        >
++                    </button>
++                    <a
++                        class="menu-btn"
++                        title="download"
++                        aria-label="download"
++                        :href="downloadUrl"
++                        :tabindex="toolbarIndex === 2 ? 0 : -1"
++                        @focus="toolbarIndex = 2"
++                    >
++                        <md-gb-icon class="ui-icon" aria-hidden="true"
++                            >download</md-gb-icon
++                        >
++                    </a>
++                </footer>
 +            </div>
          </div>
-     </div>
+-    </div>
++    </dialog>
  </template>
-@@ -333,6 +647,7 @@ onUnmounted(() => {
+ 
+ <style lang="scss" scoped>
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -2449,18 +2709,38 @@ index 3341518..9ef319a 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -341,6 +656,10 @@ onUnmounted(() => {
+@@ -340,8 +724,30 @@ onUnmounted(() => {
+     left: 0;
      right: 0;
      bottom: 0;
++    // Dialog UA styles reset; display block even after
++    // close() releases the modal for the leave flight
++    display: block;
++    margin: 0;
++    padding: 0;
++    border: 0;
++    inline-size: auto;
++    block-size: auto;
++    max-inline-size: none;
++    max-block-size: none;
++    background: transparent;
++    color: inherit;
      overflow: hidden;
 +    // Non-scrollable scroll container: overscroll (pull to
 +    // refresh included) is contained here instead of locking
 +    // root overflow, which shifts layout and jumps scroll
 +    overscroll-behavior: contain;
      z-index: 2;
++
++    &::backdrop {
++        overflow: hidden;
++        overscroll-behavior: contain;
++        background: transparent;
++    }
  }
  
-@@ -349,6 +668,7 @@ onUnmounted(() => {
+ .viewer-container {
+@@ -349,6 +755,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -2468,7 +2748,7 @@ index 3341518..9ef319a 100644
  }
  
  .tab {
-@@ -364,53 +684,117 @@ onUnmounted(() => {
+@@ -364,53 +771,115 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2504,7 +2784,6 @@ index 3341518..9ef319a 100644
 +    pointer-events: none;
 +}
 +
-+
  .menu-btn {
 -    background: none;
 -    border: none;
@@ -2524,17 +2803,17 @@ index 3341518..9ef319a 100644
 -    }
 +    @include md-toolbar-action;
 +}
- 
--    &:disabled {
--        opacity: 0.2;
--        cursor: default;
++
 +.viewer-chrome {
 +    position: absolute;
 +    inset: 0;
 +    z-index: 3;
 +    pointer-events: none;
 +}
-+
+ 
+-    &:disabled {
+-        opacity: 0.2;
+-        cursor: default;
 +.chrome-btn {
 +    position: absolute;
 +    pointer-events: auto;
@@ -2552,9 +2831,8 @@ index 3341518..9ef319a 100644
 -        top: 2px;
 +.info-overlay {
 +    position: absolute;
-+    inset: 0;
++    inset-inline: 0;
 +    z-index: 2;
-+    background-color: var(--md-sys-color-surface);
 +    color: var(--md-sys-color-on-surface);
 +}
 +
@@ -2573,21 +2851,21 @@ index 3341518..9ef319a 100644
 +            transparent
 +        );
 +        --icon-color: var(--md-sys-color-on-surface-variant);
-+    }
+     }
 +    @supports (backdrop-filter: blur(16px)) {
 +        backdrop-filter: blur(16px);
-     }
++    }
 +}
-+
+ 
+-    &.favorited {
+-        color: pink;
 +.chrome-prev,
 +.chrome-next {
 +    top: 50%;
 +    translate: 0 -50%;
 +    display: none;
 +}
- 
--    &.favorited {
--        color: pink;
++
 +@media (hover: hover) and (any-pointer: fine) {
 +    .viewer-chrome.fine-pointer .chrome-prev,
 +    .viewer-chrome.fine-pointer .chrome-next {
@@ -2615,10 +2893,11 @@ index 3341518..9ef319a 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +808,4 @@ onUnmounted(() => {
+@@ -423,21 +892,4 @@ onUnmounted(() => {
+ .fav-animation {
      animation: 300ms ease-out fav-thump;
  }
- 
+-
 -.close-btn {
 -    color: #bb9fce;
 -}
@@ -2684,11 +2963,13 @@ index af1e073..08663ad 100644
          const fetchMock = vi
              .fn()
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index 59d32c5..f1f8c13 100644
+index 59d32c5..5cfb657 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
-@@ -2,55 +2,89 @@
- import { type CSSProperties, computed, ref, watch } from "vue";
+@@ -1,57 +1,71 @@
+ <script setup lang="ts">
+-import { type CSSProperties, computed, ref, watch } from "vue";
++import { computed, ref, watch } from "vue";
  import { useDownloadURL } from "@/composable";
  import store from "@/store";
 -import IconDownload from "~icons/bi/download";
@@ -2755,49 +3036,39 @@ index 59d32c5..f1f8c13 100644
  );
  
 -// Add padding if the menu would cover part of the container
-+// Keep scroll targets clear of the overlaid toolbar without shrinking content.
- const containerStyle = computed<CSSProperties>(() => {
+-const containerStyle = computed<CSSProperties>(() => {
 -    if (!store.settings.fullscreenViewMenuRotate) {
 -        return {};
 -    }
 -
-     switch (store.settings.fullscreenViewMenuAnchor) {
+-    switch (store.settings.fullscreenViewMenuAnchor) {
 -        case "bottomleft":
 -        case "left":
-         case "topleft":
+-        case "topleft":
 -            return {
 -                paddingLeft: "3.5rem",
 -            };
 -
-+        case "topcenter":
-+        case "topright":
-+            return { scrollPaddingTop: "4rem" };
-+        case "bottomleft":
-+        case "bottomcenter":
-         case "bottomright":
-+            return { scrollPaddingBottom: "4rem" };
-+        case "left":
-+            return { scrollPaddingLeft: "4rem" };
-         case "right":
+-        case "bottomright":
+-        case "right":
 -        case "topright":
 -            return {
 -                paddingRight: "3.5rem",
 -            };
-+            return { scrollPaddingRight: "4rem" };
-     }
- 
-     return {};
- });
- 
--const blacklist = store.blacklist();
+-    }
+-
+-    return {};
 +const excludedNames = computed(() => {
 +    const exclusions = store.contentExclusions();
 +    return new Set(exclusions?.map((tag) => tag.name) ?? []);
-+});
+ });
  
+-const blacklist = store.blacklist();
+-
  const styledTags = computed(() =>
      tags.value.map((t) => {
-@@ -63,9 +97,7 @@ const styledTags = computed(() =>
+         const ret: TagChip = {
+@@ -63,9 +77,7 @@ const styledTags = computed(() =>
              ret.style = "checkmark";
          } else if (store.query.isExcluded(t.name)) {
              ret.style = "strikethrough";
@@ -2808,9 +3079,12 @@ index 59d32c5..f1f8c13 100644
              ret.style = "blacklist";
          }
  
-@@ -77,14 +109,41 @@ const styledTags = computed(() =>
+@@ -75,16 +87,43 @@ const styledTags = computed(() =>
+ </script>
+ 
  <template>
-     <div class="tag-list" :style="containerStyle">
+-    <div class="tag-list" :style="containerStyle">
++    <div class="tag-list">
          <div class="header-btns">
 -            <ViewSourceButton :post="post" />
 +            <ViewSourceButton :post="post" :active="active" />
@@ -2854,27 +3128,38 @@ index 59d32c5..f1f8c13 100644
      </div>
  </template>
  
-@@ -92,11 +151,19 @@ const styledTags = computed(() =>
+@@ -92,11 +131,29 @@ const styledTags = computed(() =>
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/mixin";
 +@import "@/assets/skeleton";
  
  .tag-list {
-+    background-color: var(--md-sys-color-surface);
-+    padding-top: calc(72px + env(safe-area-inset-top, 0px));
++    background: color-mix(
++        in oklab,
++        var(--md-sys-color-surface) 90%,
++        transparent
++    );
++    backdrop-filter: blur(24px);
++    border-radius: var(--md-sys-shape-corner-lg-increased);
++    height: fit-content;
++    max-height: calc(100dvh - 160px - env(safe-area-inset-bottom, 0px));
++    padding-top: calc(var(--md-sys-space-400));
++    padding-bottom: calc(var(--md-sys-space-400));
 +    padding-inline: var(--md-sys-space-400);
++    top: auto;
++    bottom: calc(80px + 4px + env(safe-area-inset-bottom, 0px));
 +    margin-inline: auto;
      max-width: 800px;
      overflow-y: auto;
+-    max-height: 100%;
 +    overscroll-behavior: contain;
-     max-height: 100%;
 +    box-sizing: border-box;
-+    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
++    pointer-events: auto;
  
      @include hide-scrollbar;
  }
-@@ -108,4 +175,22 @@ const styledTags = computed(() =>
+@@ -108,4 +165,22 @@ const styledTags = computed(() =>
      gap: 10px;
      float: right;
  }
@@ -4738,10 +5023,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..558ebe7
+index 0000000..e503d67
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1406 @@
+@@ -0,0 +1,1448 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5522,7 +5807,7 @@ index 0000000..558ebe7
 +        fire("pointerup", 1, start - dir * 90, 400);
 +    }
 +
-+    it("rapid repeat flicks commit exactly one page per settle cycle", async () => {
++    it("repeat flick before identity lands stacks nothing, after it pages", async () => {
 +        const { onCommit } = withPager();
 +        await flick(1);
 +        await until(() => onCommit.mock.calls.length === 1);
@@ -5539,6 +5824,10 @@ index 0000000..558ebe7
 +            await sleep(16);
 +        }
 +        fire("pointerup", 1, 80, 400);
++        await until(() => onCommit.mock.calls.length === 2);
++        // Identity lands for the second page, as ContentTab
++        // does on the post swap
++        gestures.reset(1);
 +        await until(
 +            () =>
 +                !gestures.isPaging() &&
@@ -5546,12 +5835,10 @@ index 0000000..558ebe7
 +            10000,
 +        );
 +        await sleep(50);
-+        expect(onCommit.mock.calls.map((c) => c[0])).toEqual([1]);
-+        expect(gestures.getPageOffset()).toBeCloseTo(0, 0);
-+        // Cap lifts at rest: the next flick pages normally
-+        await flick(1);
-+        await until(() => onCommit.mock.calls.length === 2);
++        // Three deliberate flicks, identity landed mid-cycle:
++        // exactly two pages, never two from one flick
 +        expect(onCommit.mock.calls.map((c) => c[0])).toEqual([1, 1]);
++        expect(gestures.getPageOffset()).toBeCloseTo(0, 0);
 +    }, 30000);
 +
 +    it("rapid alternating flicks land on the exact net index", async () => {
@@ -6023,6 +6310,46 @@ index 0000000..558ebe7
 +        expect(after[1] - before[1]).toBeCloseTo(-100, 0);
 +    });
 +
++    it("touchpad wheel rubber-bands past the edge, then springs back", async () => {
++        await doubleTap(200, 400);
++        expect(gestures.getScale()).toBeCloseTo(2, 1);
++        // Resting x range at s=2 is [-400, 0], centred -200;
++        // a huge wheel delta overshoots banded, not clamp dead
++        img.dispatchEvent(
++            new WheelEvent("wheel", {
++                deltaX: -2000,
++                deltaY: 0,
++                bubbles: true,
++                cancelable: true,
++            }),
++        );
++        const [x] = parseTranslate(img.style.transform);
++        expect(x).toBeGreaterThan(0);
++        expect(x).toBeLessThan(400);
++        // Wheel idle hands velocity to the bounce spring:
++        // rests exact on the edge bound
++        await until(
++            () => Math.abs(parseTranslate(img.style.transform)[0]) < 0.5,
++            4000,
++        );
++        expect(parseTranslate(img.style.transform)[0]).toBeCloseTo(0, 0);
++    });
++
++    it("mouse drag overscrolls past the edge like a finger", async () => {
++        await doubleTap(200, 400);
++        fire("pointerdown", 1, 100, 400, "mouse");
++        fire("pointermove", 1, 500, 400, "mouse");
++        const [x] = parseTranslate(img.style.transform);
++        // Past the 0 resting bound, banded below raw 200
++        expect(x).toBeGreaterThan(0);
++        expect(x).toBeLessThan(200);
++        fire("pointerup", 1, 500, 400, "mouse");
++        await until(
++            () => Math.abs(parseTranslate(img.style.transform)[0]) < 1,
++            4000,
++        );
++    });
++
 +    it("mouse drag pans zoomed image (no native drag steal)", async () => {
 +        await doubleTap(200, 400);
 +        const before = parseTranslate(img.style.transform);
@@ -6150,10 +6477,10 @@ index 0000000..558ebe7
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..d92a042
+index 0000000..4fc981c
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3157 @@
+@@ -0,0 +1,3186 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6312,10 +6639,11 @@ index 0000000..d92a042
 +    // Spring a committed page back (navigation did not land).
 +    returnPage: () => void;
 +    // Button/keyboard navigation through the pager settle owner
-+    slideFrom: (dir: -1 | 1) => void;
++    slideFrom: (dir: -1 | 1, pages?: number) => void;
 +    isPaging: () => boolean;
 +    isDismissing: () => boolean;
 +    getPageOffset: () => number;
++    getPageStride: () => number;
 +    restoreChrome: () => void;
 +    // Opening another post supersedes a dismiss flight: cancel
 +    // it cleanly, no commit callback for the old post
@@ -6409,6 +6737,7 @@ index 0000000..d92a042
 +            isPaging: () => false,
 +            isDismissing: () => false,
 +            getPageOffset: () => 0,
++            getPageStride: () => 0,
 +            restoreChrome: () => {},
 +            cancelDismissFlight: () => {},
 +            zoomBy: () => {},
@@ -6452,7 +6781,6 @@ index 0000000..d92a042
 +    type PanSession = {
 +        rawStart: Model;
 +        anchor: Point;
-+        hasGive: boolean;
 +    };
 +    type PinchSession = {
 +        initialSpan: number;
@@ -6644,17 +6972,16 @@ index 0000000..d92a042
 +        return displayed < 0 ? -x : x;
 +    }
 +
++    // Every pointer gets overscroll give: mouse and
++    // touchpad drags rubber-band at the edges like a finger,
++    // never a brick wall
 +    function dragAxis(
 +        value: number,
 +        r: { min: number; max: number },
 +        stageDim: number,
-+        hasGive: boolean,
 +    ): number {
 +        if (r.min === r.max) {
 +            return r.min;
-+        }
-+        if (!hasGive) {
-+            return Math.min(r.max, Math.max(r.min, value));
 +        }
 +        if (value < r.min) {
 +            return r.min + rubberBand(value - r.min, stageDim);
@@ -6665,22 +6992,16 @@ index 0000000..d92a042
 +        return value;
 +    }
 +
-+    function draggedTransform(g: Geom, raw: Model, hasGive: boolean): Model {
-+        if (!hasGive) {
-+            return restingTransform(g, raw);
-+        }
++    function draggedTransform(g: Geom, raw: Model): Model {
 +        const range = restRange(g, raw.s);
 +        return {
-+            x: dragAxis(raw.x, range.x, g.stageW, true),
-+            y: dragAxis(raw.y, range.y, g.stageH, true),
++            x: dragAxis(raw.x, range.x, g.stageW),
++            y: dragAxis(raw.y, range.y, g.stageH),
 +            s: raw.s,
 +        };
 +    }
 +
-+    function rawForDragged(g: Geom, shown: Model, hasGive: boolean): Model {
-+        if (!hasGive) {
-+            return { ...shown };
-+        }
++    function rawForDragged(g: Geom, shown: Model): Model {
 +        const range = restRange(g, shown.s);
 +        const unclamp = (
 +            value: number,
@@ -6807,11 +7128,15 @@ index 0000000..d92a042
 +        }
 +        const track = opts.page?.track;
 +        if (track) {
++            // Shown offset, never the settle-start pageOffset:
++            // writing the stale value under a WAAPI settle
++            // snaps the track when the animation ends
++            const shown = currentPageOffset();
 +            write(track, "willChange", "transform");
 +            write(
 +                track,
 +                "transform",
-+                pageOffset === 0 ? "" : `translateX(${pageOffset}px)`,
++                shown === 0 ? "" : `translateX(${shown}px)`,
 +            );
 +        }
 +        const chrome = dismissChrome;
@@ -7875,12 +8200,12 @@ index 0000000..d92a042
 +
 +    function commitPage(dir: -1 | 1, vel: number) {
 +        const stride = pageStride();
-+        if (commitCycleDir === dir) {
-+            // Repeat flick inside the same settle cycle: carry
-+            // its inertia to the cycle's rest target (neighbour
-+            // slide before identity lands, 0 after), never a
-+            // second page
-+            settlePage(pageCommitFired ? (dir < 0 ? stride : -stride) : 0, vel);
++        if (commitCycleDir === dir && pageCommitFired) {
++            // Repeat flick before identity lands: the target
++            // page is already reported, carry inertia to it,
++            // never stack a second page on one identity. Once
++            // identity lands a deliberate flick pages again
++            settlePage(dir < 0 ? stride : -stride, vel);
 +            return;
 +        }
 +        const hasNeighbor = opts.page?.hasNeighbor?.(dir) ?? true;
@@ -8149,7 +8474,7 @@ index 0000000..d92a042
 +            y: pan.rawStart.y + trans.y,
 +            s: pan.rawStart.s,
 +        };
-+        model = draggedTransform(geom, raw, pan.hasGive);
++        model = draggedTransform(geom, raw);
 +        render();
 +    }
 +
@@ -8160,20 +8485,17 @@ index 0000000..d92a042
 +        };
 +    }
 +
-+    function beginPan(total: Point, hysteresis: number, hasGive: boolean) {
++    function beginPan(total: Point, hysteresis: number) {
 +        if (!geom || !gesture) {
 +            return;
 +        }
 +        const swallowed = swallowedFor(total, hysteresis);
 +        gesture.pan = {
-+            rawStart: rawForDragged(geom, model, hasGive),
-+            anchor: hasGive
-+                ? {
-+                      x: gesture.origin.x + swallowed.x,
-+                      y: gesture.origin.y + swallowed.y,
-+                  }
-+                : { ...gesture.origin },
-+            hasGive,
++            rawStart: rawForDragged(geom, model),
++            anchor: {
++                x: gesture.origin.x + swallowed.x,
++                y: gesture.origin.y + swallowed.y,
++            },
 +        };
 +        gesture.mode = "pan";
 +    }
@@ -8443,7 +8765,7 @@ index 0000000..d92a042
 +                        pastHysteresis(ae),
 +                    onBegin: (ae) => {
 +                        catchEnter();
-+                        beginPan(ae.translation, hysteresisFor(), coarse());
++                        beginPan(ae.translation, hysteresisFor());
 +                        if (opts.enabled()) {
 +                            writePan();
 +                        }
@@ -8458,9 +8780,8 @@ index 0000000..d92a042
 +                            return;
 +                        }
 +                        // Always coast with release velocity:
-+                        // hasGive only governs drag overscroll,
-+                        // gating momentum on it dead-stopped
-+                        // pans released inside the bounds.
++                        // gating momentum dead-stopped pans
++                        // released inside the bounds.
 +                        coast(panTracker.scrollVelocity(eventTime(ae.event)));
 +                    },
 +                    onCancel: () => {
@@ -8680,11 +9001,9 @@ index 0000000..d92a042
 +                        } else {
 +                            // The finger left down keeps panning,
 +                            // seeded from the shown transform
-+                            const hasGive = coarse();
 +                            g.pan = {
-+                                rawStart: rawForDragged(geom, model, hasGive),
++                                rawStart: rawForDragged(geom, model),
 +                                anchor: virtualCentroid(),
-+                                hasGive,
 +                            };
 +                            g.mode = "pan";
 +                            arena?.claim("pan");
@@ -8799,6 +9118,9 @@ index 0000000..d92a042
 +    }
 +
 +    let wheelSettleTimer: ReturnType<typeof setTimeout> | null = null;
++    let wheelPanRaw: Model | null = null;
++    let wheelPanVel: Point = { x: 0, y: 0 };
++    let wheelPanAt = 0;
 +
 +    function onWheel(e: WheelEvent) {
 +        if (!opts.enabled() || opts.isBusy() || opts.isEntering?.()) {
@@ -8819,12 +9141,43 @@ index 0000000..d92a042
 +            }
 +            const unit = e.deltaMode === 1 ? 16 : 1;
 +            catchFlight(performance.now());
-+            model = restingTransform(g, {
-+                x: model.x - e.deltaX * unit,
-+                y: model.y - e.deltaY * unit,
++            // Touchpad pan rubber-bands past the edges and
++            // coasts with flick inertia, like a finger: raw
++            // position accumulates unclamped, shown position
++            // is the banded transform, release (wheel idle)
++            // hands velocity to the coast/bounce spring
++            const now = performance.now();
++            const dx = -e.deltaX * unit;
++            const dy = -e.deltaY * unit;
++            if (!wheelPanRaw) {
++                wheelPanRaw = rawForDragged(g, model);
++                wheelPanVel = { x: 0, y: 0 };
++                wheelPanAt = now;
++            }
++            wheelPanRaw = {
++                x: wheelPanRaw.x + dx,
++                y: wheelPanRaw.y + dy,
 +                s: model.s,
-+            });
++            };
++            const dt = Math.min(100, Math.max(8, now - wheelPanAt));
++            const clampVel = (v: number) => Math.max(-4000, Math.min(4000, v));
++            wheelPanVel = {
++                x: clampVel(wheelPanVel.x * 0.5 + (dx / dt) * 500),
++                y: clampVel(wheelPanVel.y * 0.5 + (dy / dt) * 500),
++            };
++            wheelPanAt = now;
++            model = draggedTransform(g, wheelPanRaw);
 +            render();
++            if (wheelSettleTimer) {
++                clearTimeout(wheelSettleTimer);
++            }
++            wheelSettleTimer = setTimeout(() => {
++                wheelSettleTimer = null;
++                const vel = wheelPanVel;
++                wheelPanRaw = null;
++                wheelPanVel = { x: 0, y: 0 };
++                coast(vel);
++            }, 120);
 +            return true;
 +        }
 +        catchFlight(performance.now());
@@ -9107,7 +9460,7 @@ index 0000000..d92a042
 +            }
 +            settlePage(0, 0);
 +        },
-+        slideFrom(dir: -1 | 1) {
++        slideFrom(dir: -1 | 1, pages = 1) {
 +            geom ??= measure();
 +            if (!geom) {
 +                return;
@@ -9122,8 +9475,8 @@ index 0000000..d92a042
 +                ? pageCurve.velocityAt(performance.now() - pageCurve.t0)
 +                : 0;
 +            const start = pageCurve
-+                ? currentPageOffset() + dir * stride
-+                : dir * stride;
++                ? currentPageOffset() + dir * stride * pages
++                : dir * stride * pages;
 +            const capped = Math.max(-2 * stride, Math.min(2 * stride, start));
 +            renderPage(capped);
 +            settlePage(0, vel - dir * 600);
@@ -9136,6 +9489,9 @@ index 0000000..d92a042
 +        },
 +        getPageOffset() {
 +            return currentPageOffset();
++        },
++        getPageStride() {
++            return pageStride();
 +        },
 +        restoreChrome() {
 +            restoreChrome();

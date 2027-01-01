@@ -1,4 +1,4 @@
-From 1e9194da53143377e97f8536523428d96f896a58 Mon Sep 17 00:00:00 2001
+From a515969c246b7e856c7b5d5b63ba8c45c818718c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -16,7 +16,7 @@ Assisted-By: OpenAI, Meta
  client/src/components/LoadingResults.vue      |  56 -------
  client/src/components/PostContainer.test.ts   |  43 +++++-
  client/src/components/PostContainer.vue       | 101 ++++++++++++-
- client/src/components/PostContent.vue         | 129 +++++++++++++++-
+ client/src/components/PostContent.vue         | 139 ++++++++++++++++-
  client/src/components/ProgressiveImage.vue    |   1 +
  .../fullscreen-view/FullscreenView.test.ts    |  20 +++
  .../fullscreen-view/FullscreenView.vue        |  27 +++-
@@ -29,7 +29,7 @@ Assisted-By: OpenAI, Meta
  client/src/views/FavoritesView.test.ts        |  14 +-
  client/src/views/FavoritesView.vue            |   9 +-
  client/src/views/SearchResultsView.vue        |   6 +-
- 19 files changed, 580 insertions(+), 159 deletions(-)
+ 19 files changed, 590 insertions(+), 159 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -627,7 +627,7 @@ index dc28d18..eb1b2cf 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..024f73b 100644
+index 017ee31..61e311f 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,9 +1,18 @@
@@ -756,7 +756,7 @@ index 017ee31..024f73b 100644
  
          <span class="icons" v-if="favorited || isGif">
              <md-gb-icon
-@@ -153,13 +221,35 @@ onUnmounted(() => {
+@@ -153,13 +221,45 @@ onUnmounted(() => {
  
  <style lang="scss" scoped>
  @import "@/assets/colors";
@@ -769,6 +769,16 @@ index 017ee31..024f73b 100644
 +
 +    &:focus-visible {
 +        outline: none;
++    }
++
++    // Ring on an overlay above the image: an inset shadow on
++    // the button itself paints under the img child
++    &:focus-visible::before {
++        content: "";
++        position: absolute;
++        inset: 0;
++        z-index: 2;
++        pointer-events: none;
 +        box-shadow:
 +            inset 0 0 0 2px var(--md-sys-color-secondary),
 +            inset 0 0 0 4px var(--md-sys-color-on-secondary);
@@ -793,7 +803,7 @@ index 017ee31..024f73b 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -167,9 +257,38 @@ onUnmounted(() => {
+@@ -167,9 +267,38 @@ onUnmounted(() => {
  }
  
  .content {
@@ -845,7 +855,7 @@ index 6cac951..bacf998 100644
          class="progressive-image"
          :src="src"
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 5ca2f99..926bbb5 100644
+index 5d33aba..d08c15f 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -5,6 +5,10 @@ import FullscreenView from "@/components/fullscreen-view/FullscreenView.vue";
@@ -869,7 +879,7 @@ index 5ca2f99..926bbb5 100644
      });
  
      afterEach(() => {
-@@ -346,6 +353,19 @@ describe("FullscreenView", () => {
+@@ -373,6 +380,19 @@ describe("FullscreenView", () => {
          expect(store.fullscreenPostIndex).toBeNull();
      });
  
@@ -890,7 +900,7 @@ index 5ca2f99..926bbb5 100644
          await setupPosts(3);
          const wrapper = mountView(0);
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 9ef319a..d35cd9c 100644
+index 98135d1..e81069b 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -19,6 +19,11 @@ import {
@@ -905,7 +915,7 @@ index 9ef319a..d35cd9c 100644
  import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
  import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
  import ScreenCover from "../ScreenCover.vue";
-@@ -435,13 +440,28 @@ const isFavorited = computed(
+@@ -476,13 +481,28 @@ const isFavorited = computed(
  const mainContainer = useMainContainer();
  
  const wasClosedFromBackButton = ref(false);
@@ -934,7 +944,7 @@ index 9ef319a..d35cd9c 100644
      close();
  }
  
-@@ -472,9 +492,14 @@ onUnmounted(() => {
+@@ -545,9 +565,14 @@ onUnmounted(() => {
      document.removeEventListener("focusin", onFocusIn);
      document.removeEventListener("keydown", onKeyDown, { capture: true });
      window.removeEventListener("popstate", onBrowserBack);
