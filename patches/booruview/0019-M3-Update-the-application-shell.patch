@@ -1,4 +1,4 @@
-From b7e14125ef7d5baf9e0bffddb938425d4ac198f2 Mon Sep 17 00:00:00 2001
+From ef6dd9f78401077aedb66df2325c975d0a5187a0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -12,11 +12,11 @@ Assisted-By: OpenAI, Meta
 ---
  client/pnpm-lock.yaml                         |  11 +-
  client/src/App.vue                            | 130 ++++++++++--------
- client/src/components/FallbackImage.vue       |  38 ++++-
+ client/src/components/FallbackImage.vue       |  47 ++++++-
  client/src/components/LoadingResults.vue      |  56 --------
  client/src/components/PostContainer.test.ts   |  43 +++++-
  client/src/components/PostContainer.vue       | 101 +++++++++++++-
- client/src/components/PostContent.vue         | 100 +++++++++++++-
+ client/src/components/PostContent.vue         | 108 ++++++++++++++-
  .../fullscreen-view/FullscreenView.test.ts    |  20 +++
  .../fullscreen-view/FullscreenView.vue        |  27 +++-
  client/src/router.test.ts                     |  17 +--
@@ -28,7 +28,7 @@ Assisted-By: OpenAI, Meta
  client/src/views/FavoritesView.test.ts        |  14 +-
  client/src/views/FavoritesView.vue            |   9 +-
  client/src/views/SearchResultsView.vue        |   6 +-
- 18 files changed, 533 insertions(+), 154 deletions(-)
+ 18 files changed, 550 insertions(+), 154 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -257,7 +257,7 @@ index 4bd2dcf..1f59bd8 100644
          outline: none;
      }
 diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
-index 6da7389..4ff95c7 100644
+index 6da7389..5b8e735 100644
 --- a/client/src/components/FallbackImage.vue
 +++ b/client/src/components/FallbackImage.vue
 @@ -1,9 +1,22 @@
@@ -297,7 +297,7 @@ index 6da7389..4ff95c7 100644
  defineExpose({ img });
  </script>
  
-@@ -37,6 +56,23 @@ defineExpose({ img });
+@@ -37,6 +56,32 @@ defineExpose({ img });
          :src="current?.url ?? ''"
          :width="current?.width"
          :height="current?.height"
@@ -318,6 +318,15 @@ index 6da7389..4ff95c7 100644
 +        &.settled {
 +            transition: none;
 +        }
++    }
++}
++
++// Cached images complete before first paint, so loaded lands
++// with no before-change style and the crossfade never runs.
++// Starting style supplies opacity 0 as that before-change
++@starting-style {
++    img {
++        opacity: 0;
 +    }
 +}
 +</style>
@@ -595,7 +604,7 @@ index dc28d18..eb1b2cf 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..0ee9cd7 100644
+index 017ee31..4c994b5 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,9 +1,18 @@
@@ -742,7 +751,7 @@ index 017ee31..0ee9cd7 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -167,9 +238,28 @@ onUnmounted(() => {
+@@ -167,9 +238,36 @@ onUnmounted(() => {
  }
  
  .content {
@@ -767,6 +776,14 @@ index 017ee31..0ee9cd7 100644
 +
 +    @media (prefers-reduced-motion: reduce) {
 +        transition: none;
++    }
++}
++
++// Same cached-image case: fading can land before first paint,
++// so starting style supplies opacity 1 to fade out from
++@starting-style {
++    .tile-skeleton {
++        opacity: 1;
 +    }
  }
  
