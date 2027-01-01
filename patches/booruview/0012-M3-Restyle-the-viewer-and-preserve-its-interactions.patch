@@ -1,4 +1,4 @@
-From e92299ecef06dca59c4de9a80094ecb659a952ef Mon Sep 17 00:00:00 2001
+From ba3917095170183014f65f25d7ca5dff875e0ddd Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -30,7 +30,7 @@ Assisted-By: Meta
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    2 +-
- .../fullscreen-view/ContentTab.test.ts        |  185 +-
+ .../fullscreen-view/ContentTab.test.ts        |  169 +-
  .../components/fullscreen-view/ContentTab.vue |  636 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
  .../fullscreen-view/FullscreenView.vue        |  638 +++-
@@ -40,18 +40,18 @@ Assisted-By: Meta
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
  .../fullscreen-view/shared-element.test.ts    |  149 +
- .../fullscreen-view/shared-element.ts         |  558 ++++
+ .../fullscreen-view/shared-element.ts         |  558 +++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
- .../fullscreen-view/viewer-physics.ts         |  462 +++
+ .../fullscreen-view/viewer-physics.ts         |  464 +++
  .../fullscreen-view/zoom-gestures.test.ts     | 1163 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2906 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3013 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7251 insertions(+), 432 deletions(-)
+ 30 files changed, 7344 insertions(+), 432 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -527,7 +527,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..e69b113 100644
+index d98a10a..288528b 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
 @@ -1,21 +1,10 @@
@@ -683,7 +683,7 @@ index d98a10a..e69b113 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
-@@ -206,4 +212,83 @@ describe("ContentTab", () => {
+@@ -206,4 +212,67 @@ describe("ContentTab", () => {
              "https://example.com/anim.gif",
          );
      });
@@ -727,15 +727,7 @@ index d98a10a..e69b113 100644
 +        const w = mountContentTab(posts[1], {
 +            prevPost: posts[0],
 +            nextPost: posts[2],
-+            windowPosts: [
-+                null,
-+                null,
-+                posts[0],
-+                posts[1],
-+                posts[2],
-+                posts[3],
-+                null,
-+            ],
++            windowPosts: [null, posts[0], posts[1], posts[2], posts[3]],
 +            canPrev: true,
 +            canNext: true,
 +        });
@@ -749,15 +741,7 @@ index d98a10a..e69b113 100644
 +            post: posts[2],
 +            prevPost: posts[1],
 +            nextPost: posts[3],
-+            windowPosts: [
-+                null,
-+                posts[0],
-+                posts[1],
-+                posts[2],
-+                posts[3],
-+                null,
-+                null,
-+            ],
++            windowPosts: [posts[0], posts[1], posts[2], posts[3], null],
 +        });
 +        await w.vm.$nextTick();
 +        const slide3After = w.find('[data-post-id="3"]').element;
@@ -768,7 +752,7 @@ index d98a10a..e69b113 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..88ad9fa 100644
+index abd188a..a54eb95 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,66 @@
@@ -882,11 +866,11 @@ index abd188a..88ad9fa 100644
 +const prevNeighbor = neighborData(() => prevPost);
 +const nextNeighbor = neighborData(() => nextPost);
 +// Astryx-faithful slots: one window of slides keyed by post id
-+// at absolute offsets -3..+3. Identity commits early (two
++// at absolute offsets -2..+2. Identity commits early (two
 +// frames into the settle); Vue moves each post's DOM node to
 +// its new offset instead of rotating sources through fixed
 +// slots, so no visible slide ever changes identity.
-+const slotOffsets = [-3, -2, -1, 0, 1, 2, 3];
++const slotOffsets = [-2, -1, 0, 1, 2];
 +const slotData = slotOffsets.map((offset, i) =>
 +    neighborData(
 +        () =>
@@ -1675,7 +1659,7 @@ index 67b84cb..a01239d 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..1f7d116 100644
+index 3341518..7e1eb7c 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,29 +1,50 @@
@@ -1759,10 +1743,10 @@ index 3341518..1f7d116 100644
 +);
  
 -const borderRadius = "15px";
-+// Pager recycling window: +-3 same-page posts, decoded ahead
++// Pager recycling window: +-2 same-page posts, decoded ahead
 +// in offscreen slots so rapid swipes never wait on pool rotation.
 +const windowPosts = computed<(Post | null)[]>(() =>
-+    [-3, -2, -1, 0, 1, 2, 3].map((offset) =>
++    [-2, -1, 0, 1, 2].map((offset) =>
 +        offset === 0 ? post.value : (viewPosts.value[postIndex + offset] ?? null),
 +    ),
 +);
@@ -3904,10 +3888,10 @@ index 0000000..d29815c
 +});
 diff --git a/client/src/components/fullscreen-view/viewer-physics.ts b/client/src/components/fullscreen-view/viewer-physics.ts
 new file mode 100644
-index 0000000..ca51f9e
+index 0000000..87a4670
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.ts
-@@ -0,0 +1,462 @@
+@@ -0,0 +1,464 @@
 +// Viewer physics: Astryx Lightbox springs/coast curves and
 +// constants, pure functions shared by the recognizer module.
 +// Split from zoom-gestures.ts so a revamp can replace the
@@ -4274,7 +4258,9 @@ index 0000000..ca51f9e
 +};
 +
 +export function pagingSettleVelocity(velocity: number): number {
-+    return Math.abs(velocity) < PAGING.velocityFloor ? 0 : velocity;
++    // Inertia carries over: release velocity seeds the settle
++    // as-is, no floor zeroing slow flicks into a dead snap
++    return velocity;
 +}
 +
 +export function solvePaging(
@@ -5541,10 +5527,10 @@ index 0000000..304bb0d
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..61e4744
+index 0000000..0b2eb61
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2906 @@
+@@ -0,0 +1,3013 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6124,39 +6110,70 @@ index 0000000..61e4744
 +    let chromeState: ChromeState = "rest";
 +    let tileHidden = false;
 +
++    // Last values written to style: cursor-follow frames must
++    // not rewrite unchanged properties (will-change, clip,
++    // opacity, hit-testing) every pointermove
++    const written = new WeakMap<HTMLElement, Map<string, string>>();
++    function write(el: HTMLElement, prop: string, value: string) {
++        let per = written.get(el);
++        if (!per) {
++            per = new Map();
++            written.set(el, per);
++        }
++        if (per.get(prop) === value) return;
++        per.set(prop, value);
++        (el.style as unknown as Record<string, string>)[prop] = value;
++    }
 +    function render(trackOnly = false) {
 +        if (trackOnly) {
 +            const t = opts.page?.track;
 +            if (t) {
-+                t.style.willChange = "transform";
-+                t.style.transform =
-+                    pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
++                write(t, "willChange", "transform");
++                write(
++                    t,
++                    "transform",
++                    pageOffset === 0 ? "" : `translateX(${pageOffset}px)`,
++                );
 +            }
 +            return;
 +        }
 +        if (geom) {
 +            const g = geom;
-+            el.style.transform = `translate(${g.fitX + model.x - g.fitX * model.s}px, ${g.fitY + model.y - g.fitY * model.s}px) scale(${model.s})`;
-+            el.style.clipPath = clipPathFor(
-+                clip,
-+                g.fitX,
-+                g.fitY,
-+                g.fitW,
-+                g.fitH,
-+                g.stageW,
-+                g.stageH,
++            write(
++                el,
++                "transform",
++                `translate(${g.fitX + model.x - g.fitX * model.s}px, ${g.fitY + model.y - g.fitY * model.s}px) scale(${model.s})`,
++            );
++            write(
++                el,
++                "clipPath",
++                clipPathFor(
++                    clip,
++                    g.fitX,
++                    g.fitY,
++                    g.fitW,
++                    g.fitH,
++                    g.stageW,
++                    g.stageH,
++                ),
 +            );
 +        }
 +        const track = opts.page?.track;
 +        if (track) {
-+            track.style.willChange = "transform";
-+            track.style.transform =
-+                pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
++            write(track, "willChange", "transform");
++            write(
++                track,
++                "transform",
++                pageOffset === 0 ? "" : `translateX(${pageOffset}px)`,
++            );
 +        }
 +        const chrome = dismissChrome;
 +        if (chrome?.scrim) {
-+            chrome.scrim.style.opacity =
-+                chromeOpacity.scrim === null ? "" : `${chromeOpacity.scrim}`;
++            write(
++                chrome.scrim,
++                "opacity",
++                chromeOpacity.scrim === null ? "" : `${chromeOpacity.scrim}`,
++            );
 +        }
 +        if (chrome?.bar) {
 +            // chromeHidden is the persistent source of truth:
@@ -6167,24 +6184,29 @@ index 0000000..61e4744
 +            // creates a backdrop root and backdrop blur on the
 +            // toolbar/back button disappears mid-fade. Blur is
 +            // always enabled; nothing toggles it on movement.
-+            chrome.bar.style.opacity = "";
++            write(chrome.bar, "opacity", "");
 +            for (const child of chrome.bar.children) {
-+                (child as HTMLElement).style.opacity =
-+                    barOpacity === null ? "" : `${barOpacity}`;
++                write(
++                    child as HTMLElement,
++                    "opacity",
++                    barOpacity === null ? "" : `${barOpacity}`,
++                );
 +            }
 +            // Fading in: activatable immediately. Fading out:
 +            // non-interactive from the first frame.
 +            const enabled =
 +                (chromeState === "rest" || chromeState === "fading-rest") &&
 +                !chromeHidden;
-+            chrome.bar.style.pointerEvents = enabled ? "" : "none";
-+            chrome.bar.inert = !enabled;
++            write(chrome.bar, "pointerEvents", enabled ? "" : "none");
++            if (chrome.bar.inert !== !enabled) {
++                chrome.bar.inert = !enabled;
++            }
 +        }
 +        if (heldTile) {
 +            // No load-fade transition on tile hide/unhide: it
 +            // dips opacity for a frame after dismissal settles.
-+            heldTile.style.transition = "none";
-+            heldTile.style.opacity = tileHidden ? "0" : "";
++            write(heldTile, "transition", "none");
++            write(heldTile, "opacity", tileHidden ? "0" : "");
 +        }
 +    }
 +
@@ -7028,8 +7050,9 @@ index 0000000..61e4744
 +            // into WAAPI keyframes; no per-frame JS writes.
 +            // Catch/reset read the shown offset from the curve.
 +            const gen = pageSettleGen;
-+            const frames = Array.from({ length: 25 }, (_, i) => ({
-+                transform: `translateX(${curve.at((total * i) / 24)}px)`,
++            const frameCount = Math.max(2, Math.ceil(total / 8) + 1);
++            const frames = Array.from({ length: frameCount }, (_, i) => ({
++                transform: `translateX(${curve.at((total * i) / (frameCount - 1))}px)`,
 +            }));
 +            pageAnim = track.animate(frames, {
 +                duration: total,
@@ -7065,6 +7088,61 @@ index 0000000..61e4744
 +                }
 +            },
 +        );
++    }
++
++    // Identity rebase mid-settle: continue the same curve
++    // shifted by one stride instead of re-solving a new
++    // spring, which killed the settle's inertia/curve shape
++    function continuePageCurve(shift: number, onDone?: () => void) {
++        const old = pageCurve;
++        if (!old) {
++            settlePage(0, 0, onDone);
++            return;
++        }
++        const elapsed = performance.now() - old.t0;
++        const curve = {
++            from: old.from + shift,
++            to: old.to + shift,
++            durationMs: old.durationMs,
++            t0: old.t0,
++            at: (ms: number) => old.at(ms) + shift,
++            velocityAt: (ms: number) => old.velocityAt(ms),
++        };
++        cancelPageAnim();
++        pageCurve = curve;
++        setPageActive(true);
++        const finish = () => {
++            pageCurve = null;
++            renderPage(curve.to);
++            onDone?.();
++            if (!pageCurve) {
++                setPageActive(false);
++            }
++        };
++        const remaining = Math.max(0, curve.durationMs - elapsed);
++        const track = opts.page?.track;
++        if (!track || typeof track.animate !== "function" || remaining === 0) {
++            finish();
++            return;
++        }
++        const gen = pageSettleGen;
++        const frameCount = Math.max(2, Math.ceil(remaining / 8) + 1);
++        const frames = Array.from({ length: frameCount }, (_, i) => ({
++            transform: `translateX(${curve.at(elapsed + (remaining * i) / (frameCount - 1))}px)`,
++        }));
++        pageAnim = track.animate(frames, {
++            duration: remaining,
++            easing: "linear",
++            fill: "forwards",
++        });
++        pageAnim.finished
++            .then(() => {
++                if (gen !== pageSettleGen || pageCurve !== curve) return;
++                pageAnim?.cancel();
++                pageAnim = null;
++                finish();
++            })
++            .catch(() => {});
 +    }
 +
 +    function pageOffsetFor(raw: number): number {
@@ -8183,7 +8261,10 @@ index 0000000..61e4744
 +                const curveVel = pageCurve
 +                    ? pageCurve.velocityAt(performance.now() - pageCurve.t0)
 +                    : 0;
-+                cancelPageAnim();
++                const hadCurve = pageCurve !== null;
++                if (!hadCurve) {
++                    cancelPageAnim();
++                }
 +                renderPage(compensated);
 +                if (gesture) {
 +                    gesture.pageBase += commitDir * pageStride();
@@ -8202,7 +8283,19 @@ index 0000000..61e4744
 +                        opts.page?.canPrev() ?? false,
 +                        opts.page?.canNext() ?? false,
 +                    );
-+                    if (dir !== 0 && dir === -commitDir) {
++                    if (hadCurve) {
++                        // Same curve, shifted coordinates: inertia
++                        // and shape survive the identity rebase
++                        continuePageCurve(
++                            commitDir * pageStride(),
++                            dir !== 0 && dir === -commitDir
++                                ? () => {
++                                      pageCommitFired = true;
++                                      opts.page?.onCommit(dir);
++                                  }
++                                : undefined,
++                        );
++                    } else if (dir !== 0 && dir === -commitDir) {
 +                        settlePage(commitDir * pageStride(), curveVel, () => {
 +                            pageCommitFired = true;
 +                            opts.page?.onCommit(dir);

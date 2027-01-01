@@ -1,4 +1,4 @@
-From aa6f68f82dd534b40885753084ec5b99ebfafa5a Mon Sep 17 00:00:00 2001
+From 82383a459e7d1ee609489b12e885d728fe51bafc Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -16,7 +16,7 @@ Assisted-By: OpenAI, Meta
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 101 ++++++++++++++-
- client/src/components/PostContent.vue       |  96 ++++++++++++++-
+ client/src/components/PostContent.vue       | 100 ++++++++++++++-
  client/src/router.test.ts                   |  17 +--
  client/src/router.ts                        |  16 ++-
  client/src/searchable-route.ts              |   1 +
@@ -24,7 +24,7 @@ Assisted-By: OpenAI, Meta
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 14 files changed, 382 insertions(+), 150 deletions(-)
+ 14 files changed, 386 insertions(+), 150 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -581,7 +581,7 @@ index dc28d18..eb1b2cf 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..2cae142 100644
+index 017ee31..0ee9cd7 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,9 +1,18 @@
@@ -710,13 +710,16 @@ index 017ee31..2cae142 100644
  
          <span class="icons" v-if="favorited || isGif">
              <md-gb-icon
-@@ -153,13 +221,13 @@ onUnmounted(() => {
+@@ -153,13 +221,16 @@ onUnmounted(() => {
  
  <style lang="scss" scoped>
  @import "@/assets/colors";
 +@import "@/assets/skeleton";
  
  .post {
++    // Surface, never the native button face: transparent and
++    // empty tiles show the surface colour, not grey
++    background-color: var(--md-sys-color-surface);
      display: block;
      width: 100%;
      padding: 0;
@@ -725,7 +728,11 @@ index 017ee31..2cae142 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -170,6 +238,24 @@ onUnmounted(() => {
+@@ -167,9 +238,28 @@ onUnmounted(() => {
+ }
+ 
+ .content {
++    background-color: var(--md-sys-color-surface);
      width: 100%;
      height: 100%;
      object-fit: cover;

@@ -1,4 +1,4 @@
-From d8ae380fe4ac556039cc93e2cf439ac0c7a9f8d8 Mon Sep 17 00:00:00 2001
+From 3125c6d9c48a7398cbdb9e67909a6bc311200e1f Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
