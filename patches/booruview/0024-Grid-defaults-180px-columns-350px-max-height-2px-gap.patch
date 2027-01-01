@@ -1,0 +1,51 @@
+From 04f29cf7f7cd771744dc29189cc958d2f97e2251 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 08:50:06 +0000
+Subject: [PATCH] Grid defaults 180px columns, 350px max height, 2px gaps
+
+Assisted-By: Meta
+---
+ client/src/components/PostContainer.vue | 4 ++--
+ client/src/store.ts                     | 4 ++--
+ 2 files changed, 4 insertions(+), 4 deletions(-)
+
+diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
+index 362b0b5..2ba896d 100644
+--- a/client/src/components/PostContainer.vue
++++ b/client/src/components/PostContainer.vue
+@@ -39,8 +39,8 @@ const container = useTemplateRef("container");
+ const containerWidth = ref(0);
+ 
+ const maxPostHeight = computed(() => store.settings.maxPostHeight ?? 99999);
+-const colGap = 5;
+-const postGap = 5;
++const colGap = 2;
++const postGap = 2;
+ 
+ const theme = {
+     colGap: `${colGap}px`,
+diff --git a/client/src/store.ts b/client/src/store.ts
+index b407d78..0816979 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1146,7 +1146,7 @@ const store = reactive<Store>({
+         sidebarClosed: true,
+         columnCount: 3,
+         columnSizing: "dynamic",
+-        columnWidth: 400,
++        columnWidth: 180,
+         consented: false,
+         enableClickImageToChange: true,
+         enablePanZoom: true,
+@@ -1160,7 +1160,7 @@ const store = reactive<Store>({
+         highResImages: true,
+         highResVideos: true,
+         lastViewedTipIndex: -1,
+-        maxPostHeight: 600,
++        maxPostHeight: 350,
+         muteVideo: true,
+         newsLastViewedAt: new Date(0),
+         queryHistory: [],
+-- 
+2.43.0
+
