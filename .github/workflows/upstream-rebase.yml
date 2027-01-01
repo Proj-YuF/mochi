@@ -47,7 +47,30 @@ jobs:
           git config --global user.name "github-actions[bot]"
           git config --global user.email "41898282+github-actions[bot]@users.noreply.github.com"
 
+      # A rebase PR a person has pushed to is being resolved by
+      # hand. Leave it alone; bot-only PRs get superseded below
+      - name: Check for human-touched rebase PR
+        id: guard
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh pr list --repo "${{ github.repository }}" --state open \
+            --limit 100 --json number,headRefName,commits > open-prs.json
+          human=$(jq -r '
+            [.[] | select(.headRefName == "rebase"
+              or (.headRefName | startswith("rebase-")))
+            | select(any(.commits[].authors[];
+                .login != "github-actions[bot]"
+                and .login != "github-actions"))
+            | .number] | join(",")' open-prs.json)
+          if [ -n "$human" ]; then
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+            echo "Rebase PR #$human has human commits; skipping" \
+              >> "$GITHUB_STEP_SUMMARY"
+          fi
+
       - name: Check drift
+        if: steps.guard.outputs.skip != 'true'
         id: check
         run: |
           set +e
@@ -59,10 +82,13 @@ jobs:
 
       - name: Rebase drifted components
         if: steps.check.outputs.code == '3' || inputs.target != ''
+        id: rebase
         env:
           TARGET: ${{ inputs.target }}
         run: |
-          git switch -C rebase
+          branch="rebase-$(date +%F)"
+          echo "branch=$branch" >> "$GITHUB_OUTPUT"
+          git switch -C "$branch"
           while read -r component pin head state; do
             [ "$state" = drift ] || continue
             target="${TARGET:-$head}"
@@ -74,7 +100,6 @@ jobs:
             git diff --cached --quiet || \
               git commit -m "Move $component pin to ${target:0:8}"
           done < drift.txt
-          git push --force origin rebase
 
       - name: Preserve conflict tree
         if: failure()
@@ -92,11 +117,34 @@ jobs:
           path: conflict-tree.tar.gz
           retention-days: 14
 
-      - name: Open PR and arm auto-merge
+      # The rebase above already succeeded locally, so superseding
+      # here cannot strand the repo with no PR and only an artifact
+      - name: Open PR, arm auto-merge, supersede older attempts
         if: steps.check.outputs.code == '3' || inputs.target != ''
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ steps.rebase.outputs.branch }}
         run: |
-          gh pr create --base staging --head rebase \
-            --title "Rebase $(date +%F)" --body-file drift.txt || true
-          gh pr merge rebase --auto --squash
+          gh pr list --repo "${{ github.repository }}" --state open \
+            --limit 100 --json number,headRefName > open-prs.json
+          # A same-day rerun reuses the branch name, so its PR
+          # closes before the branch is recreated
+          jq -r --arg branch "$BRANCH" \
+            '.[] | select(.headRefName == $branch) | .number' \
+            open-prs.json | while read -r number; do
+              gh pr close "$number" --delete-branch \
+                --comment "Superseded by a fresh rebase attempt today"
+            done
+          git push --force origin "$BRANCH"
+          url=$(gh pr create --base staging --head "$BRANCH" \
+            --title "Rebase ${BRANCH#rebase-}" --body-file drift.txt)
+          gh pr merge "$BRANCH" --auto --squash
+          # Older bot-only attempts are out of date now
+          jq -r --arg branch "$BRANCH" \
+            '.[] | select(.headRefName == "rebase"
+              or (.headRefName | startswith("rebase-")))
+            | select(.headRefName != $branch) | .number' \
+            open-prs.json | while read -r number; do
+              gh pr close "$number" --delete-branch \
+                --comment "Superseded by $url"
+            done

@@ -27,4 +27,5 @@ Use the pipeline. Never homebrew a rebase.
 5. Export with just export-patches, pin bump separate commit
 6. PR for owner, judgement in body, fresh CI just verify green before merge
 7. Never homebrew, never marker snapshot, never push rebase straight to main or staging
-8. Muse down or other agent: same steps, artifact retained 14 days, unresolved update blocks new daily runs
+8. Muse down or other agent: same steps, artifact retained 14 days
+9. Each daily attempt uses a dated `rebase-YYYY-MM-DD` branch; a red day retries fresh, the superseded bot-only PR closes and its branch is deleted once the new attempt succeeds, and a rebase PR with human commits is never superseded
