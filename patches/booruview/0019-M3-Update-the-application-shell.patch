@@ -1,4 +1,4 @@
-From 9cc81d90a74c2c7e61c73ba69ddc1a11a62ecfc6 Mon Sep 17 00:00:00 2001
+From cd20b1ed5009eb97a79fa0a4c2d31d14d19e8f55 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -16,13 +16,13 @@ Assisted-By: Meta
  client/src/App.vue                          | 130 +++++++++++---------
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 127 ++++++++++++++++++-
- client/src/components/PostContent.vue       |  21 +++-
+ client/src/components/PostContainer.vue     | 129 ++++++++++++++++++-
+ client/src/components/PostContent.vue       |  58 ++++++++-
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   1 +
- 10 files changed, 280 insertions(+), 136 deletions(-)
+ 10 files changed, 318 insertions(+), 137 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -373,7 +373,7 @@ index a70d397..e24814c 100644
 +    });
  });
 diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
-index dc28d18..2ba896d 100644
+index dc28d18..87d56dd 100644
 --- a/client/src/components/PostContainer.vue
 +++ b/client/src/components/PostContainer.vue
 @@ -1,5 +1,12 @@
@@ -418,7 +418,7 @@ index dc28d18..2ba896d 100644
  
  const theme = {
      colGap: `${colGap}px`,
-@@ -126,8 +139,38 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+@@ -126,8 +139,40 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
      return ordered;
  });
  
@@ -426,6 +426,8 @@ index dc28d18..2ba896d 100644
 +// the same columns and gaps as the post grid, so the layout does
 +// not shift when posts arrive. Aspect ratios cycle per tile and
 +// offset per column, like the masonry heights they stand in for.
++// Global shimmer phase, shared with per-item tile shimmer
++const shimmerDelay = `${-(performance.now() % 1200)}ms`;
 +const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
 +const showSkeleton = computed(() => loading && posts.length === 0);
 +const skeletonColumns = computed<string[][]>(() => {
@@ -457,7 +459,7 @@ index dc28d18..2ba896d 100644
  onMounted(() => {
      obs.observe(container.value!);
      // This needs to be called so we can calculate the layout in time for
-@@ -141,7 +184,31 @@ onUnmounted(() => {
+@@ -141,7 +186,31 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -482,7 +484,7 @@ index dc28d18..2ba896d 100644
 +                class="skeleton-tile"
 +                v-for="(ratio, rowIndex) in col"
 +                :key="rowIndex"
-+                :style="{ aspectRatio: ratio }"
++                :style="{ aspectRatio: ratio, animationDelay: shimmerDelay }"
 +            ></div>
 +        </div>
 +    </div>
@@ -490,7 +492,7 @@ index dc28d18..2ba896d 100644
          <div class="post-column" v-for="col in orderedPosts">
              <PostContent
                  v-for="post in col"
-@@ -158,6 +225,56 @@ onUnmounted(() => {
+@@ -158,6 +227,56 @@ onUnmounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -548,10 +550,21 @@ index dc28d18..2ba896d 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..1e0a654 100644
+index 017ee31..c8fe1df 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -78,7 +78,21 @@ function openPost() {
+@@ -39,6 +39,10 @@ const media = computed(() => [
+ ]);
+ 
+ const showImage = ref(false);
++// Global shimmer phase: negative delay from the shared clock
++// modulo the 1.2s cycle, so every tile sweeps in sync even
++// when its image arrives on a different frame
++const shimmerDelay = `${-(performance.now() % 1200)}ms`;
+ const containerRef = useTemplateRef("container");
+ 
+ let downAt: { x: number; y: number; t: number } | null = null;
+@@ -78,7 +82,21 @@ function openPost() {
                }
              : null;
      // Opening a post supersedes any dismiss flight in progress
@@ -574,7 +587,7 @@ index 017ee31..1e0a654 100644
      store.fullscreenPostIndex = index;
  }
  
-@@ -122,7 +136,10 @@ onUnmounted(() => {
+@@ -122,7 +140,11 @@ onUnmounted(() => {
          type="button"
          class="post"
          :aria-label="`Open post ${post.id}`"
@@ -582,10 +595,54 @@ index 017ee31..1e0a654 100644
 +        :style="{
 +            maxHeight: maxHeight + 'px',
 +            height: renderHeight + 'px',
++            animationDelay: shimmerDelay,
 +        }"
          @click="openPost"
          @pointerdown="onPointerDown"
          @pointerup="onPointerUp"
+@@ -159,7 +181,26 @@ onUnmounted(() => {
+     width: 100%;
+     padding: 0;
+     border: 0;
+-    background: transparent;
++    background-color: color-mix(
++        in oklab,
++        var(--md-sys-color-on-surface) 8%,
++        var(--md-sys-color-surface)
++    );
++    // Per-item loading shimmer behind the image, same 45deg
++    // band/cycle as the dummy masonry skeleton; the loaded
++    // image covers it. Fixed attachment + global-phase delay
++    // keep all tiles in sync
++    @media (prefers-reduced-motion: no-preference) {
++        background-image: linear-gradient(
++            45deg,
++            transparent 40%,
++            hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%,
++            transparent 60%
++        );
++        background-size: 250% 250%;
++        background-attachment: fixed;
++        animation: post-shimmer 1.2s linear infinite;
++    }
+     break-inside: avoid;
+     font-size: 0;
+     position: relative;
+@@ -220,3 +261,14 @@ onUnmounted(() => {
+     opacity: 0.6;
+ }
+ </style>
++
++<style lang="scss" scoped>
++@keyframes post-shimmer {
++    from {
++        background-position: 100% 100%;
++    }
++    to {
++        background-position: 0% 0%;
++    }
++}
++</style>
 diff --git a/client/src/store.ts b/client/src/store.ts
 index b191e74..012a393 100644
 --- a/client/src/store.ts
