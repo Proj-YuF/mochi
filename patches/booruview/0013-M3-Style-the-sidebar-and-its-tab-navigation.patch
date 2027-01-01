@@ -1,4 +1,4 @@
-From 0dab02d949d135e02b12a9e91684e99f66b5fd4c Mon Sep 17 00:00:00 2001
+From 48333f7be2299734e54a7cf16a58a646b396ffa6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -13,12 +13,12 @@ fold:sidebar
 Assisted-By: Meta
 ---
  client/src/components/sidebar/Sidebar.test.ts | 237 ++++++
- client/src/components/sidebar/Sidebar.vue     | 742 ++++++++++++++++--
+ client/src/components/sidebar/Sidebar.vue     | 737 ++++++++++++++++--
  .../sidebar/footer/SidebarFooter.vue          | 343 ++++++--
  .../components/sidebar/main/SidebarMain.vue   | 149 +++-
  .../src/components/sidebar/tab-indicator.ts   |  57 ++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 6 files changed, 1379 insertions(+), 165 deletions(-)
+ 6 files changed, 1374 insertions(+), 165 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
@@ -267,10 +267,10 @@ index 0000000..a5f3c2f
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..86d5675 100644
+index 3a9be0f..ff753d0 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,101 +1,651 @@
+@@ -1,101 +1,646 @@
  <script setup lang="ts">
 +import {
 +    computed,
@@ -496,11 +496,6 @@ index 3a9be0f..86d5675 100644
 +        return;
 +    }
 +    const amount = Math.min(0.08, Math.abs(velocityPx) / 20000 + 0.02);
-+    // Paint the from-state synchronously: the closed class may
-+    // already have flipped (button path), and waiting for the
-+    // first rAF would flash the target state, reading as an
-+    // inverted FLIP.
-+    render(from);
 +    const start = performance.now();
 +    const frame = (now: number) => {
 +        if (phase !== "idle" || progress !== 1) {
@@ -973,7 +968,7 @@ index 3a9be0f..86d5675 100644
          }
      }
  }
-@@ -103,58 +653,94 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +648,94 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
