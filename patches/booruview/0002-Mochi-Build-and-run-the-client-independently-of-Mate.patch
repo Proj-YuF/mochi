@@ -1,4 +1,4 @@
-From f84f4d57f77ed0ebc5bcabbe0b2c5c96e0fc9016 Mon Sep 17 00:00:00 2001
+From 70bc0de1db689778296943ef955f71e1435dd8e6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:41:03 -0500
 Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
@@ -8,15 +8,16 @@ Assisted-By: OpenAI
  api/routes/posts_v2.go        |   2 +-
  api/routes/posts_v2_test.go   |  21 ++++--
  client/index.html             |   2 +-
- client/package.json           |   6 +-
+ client/package.json           |   7 +-
  client/pnpm-workspace.yaml    |   2 +
  client/src/App.vue            |   2 +
  client/src/PageSwipeArrow.vue |   6 +-
  client/src/main.test.ts       |  95 ++++++++++++-------------
  client/src/main.ts            |  57 ++++++++++-----
  client/src/store.ts           | 130 +++++++++++++++++++++++++++++++++-
+ client/src/test-helpers.ts    |   2 +-
  client/vite.config.ts         |   3 +
- 11 files changed, 246 insertions(+), 80 deletions(-)
+ 12 files changed, 247 insertions(+), 82 deletions(-)
 
 diff --git a/api/routes/posts_v2.go b/api/routes/posts_v2.go
 index 3982afe..ae03ad9 100644
@@ -79,12 +80,14 @@ index cfc9164..5a07999 100644
          <meta
              name="description"
 diff --git a/client/package.json b/client/package.json
-index e8243b3..c5a3ba9 100644
+index e8243b3..98e52f6 100644
 --- a/client/package.json
 +++ b/client/package.json
-@@ -21,7 +21,11 @@
+@@ -19,9 +19,12 @@
+         "@csstools/normalize.css": "12.1.1",
+         "@date-fns/tz": "1.5.0",
          "panzoom": "9.4.4",
-         "vanilla-swipe": "2.4.1",
+-        "vanilla-swipe": "2.4.1",
          "vue": "3.5.47",
 -        "vue-router": "5.7.2"
 +        "vue-router": "5.7.2",
@@ -627,6 +630,19 @@ index 637828a..0ef92d7 100644
              tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
              saveSettings: () => store.saveSettings(),
              settings: () => store.settings,
+diff --git a/client/src/test-helpers.ts b/client/src/test-helpers.ts
+index a674a45..eeb8fd6 100644
+--- a/client/src/test-helpers.ts
++++ b/client/src/test-helpers.ts
+@@ -53,7 +53,7 @@ export const resetStore = () => {
+     store.routes.favorites.reset();
+     store.justClickedSearchButton = false;
+     store.viewingSinglePost = false;
+-    store.toast = { msg: "", type: "info" };
++    store.snackbars = [];
+     store.settings.blacklist = [];
+     store.settings.queryHistory = [];
+     store.settings.savedSearches = [];
 diff --git a/client/vite.config.ts b/client/vite.config.ts
 index bd3209d..581fd3e 100644
 --- a/client/vite.config.ts

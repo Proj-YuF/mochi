@@ -1,4 +1,4 @@
-From b0963c3e72b2d615b8e54c60d37c962aa1adaca5 Mon Sep 17 00:00:00 2001
+From 89030270d1a7e858b5fd9863598bc94c44b80936 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
@@ -31,29 +31,29 @@ cancel, stale regeneration, and custom style gradients.
 Assisted-By: Meta
 ---
  client/index.html                             |   9 +-
- client/pnpm-lock.yaml                         | 269 ++++++++++++------
+ client/pnpm-lock.yaml                         | 266 +++++++++++-----
  client/src/assets/_md-button.scss             |   5 +-
  client/src/assets/_md-theme.scss              |   4 -
  .../sidebar/footer/ThemeSettings.test.ts      |  57 ++++
- .../sidebar/footer/ThemeSettings.vue          |  32 +--
+ .../sidebar/footer/ThemeSettings.vue          |  36 +--
  client/src/main.ts                            |   3 -
  client/src/theme/prepaint-entry.ts            |   3 +
  client/src/theme/prepaint.ts                  |  59 ++++
- client/src/theme/presets.ts                   |  32 +--
+ client/src/theme/presets.ts                   |  32 +-
  client/src/theme/schemes.ts                   |  24 +-
  client/src/theme/selection.ts                 |  29 ++
  client/src/theme/semantic-colors.ts           |   6 +-
  client/src/theme/storage.ts                   |  42 +++
- client/src/theme/store.test.ts                | 230 +++++++++++++++
- client/src/theme/store.ts                     | 245 +++++++++++-----
- client/tools/generate-css.ts                  | 137 ++-------
+ client/src/theme/store.test.ts                | 245 +++++++++++++++
+ client/src/theme/store.ts                     | 297 ++++++++++++++----
+ client/tools/generate-css.ts                  | 137 ++------
  client/tools/prepaint-plugin.test.ts          |  27 ++
  client/tools/prepaint-plugin.ts               | 108 +++++++
  client/tools/theme-css-plugin.ts              |  15 +-
  client/tsconfig.node.json                     |   2 +
  client/vite.config.ts                         |   4 +-
  client/vitest.config.ts                       |   4 +-
- 23 files changed, 1011 insertions(+), 335 deletions(-)
+ 23 files changed, 1079 insertions(+), 335 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
  create mode 100644 client/src/theme/prepaint-entry.ts
  create mode 100644 client/src/theme/prepaint.ts
@@ -84,7 +84,7 @@ index 3f61d21..a708f42 100644
          <link rel="icon" href="/favicon-64.png" sizes="64x64" />
          <link rel="icon" href="/favicon.png" sizes="16x16" />
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
-index bc94a66..e01e7ea 100644
+index 29c8e4d..978786c 100644
 --- a/client/pnpm-lock.yaml
 +++ b/client/pnpm-lock.yaml
 @@ -6,6 +6,9 @@ importers:
@@ -145,7 +145,7 @@ index bc94a66..e01e7ea 100644
  importers:
  
    .:
-@@ -191,9 +221,21 @@ importers:
+@@ -191,6 +221,15 @@ importers:
        '@date-fns/tz':
          specifier: 1.5.0
          version: 1.5.0
@@ -161,13 +161,7 @@ index bc94a66..e01e7ea 100644
        panzoom:
          specifier: 9.4.4
          version: 9.4.4
-+      safevalues:
-+        specifier: ^1.2.0
-+        version: 1.2.0
-       vanilla-swipe:
-         specifier: 2.4.1
-         version: 2.4.1
-@@ -202,7 +244,7 @@ importers:
+@@ -202,7 +241,7 @@ importers:
          version: 3.5.47(typescript@6.0.3)
        vue-router:
          specifier: 5.7.2
@@ -176,7 +170,7 @@ index bc94a66..e01e7ea 100644
      devDependencies:
        '@biomejs/biome':
          specifier: 2.6.11
-@@ -245,7 +287,7 @@ importers:
+@@ -245,7 +284,7 @@ importers:
          version: 6.0.3
        unplugin-icons:
          specifier: ^24.0.1
@@ -185,7 +179,7 @@ index bc94a66..e01e7ea 100644
        vite:
          specifier: 8.4.4
          version: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
-@@ -565,6 +607,9 @@ packages:
+@@ -565,6 +604,9 @@ packages:
        '@noble/hashes':
          optional: true
  
@@ -195,7 +189,7 @@ index bc94a66..e01e7ea 100644
    '@iconify-json/bi@1.2.7':
      resolution: {integrity: sha512-IPz8WNxmLkH1I9msl+0Q4OnmjjvP4uU0Z61a4i4sqonB6vKSbMGUWuGn8/YuuszlReVj8rf+3gNv5JU8Xoljyg==}
  
-@@ -593,11 +638,20 @@ packages:
+@@ -593,11 +635,20 @@ packages:
    '@jridgewell/trace-mapping@0.3.31':
      resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
  
@@ -218,7 +212,7 @@ index bc94a66..e01e7ea 100644
  
    '@parcel/watcher-android-arm64@2.6.0':
      resolution: {integrity: sha512-trgpLSCKRC/huFjXX/Smh+0sWe4+YtKfktIToiMl59ghz7z+qkH6kMvNnUbLyRs9N11t8l4svSCs1+5B3rOAhA==}
-@@ -684,103 +738,103 @@ packages:
+@@ -684,103 +735,103 @@ packages:
    '@polka/url@1.0.0-next.29':
      resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
  
@@ -354,7 +348,7 @@ index bc94a66..e01e7ea 100644
      engines: {node: ^20.19.0 || >=22.12.0}
      cpu: [x64]
      os: [win32]
-@@ -803,6 +857,9 @@ packages:
+@@ -803,6 +854,9 @@ packages:
    '@types/node@26.6.12':
      resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
  
@@ -364,7 +358,7 @@ index bc94a66..e01e7ea 100644
    '@vitejs/plugin-vue-jsx@5.1.7':
      resolution: {integrity: sha512-XbIc/xT2tAwTAf3RuZ4f5hxgR1fwfNncVleaFds0xtPqUqy9HNMW+diLa/IoB7pLMYiImvrPxUGaiN4/voQDfg==}
      engines: {node: ^20.19.0 || >=22.12.0}
-@@ -1361,6 +1418,15 @@ packages:
+@@ -1361,6 +1415,15 @@ packages:
      resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
      engines: {node: '>= 12.0.0'}
  
@@ -380,7 +374,7 @@ index bc94a66..e01e7ea 100644
    local-pkg@1.2.1:
      resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
      engines: {node: '>=14'}
-@@ -1553,8 +1619,8 @@ packages:
+@@ -1553,8 +1616,8 @@ packages:
      resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
      engines: {node: '>= 20.19.0'}
  
@@ -391,7 +385,7 @@ index bc94a66..e01e7ea 100644
      engines: {node: ^20.19.0 || >=22.12.0}
      hasBin: true
  
-@@ -1565,6 +1631,9 @@ packages:
+@@ -1565,6 +1628,9 @@ packages:
    rxjs@7.8.2:
      resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
  
@@ -401,7 +395,7 @@ index bc94a66..e01e7ea 100644
    sass-embedded-all-unknown@1.109.0:
      resolution: {integrity: sha512-lpxxGJcMLdWBPDS2nsQnq1fM3SB//hvKfCIz+EvHh9vSOURbGc0QjF3wAlz+/PwcjFG5IaE1agh6bnzToflr3Q==}
      cpu: ['!arm', '!arm64', '!riscv64', '!x64']
-@@ -2443,6 +2512,8 @@ snapshots:
+@@ -2440,6 +2506,8 @@ snapshots:
  
    '@exodus/bytes@1.16.0': {}
  
@@ -410,7 +404,7 @@ index bc94a66..e01e7ea 100644
    '@iconify-json/bi@1.2.7':
      dependencies:
        '@iconify/types': 2.0.0
-@@ -2476,9 +2547,17 @@ snapshots:
+@@ -2473,9 +2541,17 @@ snapshots:
        '@jridgewell/resolve-uri': 3.1.2
        '@jridgewell/sourcemap-codec': 1.5.5
  
@@ -429,7 +423,7 @@ index bc94a66..e01e7ea 100644
  
    '@parcel/watcher-android-arm64@2.6.0':
      optional: true
-@@ -2521,7 +2600,7 @@ snapshots:
+@@ -2518,7 +2594,7 @@ snapshots:
        detect-libc: 2.1.2
        is-glob: 4.0.3
        node-addon-api: 7.1.1
@@ -438,7 +432,7 @@ index bc94a66..e01e7ea 100644
      optionalDependencies:
        '@parcel/watcher-android-arm64': 2.6.0
        '@parcel/watcher-darwin-arm64': 2.6.0
-@@ -2539,54 +2618,54 @@ snapshots:
+@@ -2536,54 +2612,54 @@ snapshots:
  
    '@polka/url@1.0.0-next.29': {}
  
@@ -510,7 +504,7 @@ index bc94a66..e01e7ea 100644
      optional: true
  
    '@rolldown/pluginutils@1.1.2': {}
-@@ -2606,6 +2685,8 @@ snapshots:
+@@ -2603,6 +2679,8 @@ snapshots:
      dependencies:
        undici-types: 8.9.0
  
@@ -519,7 +513,7 @@ index bc94a66..e01e7ea 100644
    '@vitejs/plugin-vue-jsx@5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
      dependencies:
        '@babel/core': 7.29.20(supports-color@8.1.1)
-@@ -3160,6 +3241,22 @@ snapshots:
+@@ -3157,6 +3235,22 @@ snapshots:
        lightningcss-win32-arm64-msvc: 1.33.0
        lightningcss-win32-x64-msvc: 1.33.0
  
@@ -542,7 +536,7 @@ index bc94a66..e01e7ea 100644
    local-pkg@1.2.1:
      dependencies:
        mlly: 1.8.2
-@@ -3332,27 +3429,27 @@ snapshots:
+@@ -3329,27 +3423,27 @@ snapshots:
  
    readdirp@5.1.1: {}
  
@@ -588,7 +582,7 @@ index bc94a66..e01e7ea 100644
  
    run-applescript@7.1.0: {}
  
-@@ -3360,6 +3457,8 @@ snapshots:
+@@ -3357,6 +3451,8 @@ snapshots:
      dependencies:
        tslib: 2.8.1
  
@@ -597,7 +591,7 @@ index bc94a66..e01e7ea 100644
    sass-embedded-all-unknown@1.109.0:
      dependencies:
        sass: 1.109.0
-@@ -3451,7 +3550,7 @@ snapshots:
+@@ -3448,7 +3544,7 @@ snapshots:
      dependencies:
        chokidar: 5.0.0
        immutable: 5.1.9
@@ -606,7 +600,7 @@ index bc94a66..e01e7ea 100644
      optionalDependencies:
        '@parcel/watcher': 2.6.0
      optional: true
-@@ -3531,13 +3630,13 @@ snapshots:
+@@ -3528,13 +3624,13 @@ snapshots:
  
    undici@8.14.1: {}
  
@@ -622,7 +616,7 @@ index bc94a66..e01e7ea 100644
      optionalDependencies:
        '@vue/compiler-sfc': 3.5.47
      transitivePeerDependencies:
-@@ -3556,23 +3655,23 @@ snapshots:
+@@ -3553,23 +3649,23 @@ snapshots:
        pathe: 2.0.3
        picomatch: 4.0.7
  
@@ -650,7 +644,7 @@ index bc94a66..e01e7ea 100644
        vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
  
    update-browserslist-db@1.2.3(browserslist@4.28.7):
-@@ -3642,7 +3741,7 @@ snapshots:
+@@ -3637,7 +3733,7 @@ snapshots:
        lightningcss: 1.33.0
        picomatch: 4.0.7
        postcss: 8.5.35
@@ -659,7 +653,7 @@ index bc94a66..e01e7ea 100644
        tinyglobby: 0.2.17
      optionalDependencies:
        '@types/node': 26.6.12
-@@ -3688,7 +3787,7 @@ snapshots:
+@@ -3683,7 +3779,7 @@ snapshots:
  
    vue-component-type-helpers@3.4.2: {}
  
@@ -668,7 +662,7 @@ index bc94a66..e01e7ea 100644
      dependencies:
        '@vue-macros/common': 3.1.4(vue@3.5.47(typescript@6.0.3))
        '@vue/devtools-api': 8.2.1
-@@ -3704,7 +3803,7 @@ snapshots:
+@@ -3699,7 +3795,7 @@ snapshots:
        picomatch: 4.0.7
        scule: 1.3.0
        tinyglobby: 0.2.17
@@ -779,14 +773,15 @@ index 0000000..f57c2f5
 +    });
 +});
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index 373cf58..1e6fb60 100644
+index 8a8ccdf..5e02c8f 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -17,13 +17,12 @@ import {
+@@ -17,13 +17,13 @@ import {
  } from "@/theme/presets";
  import {
      applyCustomVars,
 -    applySelection,
++    applyViewerDarkVars,
      CUSTOM_SEED,
 -    clearCustomVars,
      loadCustomVars,
@@ -798,7 +793,7 @@ index 373cf58..1e6fb60 100644
      saveFreeformHue,
      selectCustom,
      selectSeed,
-@@ -31,6 +30,7 @@ import {
+@@ -31,6 +31,7 @@ import {
      selectTheme,
      type ThemeMode,
      type ThemeSelection,
@@ -806,7 +801,7 @@ index 373cf58..1e6fb60 100644
  } from "@/theme/store";
  
  // The theme UI is new UI, so its controls are the real material-web
-@@ -208,8 +208,9 @@ async function onPresetClick(preset: Preset) {
+@@ -208,8 +209,9 @@ async function onPresetClick(preset: Preset) {
          }
          return;
      }
@@ -817,7 +812,7 @@ index 373cf58..1e6fb60 100644
      await centreSelectedSeedOption();
  }
  
-@@ -231,12 +232,12 @@ async function onCustomClick() {
+@@ -231,12 +233,12 @@ async function onCustomClick() {
          );
      }
      selection.value = loadSelection();
@@ -833,7 +828,7 @@ index 373cf58..1e6fb60 100644
  // scrolls only far enough to bring the selected option fully into
  // view. On fine pointers the row is a wrapping grid instead (see
  // _md-theme.scss), with nothing to scroll, and none of this runs.
-@@ -330,6 +331,7 @@ const styleDialogTitle = computed(
+@@ -330,6 +332,7 @@ const styleDialogTitle = computed(
  );
  
  function openStyleDialog() {
@@ -841,7 +836,7 @@ index 373cf58..1e6fb60 100644
      focusedStyle.value = undefined;
      void styleDialog.value?.show();
  }
-@@ -385,15 +387,13 @@ const hue = ref(180);
+@@ -385,15 +388,13 @@ const hue = ref(180);
  const spectrum = ref<string[]>([]);
  const rtl = ref(false);
  
@@ -859,7 +854,17 @@ index 373cf58..1e6fb60 100644
      };
  
      spectrum.value = schemes.hueSpectrumStops();
-@@ -459,12 +459,7 @@ async function onConfirmFreeform() {
+@@ -427,6 +428,9 @@ function applyPreview() {
+                 effectiveDark.value,
+             ),
+         );
++        applyViewerDarkVars(
++            schemes.customVarsForHue(hue.value, selection.value.style, true),
++        );
+     });
+ }
+ 
+@@ -459,12 +463,7 @@ async function onConfirmFreeform() {
  // itself).
  function restoreFreeformSnapshot() {
      if (snapshot !== null) {
@@ -873,7 +878,7 @@ index 373cf58..1e6fb60 100644
          snapshot = null;
      }
  }
-@@ -502,8 +497,7 @@ onMounted(() => {
+@@ -502,8 +501,7 @@ onMounted(() => {
      darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
      darkQuery?.addEventListener("change", onSystemDarkChange);
  
@@ -884,7 +889,7 @@ index 373cf58..1e6fb60 100644
  
  onUnmounted(() => {
 diff --git a/client/src/main.ts b/client/src/main.ts
-index fdf1861..c101372 100644
+index 4b6c8c5..55a1e72 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
 @@ -5,7 +5,6 @@ import "./ripple/ripple.scss";
@@ -1171,13 +1176,14 @@ index 0000000..e7f9c05
 +}
 diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
 new file mode 100644
-index 0000000..8e77484
+index 0000000..5815d72
 --- /dev/null
 +++ b/client/src/theme/store.test.ts
-@@ -0,0 +1,230 @@
+@@ -0,0 +1,245 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { applyPrepaint } from "./prepaint";
 +import { ALL_PRESETS } from "./presets";
++import { presetVars } from "./schemes";
 +import { SINGLE_STYLE_SEED_SLUGS } from "./selection";
 +import {
 +    applyCustomVars,
@@ -1404,9 +1410,23 @@ index 0000000..8e77484
 +        expect(loadCustomVars()?.["--md-sys-color-primary"]).toBe(primary());
 +        expect(loadGeneratedVars()).toEqual(loadCustomVars());
 +    });
++
++    it("viewer dark scope holds the dark variant in light mode", async () => {
++        await selectSeed("paper");
++        const style = document.getElementById("mochi-viewer-dark-vars");
++        expect(style).not.toBeNull();
++        const paper = ALL_PRESETS.find((p) => p.slug === "paper")!;
++        const dark = presetVars(paper, "soft", true);
++        expect(style!.textContent).toContain(".mochi-viewer-dark");
++        expect(style!.textContent).toContain("color-scheme: only dark");
++        expect(style!.textContent).toContain(
++            `--md-sys-color-surface-container: ${dark["--md-sys-color-surface-container"]}`,
++        );
++        expect(style!.textContent).toContain("--mochi-sys-color-artist:");
++    });
 +});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..77ee08e 100644
+index b5528f1..b5bf011 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
 @@ -1,35 +1,35 @@
@@ -1490,7 +1510,62 @@ index b5528f1..77ee08e 100644
  }
  
  export function applyCustomVars(
-@@ -110,12 +110,7 @@ export function saveFreeformHue(hue: number): void {
+@@ -90,6 +90,54 @@ export function applyCustomVars(
+     }
+ }
+ 
++// Fixed dark variant for the viewer: the dark scheme of the
++// current seed/style/hue, scoped to .mochi-viewer-dark so the
++// viewer (and its teleported menus) stay dark in a light app.
++// Tokens are plain hex, so color-scheme alone cannot do this.
++export function applyViewerDarkVars(
++    vars: Record<string, string>,
++    root: HTMLElement = document.documentElement,
++): void {
++    const doc = root.ownerDocument;
++    let style = doc.getElementById(
++        "mochi-viewer-dark-vars",
++    ) as HTMLStyleElement | null;
++    if (!style) {
++        style = doc.createElement("style");
++        style.id = "mochi-viewer-dark-vars";
++        doc.head.append(style);
++    }
++    const decls = Object.entries(vars)
++        .map(([name, value]) => `${name}: ${value};`)
++        .join(" ");
++    style.textContent =
++        `.mochi-viewer-dark { color-scheme: only dark; ` +
++        `color: var(--md-sys-color-on-surface); ${decls} }`;
++}
++
++function darkVarsForSelection(
++    selection: ThemeSelection,
++): Record<string, string> | null {
++    if (selection.seed === CUSTOM_SEED) {
++        const hue = loadFreeformHue();
++        return hue === null
++            ? null
++            : customVarsForHue(hue, selection.style, true);
++    }
++    const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
++    return preset ? presetVars(preset, selection.style, true) : null;
++}
++
++function refreshViewerDarkVars(
++    selection: ThemeSelection,
++    root: HTMLElement,
++): void {
++    const dark = darkVarsForSelection(selection);
++    if (dark) {
++        applyViewerDarkVars(dark, root);
++    }
++}
++
+ export function saveCustomVars(vars: Record<string, string>): void {
+     localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
+ }
+@@ -110,12 +158,7 @@ export function saveFreeformHue(hue: number): void {
      localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
  }
  
@@ -1504,7 +1579,7 @@ index b5528f1..77ee08e 100644
      const names: string[] = [];
      for (let i = 0; i < root.style.length; i++) {
          const name = root.style.item(i);
-@@ -129,20 +124,78 @@ export function clearCustomVars(
+@@ -129,20 +172,79 @@ export function clearCustomVars(
      for (const name of names) {
          root.style.removeProperty(name);
      }
@@ -1570,6 +1645,7 @@ index b5528f1..77ee08e 100644
 +        saveCustomVars(vars);
 +    }
 +    applyCustomVars(vars, root);
++    refreshViewerDarkVars(selection, root);
 +}
 +
 +export async function selectSeed(
@@ -1588,7 +1664,7 @@ index b5528f1..77ee08e 100644
  }
  
  export async function selectStyle(
-@@ -165,36 +218,17 @@ function resolvesDark(theme: ThemeMode): boolean {
+@@ -165,36 +267,17 @@ function resolvesDark(theme: ThemeMode): boolean {
      if (theme === "light") {
          return false;
      }
@@ -1630,7 +1706,7 @@ index b5528f1..77ee08e 100644
  }
  
  export async function selectTheme(
-@@ -217,16 +251,89 @@ export function selectCustom(
+@@ -217,16 +300,92 @@ export function selectCustom(
      saveSelection(selection);
      applySelection(selection, root);
      saveCustomVars(vars);
@@ -1638,11 +1714,9 @@ index b5528f1..77ee08e 100644
 +    // the custom vars while custom is the active seed
 +    saveGeneratedVars(vars);
      applyCustomVars(vars, root);
- }
- 
--// Applies the stored selection (and any cached freeform colors) to
--// <html>. Runs once at startup; the pre-paint script in index.html has
--// already applied the same state before first paint.
++    refreshViewerDarkVars(selection, root);
++}
++
 +export interface ThemeSnapshot {
 +    selection: ThemeSelection;
 +    customVars: Record<string, string> | null;
@@ -1675,11 +1749,15 @@ index b5528f1..77ee08e 100644
 +            : snapshot.generatedVars;
 +    if (vars !== null) {
 +        applyCustomVars(vars, root);
++        refreshViewerDarkVars(snapshot.selection, root);
 +    } else {
 +        void regenerateVars(snapshot.selection, root);
 +    }
-+}
-+
+ }
+ 
+-// Applies the stored selection (and any cached freeform colors) to
+-// <html>. Runs once at startup; the pre-paint script in index.html has
+-// already applied the same state before first paint.
 +let systemQuery: MediaQueryList | null = null;
 +
 +// Inline vars are generated for one resolved scheme, so a system
@@ -1721,6 +1799,7 @@ index b5528f1..77ee08e 100644
 +            saveGeneratedVars(vars);
 +        }
          applyCustomVars(vars, root);
++        refreshViewerDarkVars(selection, root);
 +    } else {
 +        void regenerateVars(selection, root);
      }
@@ -2110,7 +2189,7 @@ index c996c30..0d24e7a 100644
              output: { codeSplitting: true },
          },
 diff --git a/client/vitest.config.ts b/client/vitest.config.ts
-index f40df81..601c3cb 100644
+index 4262490..f05ed6a 100644
 --- a/client/vitest.config.ts
 +++ b/client/vitest.config.ts
 @@ -23,8 +23,8 @@ export default defineConfig({

@@ -1,4 +1,4 @@
-From 8793ea3690676dc97827f5a142b31b1caf4d6482 Mon Sep 17 00:00:00 2001
+From 2503554654ca3268fd69025f49f7c404ed35343b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -12,25 +12,25 @@ fold:sidebar
 
 Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.test.ts | 120 +++++
- client/src/components/sidebar/Sidebar.vue     | 443 +++++++++++++++---
- .../sidebar/footer/SidebarFooter.vue          | 343 +++++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 149 ++++--
- .../src/components/sidebar/tab-indicator.ts   |  57 +++
+ client/src/components/sidebar/Sidebar.test.ts | 182 +++++
+ client/src/components/sidebar/Sidebar.vue     | 711 ++++++++++++++++--
+ .../sidebar/footer/SidebarFooter.vue          | 343 +++++++--
+ .../components/sidebar/main/SidebarMain.vue   | 149 +++-
+ .../src/components/sidebar/tab-indicator.ts   |  57 ++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 6 files changed, 965 insertions(+), 163 deletions(-)
+ 6 files changed, 1295 insertions(+), 163 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
 diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
 new file mode 100644
-index 0000000..d3a351f
+index 0000000..d641733
 --- /dev/null
 +++ b/client/src/components/sidebar/Sidebar.test.ts
-@@ -0,0 +1,120 @@
+@@ -0,0 +1,182 @@
 +import { mount } from "@vue/test-utils";
-+import { nextTick } from "vue";
++import { nextTick, readonly, shallowRef } from "vue";
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createMemoryHistory, createRouter } from "vue-router";
 +import store from "@/store";
@@ -74,9 +74,15 @@ index 0000000..d3a351f
 +    });
 +    await router.push("/");
 +    await router.isReady();
++    const main = document.createElement("main");
++    document.body.append(main);
++    main.setPointerCapture = vi.fn();
++    main.releasePointerCapture = vi.fn();
++    main.hasPointerCapture = vi.fn(() => true);
 +    const wrapper = mount(Sidebar, {
 +        global: {
 +            plugins: [router],
++            provide: { mainContainer: readonly(shallowRef(main)) },
 +            stubs: { SidebarMain: true, SidebarFooter: true },
 +        },
 +        attachTo: document.body,
@@ -90,13 +96,14 @@ index 0000000..d3a351f
 +    scrim.setPointerCapture = vi.fn();
 +    scrim.releasePointerCapture = vi.fn();
 +    scrim.hasPointerCapture = vi.fn(() => true);
-+    return { wrapper, content, scrim };
++    return { wrapper, content, scrim, main };
 +}
 +
 +describe("Sidebar drawer drag", () => {
 +    beforeEach(() => {
 +        resetStore();
 +        store.settings.sidebarClosed = false;
++        store.settings.sidebarGestures = true;
 +        vi.stubGlobal("innerWidth", 400);
 +    });
 +
@@ -109,11 +116,10 @@ index 0000000..d3a351f
 +        fire(content, "pointerdown", 200, 300, 0);
 +        fire(content, "pointermove", 150, 302, 50);
 +        await nextTick();
-+        expect(content.style.transform).toBe("translateX(-50px)");
++        // Threshold subtracted: 50px travel shows 40px
++        expect(content.style.transform).toBe("translateX(-40px)");
 +        fire(content, "pointerup", 150, 302, 400);
-+        await nextTick();
 +        expect(store.settings.sidebarClosed).toBe(false);
-+        expect(content.style.transform).toBe("");
 +    });
 +
 +    it("drag past half the drawer width closes on release", async () => {
@@ -148,14 +154,82 @@ index 0000000..d3a351f
 +        fire(scrim, "pointerup", 350, 300, 80);
 +        expect(store.settings.sidebarClosed).toBe(true);
 +    });
++
++    it("closed sidebar: touch flick right on main opens, mouse does not", async () => {
++        store.settings.sidebarClosed = true;
++        const { main, content } = await mountSidebar();
++        const fireType = (type: string, x: number, t: number, pt: string) => {
++            const e = new PointerEvent(type, {
++                pointerId: 1,
++                pointerType: pt,
++                clientX: x,
++                clientY: 300,
++                bubbles: true,
++                isPrimary: true,
++            });
++            Object.defineProperty(e, "timeStamp", { value: t });
++            main.dispatchEvent(e);
++        };
++        fireType("pointerdown", 50, 0, "mouse");
++        fireType("pointermove", 250, 50, "mouse");
++        fireType("pointerup", 250, 60, "mouse");
++        expect(store.settings.sidebarClosed).toBe(true);
++        fireType("pointerdown", 50, 100, "touch");
++        fireType("pointermove", 230, 150, "touch");
++        // Progress follows cursor: scrim tracks, drawer partway
++        const scrim = document.querySelector(".sidebar-scrim") as HTMLElement;
++        expect(parseFloat(scrim.style.opacity)).toBeGreaterThan(0.1);
++        expect(content.style.transform).not.toBe("");
++        fireType("pointerup", 230, 400, "touch");
++        expect(store.settings.sidebarClosed).toBe(false);
++    });
++
++    it("preference off disables the opening flick", async () => {
++        store.settings.sidebarClosed = true;
++        store.settings.sidebarGestures = false;
++        const { main } = await mountSidebar();
++        fire(main, "pointerdown", 50, 300, 0);
++        fire(main, "pointermove", 250, 300, 50);
++        fire(main, "pointerup", 250, 300, 60);
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("fast drag then hold then release stays open", async () => {
++        const { content } = await mountSidebar();
++        fire(content, "pointerdown", 200, 300, 0);
++        fire(content, "pointermove", 120, 300, 30);
++        fire(content, "pointerup", 120, 300, 500);
++        expect(store.settings.sidebarClosed).toBe(false);
++    });
++
++    it("diagonal drag does not open", async () => {
++        store.settings.sidebarClosed = true;
++        const { main } = await mountSidebar();
++        fire(main, "pointerdown", 50, 300, 0);
++        fire(main, "pointermove", 110, 360, 50);
++        fire(main, "pointerup", 110, 360, 60);
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..e4b065a 100644
+index 3a9be0f..43c0b4c 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,10 +1,177 @@
+@@ -1,56 +1,519 @@
  <script setup lang="ts">
-+import { computed, nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import {
++    computed,
++    inject,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    readonly,
++    ref,
++    shallowRef,
++    useTemplateRef,
++    watch,
++    type ShallowRef,
++} from "vue";
 +import { useRoute, useRouter } from "vue-router";
 +import "@/material-web/labs/gb/components/button/md-gb-button";
 +import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
@@ -181,10 +255,171 @@ index 3a9be0f..e4b065a 100644
 +    () => route.name === "search" || route.name === "landing",
 +);
 +const favoritesActive = computed(() => route.name === "favorites");
++const isMobile = useIsMobile();
++
++// One progress value (0 closed, 1 open) drives drawer, scrim,
++// and topbar FLIP, written straight to DOM style in rAF during
++// drag/settle: transform/opacity only, no per-move Vue render
++// and no layout reads after the gesture-start measure.
++const containerRef = useTemplateRef<HTMLElement>("containerRef");
++const contentRef = useTemplateRef<HTMLElement>("contentRef");
++const scrimRef = useTemplateRef<HTMLElement>("scrimRef");
++const buttonsRef = useTemplateRef<HTMLElement>("buttonsRef");
++const topbarBgRef = useTemplateRef<HTMLElement>("topbarBgRef");
++const navRef = useTemplateRef<HTMLElement>("navRef");
++const gestureActive = ref(false);
++
++let progress = store.settings.sidebarClosed ? 0 : 1;
++let phase: "idle" | "dragging" | "settling" = "idle";
++let drawerWidth = 306;
++let viewportWidth = 400;
++let topbarBgWidth = 400;
++let rafId = 0;
++let animToken = 0;
++let dragStartProgress = 0;
++let hapticFired = false;
++let arenas: GestureArena[] = [];
++
++function measure() {
++    viewportWidth = window.innerWidth || viewportWidth;
++    drawerWidth =
++        contentRef.value?.clientWidth ||
++        Math.min(306, Math.max(1, viewportWidth - 64));
++    topbarBgWidth = topbarBgRef.value?.clientWidth || viewportWidth;
++    const container = containerRef.value;
++    if (container) {
++        container.style.setProperty(
++            "--topbar-open-scale",
++            `${drawerWidth / topbarBgWidth}`,
++        );
++        container.style.setProperty(
++            "--nav-closed-x",
++            `${viewportWidth - drawerWidth}px`,
++        );
++    }
++}
++
++function render(p: number) {
++    progress = Math.min(1, Math.max(0, p));
++    if (!isMobile()) {
++        return;
++    }
++    const content = contentRef.value;
++    const scrim = scrimRef.value;
++    if (content) {
++        content.style.transform = `translateX(${(progress - 1) * drawerWidth}px)`;
++        content.style.boxShadow =
++            progress > 0 ? "var(--md-sys-elevation-shadow-2)" : "none";
++    }
++    if (scrim) {
++        scrim.style.opacity = `${0.32 * progress}`;
++        scrim.style.visibility = progress > 0 ? "visible" : "hidden";
++        scrim.style.pointerEvents = progress > 0.5 ? "auto" : "none";
++    }
++    const bg = topbarBgRef.value;
++    if (bg) {
++        const openScale = drawerWidth / topbarBgWidth;
++        bg.style.transform = `scaleX(${1 + (openScale - 1) * progress})`;
++    }
++    const nav = navRef.value;
++    if (nav) {
++        nav.style.transform = `translateX(${(1 - progress) * (viewportWidth - drawerWidth)}px)`;
++    }
++}
++
++function clearInline() {
++    for (const el of [
++        contentRef.value,
++        scrimRef.value,
++        topbarBgRef.value,
++        navRef.value,
++    ]) {
++        if (!el) {
++            continue;
++        }
++        el.style.transform = "";
++        el.style.opacity = "";
++        el.style.visibility = "";
++        el.style.pointerEvents = "";
++        el.style.boxShadow = "";
++    }
++}
++
++function reducedMotion() {
++    return (
++        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches ?? false
++    );
++}
++
++// AOSP calculateDuration shape: remaining distance over release
++// velocity, 100ms floor, 600ms open / 300ms close caps
++function settleDuration(target: number, velocityPx: number): number {
++    const cap = target === 1 ? 600 : 300;
++    const remaining = Math.abs(target - progress) * drawerWidth;
++    if (remaining <= 0) {
++        return 0;
++    }
++    if (Math.abs(velocityPx) > 0) {
++        return Math.min(
++            cap,
++            Math.max(100, (remaining / Math.abs(velocityPx)) * 1000),
++        );
++    }
++    return Math.max(100, cap * Math.abs(target - progress));
++}
++
++function animateTo(target: number, velocityPx = 0) {
++    cancelAnimationFrame(rafId);
++    const token = ++animToken;
++    phase = "settling";
++    gestureActive.value = true;
++    measure();
++    const from = progress;
++    const duration = reducedMotion() ? 0 : settleDuration(target, velocityPx);
++    if (duration <= 0 || from === target) {
++        progress = target;
++        phase = "idle";
++        gestureActive.value = false;
++        clearInline();
++        return;
++    }
++    const start = performance.now();
++    const frame = (now: number) => {
++        if (token !== animToken) {
++            return;
++        }
++        const t = Math.min(1, (now - start) / duration);
++        // DECELERATE_1_7
++        const eased = 1 - Math.pow(1 - t, 3.4);
++        render(from + (target - from) * eased);
++        if (t < 1) {
++            rafId = requestAnimationFrame(frame);
++        } else {
++            progress = target;
++            phase = "idle";
++            gestureActive.value = false;
++            clearInline();
++        }
++    };
++    rafId = requestAnimationFrame(frame);
++}
++
++function commitProgress(target: number, velocityPx = 0) {
++    phase = "settling";
++    store.settings.sidebarClosed = target === 0;
++    store.saveSettings();
++    animateTo(target, velocityPx);
++}
 +
 +function toggleSidebar(event: MouseEvent) {
-+    store.settings.sidebarClosed = !store.settings.sidebarClosed;
-+    store.saveSettings();
++    const target = store.settings.sidebarClosed ? 1 : 0;
++    if (isMobile()) {
++        commitProgress(target);
++    } else {
++        store.settings.sidebarClosed = target === 0;
++        store.saveSettings();
++        progress = target;
++    }
 +    if (event.detail === 0) {
 +        const toggle =
 +            event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
@@ -193,130 +428,228 @@ index 3a9be0f..e4b065a 100644
 +}
 +
 +function closeSidebar() {
-+    store.settings.sidebarClosed = true;
-+    store.saveSettings();
++    if (isMobile() && progress > 0) {
++        commitProgress(0);
++    } else {
++        store.settings.sidebarClosed = true;
++        store.saveSettings();
++        progress = 0;
++    }
 +}
 +
 +// Back closes the mobile drawer instead of navigating away. The
 +// desktop sidebar is not an overlay, so it gets no entry
-+const isMobile = useIsMobile();
-+useBackDismiss(
-+    () => !store.settings.sidebarClosed && isMobile(),
-+    closeSidebar,
++useBackDismiss(() => !store.settings.sidebarClosed && isMobile(), closeSidebar);
++
++// External open/close (search, landing, route) animates too
++watch(
++    () => store.settings.sidebarClosed,
++    (closed) => {
++        const target = closed ? 0 : 1;
++        if (phase === "idle" && isMobile() && progress !== target) {
++            animateTo(target);
++        } else if (phase === "idle") {
++            progress = target;
++        }
++    },
 +);
 +
-+// Drawer drag on the gesture arena: the panel and scrim register
-+// the same drag recognizer, the scrim also a tap. Capture is
-+// delayed until the drag wins, so taps and vertical scrolling
-+// inside the drawer stay native
-+const contentRef = useTemplateRef<HTMLElement>("contentRef");
-+const scrimRef = useTemplateRef<HTMLElement>("scrimRef");
-+const dragX = ref(0);
-+const dragging = ref(false);
-+let dragSamples: { x: number; t: number }[] = [];
-+let arenas: GestureArena[] = [];
-+
-+const drawerStyle = computed(() =>
-+    dragging.value || dragX.value !== 0
-+        ? { transform: `translateX(${dragX.value}px)` }
-+        : undefined,
-+);
-+const scrimStyle = computed(() => {
-+    const width = contentRef.value?.clientWidth || 1;
-+    return dragging.value
-+        ? { opacity: `${0.32 * Math.max(0, 1 + dragX.value / width)}` }
-+        : undefined;
-+});
-+
-+function dragVelocity(): number {
-+    const n = dragSamples.length;
-+    if (n < 2) {
-+        return 0;
++function settleFromDrag(velocityPx: number, ended: boolean) {
++    if (phase !== "dragging") {
++        return;
 +    }
-+    const a = dragSamples[Math.max(0, n - 3)];
-+    const b = dragSamples[n - 1];
-+    return b.t > a.t ? ((b.x - a.x) / (b.t - a.t)) * 1000 : 0;
++    const target =
++        ended && Math.abs(velocityPx) >= 1000
++            ? velocityPx > 0
++                ? 1
++                : 0
++            : progress > 0.5
++              ? 1
++              : 0;
++    if (store.settings.sidebarGestures && target === 1) {
++        navigator.vibrate?.(10);
++    }
++    commitProgress(target, ended ? velocityPx : 0);
 +}
 +
-+function settleDrag(ended: boolean) {
-+    const width = contentRef.value?.clientWidth || 1;
-+    const commit =
-+        ended &&
-+        (dragX.value < -width / 2 || dragVelocity() < -500);
-+    dragging.value = false;
-+    if (commit) {
-+        closeSidebar();
-+        void nextTick(() => {
-+            dragX.value = 0;
-+        });
-+    } else {
-+        dragX.value = 0;
++function excludedTarget(e: PointerEvent): boolean {
++    const target = e.target as Element | null;
++    if (!target?.closest) {
++        return false;
 +    }
-+    dragSamples = [];
++    if (
++        target.closest(
++            "input, textarea, select, [contenteditable], dialog, .dropdown, [data-no-sidebar-gesture]",
++        )
++    ) {
++        return true;
++    }
++    // Horizontally scrolling strips keep their gesture
++    let el: Element | null = target;
++    for (let i = 0; i < 6 && el; i++) {
++        const html = el as HTMLElement;
++        if (
++            html.scrollWidth > html.clientWidth + 1 &&
++            ["auto", "scroll"].includes(getComputedStyle(html).overflowX)
++        ) {
++            return true;
++        }
++        el = el.parentElement;
++    }
++    return false;
 +}
 +
-+function drawerDragRecognizer() {
++function drawerRecognizer(direction: 1 | -1) {
 +    return {
-+        name: "drawer-drag",
++        name: direction > 0 ? "drawer-open" : "drawer-close",
 +        priority: 10,
-+        shouldBegin: (ae: ArenaEvent) =>
++        canCompete: (ae: ArenaEvent) =>
 +            isMobile() &&
-+            !store.settings.sidebarClosed &&
-+            Math.abs(ae.translation.x) > 10 &&
-+            Math.abs(ae.translation.x) > Math.abs(ae.translation.y),
-+        onBegin: (ae: ArenaEvent) => {
-+            dragging.value = true;
-+            dragSamples = [{ x: ae.centroid.x, t: ae.event.timeStamp }];
-+        },
-+        onMove: (ae: ArenaEvent) => {
-+            const width = contentRef.value?.clientWidth || 1;
-+            dragX.value = Math.min(
-+                0,
-+                Math.max(-width, ae.translation.x),
++            store.settings.sidebarGestures &&
++            ae.firstPointerType === "touch" &&
++            (direction > 0
++                ? store.settings.sidebarClosed &&
++                  store.fullscreenPostIndex === null &&
++                  !excludedTarget(ae.event)
++                : !store.settings.sidebarClosed),
++        shouldBegin: (ae: ArenaEvent) => {
++            const { x, y } = ae.translation;
++            return (
++                Math.sign(x) === direction &&
++                Math.abs(x) > 10 &&
++                Math.abs(x) > 1.73 * Math.abs(y)
 +            );
-+            dragSamples.push({ x: ae.centroid.x, t: ae.event.timeStamp });
-+            if (dragSamples.length > 4) {
-+                dragSamples.shift();
-+            }
 +        },
-+        onEnd: () => settleDrag(true),
-+        onCancel: () => settleDrag(false),
++        onBegin: (ae: ArenaEvent) => {
++            cancelAnimationFrame(rafId);
++            animToken += 1;
++            measure();
++            phase = "dragging";
++            gestureActive.value = true;
++            dragStartProgress = progress;
++            hapticFired = false;
++            if (store.settings.sidebarGestures) {
++                navigator.vibrate?.(5);
++            }
++            onDragMove(ae);
++        },
++        onMove: (ae: ArenaEvent) => onDragMove(ae),
++        onEnd: (ae: ArenaEvent) => settleFromDrag(ae.velocity.x, true),
++        onCancel: () => settleFromDrag(0, false),
 +    };
 +}
 +
-+onMounted(() => {
-+    if (contentRef.value) {
-+        arenas.push(
-+            createGestureArena(contentRef.value, [drawerDragRecognizer()], {
-+                captureOnBegin: true,
-+            }),
-+        );
++function onDragMove(ae: ArenaEvent) {
++    if (phase !== "dragging") {
++        return;
++    }
++    const sign = Math.sign(ae.translation.x) || 1;
++    const travel = ae.translation.x - sign * 10;
++    const p = dragStartProgress + travel / drawerWidth;
++    render(p);
++    if (
++        store.settings.sidebarGestures &&
++        !hapticFired &&
++        dragStartProgress < 0.5 &&
++        progress >= 0.5
++    ) {
++        hapticFired = true;
++        navigator.vibrate?.(10);
++    }
++}
++
++const mainContainer = inject<Readonly<ShallowRef<HTMLElement>>>(
++    "mainContainer",
++    shallowRef(null as unknown as HTMLElement) as Readonly<
++        ShallowRef<HTMLElement>
++    >,
++);
++let openArenaRegistered = false;
++
++function registerArenas() {
++    const onPointerDown = (ae: ArenaEvent) => {
++        if (ae.pointers.length > 1) {
++            settleFromDrag(0, false);
++        }
++    };
++    for (const el of [contentRef.value, buttonsRef.value]) {
++        if (el) {
++            arenas.push(
++                createGestureArena(el, [drawerRecognizer(-1)], {
++                    captureOnBegin: true,
++                    onPointerDown,
++                }),
++            );
++        }
 +    }
 +    if (scrimRef.value) {
 +        arenas.push(
 +            createGestureArena(
 +                scrimRef.value,
 +                [
-+                    drawerDragRecognizer(),
++                    drawerRecognizer(-1),
 +                    {
 +                        name: "scrim-tap",
 +                        winsOnUp: (ae: ArenaEvent) =>
-+                            Math.hypot(ae.translation.x, ae.translation.y) <
-+                            12,
++                            Math.hypot(ae.translation.x, ae.translation.y) < 12,
 +                        onEnd: () => closeSidebar(),
 +                    },
 +                ],
-+                { captureOnBegin: true },
++                { captureOnBegin: true, onPointerDown },
 +            ),
 +        );
 +    }
++}
++
++watch(
++    () => mainContainer.value,
++    (main) => {
++        if (main && !openArenaRegistered) {
++            openArenaRegistered = true;
++            arenas.push(
++                createGestureArena(main, [drawerRecognizer(1)], {
++                    captureOnBegin: true,
++                    onPointerDown: (ae: ArenaEvent) => {
++                        if (ae.pointers.length > 1) {
++                            settleFromDrag(0, false);
++                        }
++                    },
++                }),
++            );
++        }
++    },
++    { immediate: true },
++);
++
++function onKeyDown(e: KeyboardEvent) {
++    if (e.key === "Escape" && isMobile() && !store.settings.sidebarClosed) {
++        closeSidebar();
++    }
++}
++
++function onResize() {
++    measure();
++    if (phase === "idle") {
++        progress = store.settings.sidebarClosed ? 0 : 1;
++        clearInline();
++    }
++}
++
++onMounted(() => {
++    measure();
++    registerArenas();
++    document.addEventListener("keydown", onKeyDown);
++    window.addEventListener("resize", onResize);
 +});
 +
 +onUnmounted(() => {
++    cancelAnimationFrame(rafId);
 +    for (const arena of arenas) {
 +        arena.dispose();
 +    }
 +    arenas = [];
++    document.removeEventListener("keydown", onKeyDown);
++    window.removeEventListener("resize", onResize);
 +});
 +
 +function goSearch() {
@@ -334,10 +667,12 @@ index 3a9be0f..e4b065a 100644
  </script>
  
  <template>
-@@ -13,44 +180,74 @@ import SidebarMain from "./main/SidebarMain.vue";
+     <header
++        ref="containerRef"
+         class="sidebar-container"
          :class="{ closed: store.settings.sidebarClosed }"
      >
-         <div class="buttons">
+-        <div class="buttons">
 -            <button
 -                class="btn-sidebar btn-toggle"
 -                @click="
@@ -346,6 +681,8 @@ index 3a9be0f..e4b065a 100644
 -                    store.saveSettings();
 -                "
 -                title="toggle sidebar"
++        <div ref="buttonsRef" class="buttons">
++            <div ref="topbarBgRef" class="topbar-bg" aria-hidden="true"></div>
 +            <md-gb-icon-button
 +                color="tonal"
 +                size="sm"
@@ -377,6 +714,7 @@ index 3a9be0f..e4b065a 100644
 -                    }
 -                "
 +            <md-gb-button-group
++                ref="navRef"
 +                class="nav-button-group"
 +                variant="connected"
 +                selection="single"
@@ -420,26 +758,18 @@ index 3a9be0f..e4b065a 100644
          </div>
  
 -        <div class="content" v-show="!store.settings.sidebarClosed">
-+        <div
-+            ref="scrimRef"
-+            class="sidebar-scrim"
-+            :class="{ dragging }"
-+            :style="scrimStyle"
-+            aria-hidden="true"
-+        ></div>
++        <div ref="scrimRef" class="sidebar-scrim" aria-hidden="true"></div>
 +
 +        <div
 +            id="sidebar-content"
 +            ref="contentRef"
 +            class="content"
-+            :class="{ dragging }"
-+            :style="drawerStyle"
-+            :inert="store.settings.sidebarClosed"
++            :inert="store.settings.sidebarClosed && !gestureActive"
 +        >
              <SidebarMain />
              <SidebarFooter />
          </div>
-@@ -58,44 +255,124 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -58,44 +521,104 @@ import SidebarMain from "./main/SidebarMain.vue";
  </template>
  
  <style lang="scss" scoped>
@@ -530,18 +860,9 @@ index 3a9be0f..e4b065a 100644
 +        // Horizontal drags go to the arena, vertical scroll stays native
 +        touch-action: pan-y;
 +
-+        &.dragging {
-+            transition: none;
-+        }
-+
 +        .closed & {
 +            transform: translateX(-100%);
 +            box-shadow: none;
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition: transform var(--md-sys-motion-duration-long2)
-+                var(--md-sys-motion-easing-spatial-spring);
 +        }
 +    }
 +}
@@ -561,25 +882,14 @@ index 3a9be0f..e4b065a 100644
 +
 +        touch-action: pan-y;
 +
-+        &.dragging {
-+            transition: none;
-+        }
-+
 +        .sidebar-container:not(.closed) & {
 +            opacity: var(--scrim-opacity);
 +            visibility: visible;
 +            pointer-events: auto;
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition:
-+                opacity var(--md-sys-motion-duration-long2)
-+                    var(--md-sys-motion-easing-spatial-spring),
-+                visibility var(--md-sys-motion-duration-long2);
          }
      }
  }
-@@ -103,58 +380,72 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +626,94 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -605,23 +915,16 @@ index 3a9be0f..e4b065a 100644
 -            filter: drop-shadow(
 -                0 0 5px transparentize($color-primary-light, 0.6)
 -            );
+-        }
 +    @media (max-width: $mobile-width) {
 +        position: fixed;
 +        top: 0;
 +        left: 0;
 +        z-index: 2;
-+        inline-size: 100%;
-+
-+        .sidebar-container:not(.closed) & {
-+            inline-size: var(--sidebar-drawer-inline-size);
-+            border-start-end-radius: var(--md-sys-shape-corner-xl);
-+            border-end-end-radius: var(--md-sys-shape-corner-xl);
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition: inline-size var(--md-sys-motion-duration-long2)
-+                var(--md-sys-motion-easing-spatial-spring);
-         }
++        inline-size: var(--sidebar-drawer-inline-size);
++        background-color: transparent;
++        box-shadow: none;
++        touch-action: pan-y;
      }
  }
  
@@ -633,21 +936,49 @@ index 3a9be0f..e4b065a 100644
 -    width: 60px;
 -    height: 60px;
 -    color: $color-primary-lighter;
--
++.topbar-bg {
++    display: none;
+ 
 -    .bi {
 -        width: 100%;
 -        height: 100%;
 -        vertical-align: baseline;
-+.nav-button-group {
-+    md-gb-button::part(btn) {
-+        --container-color: var(--md-sys-color-surface);
-+        --icon-color: var(--md-sys-color-on-surface-variant);
++    @media (max-width: $mobile-width) {
++        display: block;
++        position: absolute;
++        top: 0;
++        left: 0;
++        z-index: -1;
++        block-size: 100%;
++        // Radius sits offscreen when closed at scaleX(1)
++        inline-size: calc(100vw + var(--md-sys-shape-corner-xl));
++        background-color: var(--container-color);
++        border-start-end-radius: var(--md-sys-shape-corner-xl);
++        border-end-end-radius: var(--md-sys-shape-corner-xl);
++        transform-origin: left center;
++        transform: scaleX(var(--topbar-open-scale, 1));
++
++        .closed & {
++            transform: scaleX(1);
++        }
      }
--}
+ }
  
 -.btn-toggle {
 -    padding: 6px;
 -}
++.nav-button-group {
++    @media (max-width: $mobile-width) {
++        .closed & {
++            transform: translateX(var(--nav-closed-x, 0px));
++        }
++    }
++
++    md-gb-button::part(btn) {
++        --container-color: var(--md-sys-color-surface);
++        --icon-color: var(--md-sys-color-on-surface-variant);
++    }
++
 +    md-gb-button[selected]::part(btn) {
 +        --container-color: var(--md-sys-color-tertiary-container);
 +        --icon-color: var(--md-sys-color-on-tertiary-container);

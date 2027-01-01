@@ -1,4 +1,4 @@
-From 89a94f02c4e3e25b3d43d65fe134138924112098 Mon Sep 17 00:00:00 2001
+From c5421cdd4d79ee2a5df67235258ba85446789de8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -12,17 +12,17 @@ fold:chips
 
 Assisted-By: Meta
 ---
- client/src/back-dismiss.test.ts               | 194 ++++++++++++
- client/src/back-dismiss.ts                    | 284 +++++++++++++++++
- client/src/components/DropdownMenu.vue        | 185 +++++++++--
+ client/src/back-dismiss.test.ts               | 194 ++++++++++
+ client/src/back-dismiss.ts                    | 284 ++++++++++++++
+ client/src/components/DropdownMenu.vue        | 185 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
- client/src/components/tag-chip/Chip.test.ts   |  93 ++++++
- client/src/components/tag-chip/Chip.vue       | 191 +++++++-----
- client/src/components/tag-chip/ChipMenu.vue   |   1 +
- .../tag-chip/ChipMenuOptions.test.ts          | 109 +++++++
- .../components/tag-chip/ChipMenuOptions.vue   | 290 +++++++++++-------
+ client/src/components/tag-chip/Chip.test.ts   |  93 +++++
+ client/src/components/tag-chip/Chip.vue       | 199 ++++++----
+ client/src/components/tag-chip/ChipMenu.vue   |   6 +
+ .../tag-chip/ChipMenuOptions.test.ts          | 135 +++++++
+ .../components/tag-chip/ChipMenuOptions.vue   | 358 ++++++++++++------
  client/src/types.ts                           |   4 +
- 10 files changed, 1141 insertions(+), 212 deletions(-)
+ 10 files changed, 1244 insertions(+), 216 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -519,7 +519,7 @@ index 0000000..8a0055a
 +    };
 +}
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 1224ed8..4ae845d 100644
+index 488ac47..4a956c3 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
 @@ -1,13 +1,25 @@
@@ -650,7 +650,7 @@ index 1224ed8..4ae845d 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,43 +159,86 @@ const menuPosition = computed(() => {
+@@ -63,45 +159,88 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -665,8 +665,10 @@ index 1224ed8..4ae845d 100644
      width: max-content;
 -    box-shadow: 0 0 0.8rem black;
 -    padding: 4px 0;
-+}
-+
+     max-height: calc(100dvh - var(--md-sys-space-200));
+     overflow-y: auto;
+ }
+ 
 +// Ungrouped content keeps the single container treatment.
 +.dropdown:not(:has(> .menu-group)) {
 +    @include md-menu-base;
@@ -694,8 +696,8 @@ index 1224ed8..4ae845d 100644
 +
 +.dropdown :deep(.menu-group:only-child) {
 +    @include md-menu-group-only;
- }
- 
++}
++
  .dropdown :deep(.dropdown-option) {
 -    .bi {
 -        margin-right: 0.4rem;
@@ -870,7 +872,7 @@ index 0000000..67fb5f3
 +    });
 +});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..c986f37 100644
+index 5929345..ba42495 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,16 +1,14 @@
@@ -901,13 +903,19 @@ index 5929345..c986f37 100644
  const chipRef = useTemplateRef("chip");
  
  const favTags = store.favoriteTags();
-@@ -27,10 +24,20 @@ const isFavorited = computed(
+@@ -27,10 +24,29 @@ const isFavorited = computed(
      () => favTags.value.findIndex((t) => t.name === tag.tag.name) !== -1,
  );
  
 +// The chip checks the current query itself; parents do not pass
 +// inclusion state. Static illustrations and the search query list
 +// (where the check is redundant) never show it
++const blacklist = store.blacklist();
++const isHidden = computed(
++    () =>
++        !actions.static && blacklist.value.some((t) => t.name === tag.tag.name),
++);
++
 +const showCheck = computed(
 +    () =>
 +        !actions.static &&
@@ -917,16 +925,21 @@ index 5929345..c986f37 100644
 +
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
-+    selected: showCheck.value,
-     strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
+-    strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
 -    jiggle: jiggle && !hasJiggled.value,
++    selected: showCheck.value,
++    strikethrough:
++        tag.style === "strikethrough" ||
++        tag.style === "blacklist" ||
++        isHidden.value,
  }));
  
  const router = useRouter();
-@@ -76,29 +83,40 @@ function onClickLink(e: MouseEvent) {
+@@ -75,30 +91,37 @@ function onClickLink(e: MouseEvent) {
+         e.preventDefault();
      }
  }
- 
+-
 -onMounted(() => {
 -    if (jiggle) {
 -        // Prevents the jiggle animation from playing when the sidebar
@@ -961,14 +974,11 @@ index 5929345..c986f37 100644
 -                    class="bi"
 -                    v-if="tag.style === 'blacklist'" /><IconHeartFill
 -                    class="fav-heart bi"
-+                ><md-gb-icon
-+                    class="ui-icon"
-+                    v-if="showCheck"
-+                    aria-hidden="true"
++                ><md-gb-icon class="ui-icon" v-if="showCheck" aria-hidden="true"
 +                    >check</md-gb-icon
 +                ><md-gb-icon
 +                    class="ui-icon"
-+                    v-if="tag.style === 'blacklist'"
++                    v-if="tag.style === 'blacklist' || isHidden"
 +                    aria-hidden="true"
 +                    >visibility_off</md-gb-icon
 +                ><md-gb-icon
@@ -982,7 +992,7 @@ index 5929345..c986f37 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +126,96 @@ onMounted(() => {
+@@ -108,87 +131,95 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -1006,7 +1016,11 @@ index 5929345..c986f37 100644
 -        color: #f44;
 -    }
 -}
--
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
+ 
 -.icons:not(:empty) {
 -    display: inline-flex;
 -    justify-content: center;
@@ -1015,11 +1029,7 @@ index 5929345..c986f37 100644
 -    position: relative;
 -    vertical-align: middle;
 -}
-+    // A collapsed icons span takes no gap before the label; the
-+    // deprecated warning keeps its spacing from the margin.
-+    &:has(> .icons:empty) {
-+        --gap-horizontal: 0px;
- 
+-
 -.strikethrough {
 -    filter: brightness(0.85);
 -    text-decoration: line-through;
@@ -1130,30 +1140,41 @@ index 5929345..c986f37 100644
  
 -.tag-unknown {
 -    background-color: #44527d;
-+
 +.fav-heart {
 +    font-size: 0.8em;
 +    color: var(--md-sys-color-tertiary);
  }
  </style>
 diff --git a/client/src/components/tag-chip/ChipMenu.vue b/client/src/components/tag-chip/ChipMenu.vue
-index 5e0d401..680f63e 100644
+index 5e0d401..b0c5df3 100644
 --- a/client/src/components/tag-chip/ChipMenu.vue
 +++ b/client/src/components/tag-chip/ChipMenu.vue
-@@ -16,6 +16,7 @@ const show = computed({
+@@ -4,6 +4,10 @@ import store from "@/store";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import ChipMenuOptions from "./ChipMenuOptions.vue";
+ 
++const inViewer = computed(() => {
++    const anchor = toValue(store.chipMenu?.anchor);
++    return !!anchor?.closest(".fullscreen-viewer");
++});
+ const show = computed({
+     get: () => store.chipMenu !== null,
+     set: (v: boolean) => {
+@@ -16,6 +20,8 @@ const show = computed({
  
  <template>
      <DropdownMenu
 +        menu-label="Tag actions"
++        :popup-class="inViewer ? 'mochi-viewer-dark' : undefined"
          :el="() => toValue(store.chipMenu?.anchor) ?? null"
          v-model:show="show"
      >
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.test.ts b/client/src/components/tag-chip/ChipMenuOptions.test.ts
 new file mode 100644
-index 0000000..d3fba88
+index 0000000..b955b5a
 --- /dev/null
 +++ b/client/src/components/tag-chip/ChipMenuOptions.test.ts
-@@ -0,0 +1,109 @@
+@@ -0,0 +1,135 @@
 +import { mount } from "@vue/test-utils";
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
@@ -1262,9 +1283,35 @@ index 0000000..d3fba88
 +        expect(store.query.isIncluded("dog")).toBe(false);
 +        expect(groups(mountMenu())).toEqual([["visibility Unhide tag"]]);
 +    });
++
++    it("hide enqueues Hidden snackbar with Undo restoring query", async () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++        const wrapper = mountMenu();
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        await hide?.trigger("click");
++        const confirm = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Confirm hide tag"));
++        await confirm?.trigger("click");
++
++        const snackbar = store.snackbars.at(-1);
++        expect(snackbar?.label).toBe("Hidden, see Settings > Hidden Tags");
++        expect(snackbar?.actionLabel).toBe("Undo");
++        expect(store.query.isIncluded("dog")).toBe(false);
++
++        store.dismissSnackbar(snackbar!.id, "action");
++        await vi.waitFor(() =>
++            expect(store.blacklist().value.map((t) => t.name)).not.toContain(
++                "dog",
++            ),
++        );
++        expect(store.query.isIncluded("dog")).toBe(true);
++    });
 +});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..0d7748f 100644
+index e863c18..d9acc61 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
 @@ -1,16 +1,9 @@
@@ -1353,21 +1400,91 @@ index e863c18..0d7748f 100644
  const openInNewTabUrl = computed(() => {
      const router = useRouter();
      const url = router.resolve({
-@@ -64,6 +113,7 @@ function onBlacklist() {
+@@ -63,10 +112,52 @@ function onBlacklist() {
+     showBlacklistConfirm.value = true;
  }
  
++function querySnapshot() {
++    return {
++        included: store.query.isIncluded(tag.name),
++        excluded: store.query.isExcluded(tag.name),
++    };
++}
++
++function restoreQuery(snapshot: { included: boolean; excluded: boolean }) {
++    if (snapshot.included) {
++        store.query.includeTag(tag);
++    } else if (snapshot.excluded) {
++        store.query.excludeTag(tag);
++    } else {
++        store.query.removeTag(tag);
++    }
++}
++
  function onConfirmBlacklist() {
+-    store.addToBlacklist([tag]);
 +    if (policyManaged.value) return;
-     store.addToBlacklist([tag]);
++    const snapshot = querySnapshot();
++    const request = store.addToBlacklist([tag]);
      store.query.removeTag(tag);
      onClick();
-@@ -95,101 +145,139 @@ function onUnfavorite() {
++    store.showSnackbar({
++        label: "Hidden, see Settings > Hidden Tags",
++        actionLabel: "Undo",
++        timeoutMs: 8000,
++        onAction: () => {
++            void store
++                .removeFromBlacklist([tag.name])
++                .then(() => restoreQuery(snapshot))
++                .catch(() => {
++                    store.showSnackbar({
++                        label: "Could not unhide tag",
++                        kind: "error",
++                    });
++                });
++        },
++    });
++    void request.catch(() => {
++        restoreQuery(snapshot);
++        store.showSnackbar({
++            label: "Could not hide tag",
++            kind: "error",
++        });
++    });
+ }
+ 
+ function onExclude() {
+@@ -95,101 +186,162 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
+-    store.removeFromBlacklist([blacklist.value[blacklistIndex.value].name]);
 +    if (policyManaged.value) return;
-     store.removeFromBlacklist([blacklist.value[blacklistIndex.value].name]);
++    const snapshot = querySnapshot();
++    const request = store.removeFromBlacklist([tag.name]);
      onClick();
++    store.showSnackbar({
++        label: "Unhidden",
++        actionLabel: "Undo",
++        timeoutMs: 8000,
++        onAction: () => {
++            void store
++                .addToBlacklist([tag])
++                .then(() => restoreQuery(snapshot))
++                .catch(() => {
++                    store.showSnackbar({
++                        label: "Could not hide tag",
++                        kind: "error",
++                    });
++                });
++        },
++    });
++    void request.catch(() => {
++        store.showSnackbar({
++            label: "Could not unhide tag",
++            kind: "error",
++        });
++    });
  }
  </script>
  
@@ -1438,27 +1555,7 @@ index e863c18..0d7748f 100644
 +        >
 +            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
 +            Remove
-         </button>
--    </a>
--    <button
--        class="dropdown-option btn-primary"
--        v-if="actions.favorite && !isBlacklisted && !isFavorited"
--        @click="onFavorite"
--    >
--        <IconHeart class="bi" /> favorite
--    </button>
--    <button
--        class="dropdown-option btn-primary"
--        v-if="actions.favorite && !isBlacklisted && isFavorited"
--        @click="onUnfavorite"
--    >
--        <IconHeartFill class="bi" /> unfavorite
--    </button>
--
--    <!--
--        NOTE: Important to use v-show here to avoid the menu being hidden.
--        If the button element is removed from the page the click event won't
--        appear to have come from within the container
++        </button>
 +        <button
 +            class="dropdown-option btn-primary"
 +            role="menuitem"
@@ -1515,7 +1612,27 @@ index e863c18..0d7748f 100644
 +                >favorite</md-gb-icon
 +            >
 +            Unfavorite
-+        </button>
+         </button>
+-    </a>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="actions.favorite && !isBlacklisted && !isFavorited"
+-        @click="onFavorite"
+-    >
+-        <IconHeart class="bi" /> favorite
+-    </button>
+-    <button
+-        class="dropdown-option btn-primary"
+-        v-if="actions.favorite && !isBlacklisted && isFavorited"
+-        @click="onUnfavorite"
+-    >
+-        <IconHeartFill class="bi" /> unfavorite
+-    </button>
+-
+-    <!--
+-        NOTE: Important to use v-show here to avoid the menu being hidden.
+-        If the button element is removed from the page the click event won't
+-        appear to have come from within the container
 +
 +        <!--
 +            NOTE: Important to use v-show here to avoid the menu being hidden.
@@ -1588,7 +1705,7 @@ index e863c18..0d7748f 100644
  </template>
  
  <style lang="scss" scoped>
-@@ -197,17 +285,7 @@ function onWhitelist() {
+@@ -197,17 +349,7 @@ function onWhitelist() {
  
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  

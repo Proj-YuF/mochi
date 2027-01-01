@@ -1,4 +1,4 @@
-From 558908d68d372758725f48a54d0eda9492bae4d6 Mon Sep 17 00:00:00 2001
+From e97fbd335e07da9e8fb391a1a368288e72b17373 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -10,23 +10,20 @@ semantics, modelled on Astryx's GestureHost.
 
 Assisted-By: Meta
 ---
- client/src/gesture-arena.test.ts | 220 ++++++++++++++++++
- client/src/gesture-arena.ts      | 381 +++++++++++++++++++++++++++++++
- 2 files changed, 601 insertions(+)
+ client/src/gesture-arena.test.ts | 261 ++++++++++++++++++
+ client/src/gesture-arena.ts      | 460 +++++++++++++++++++++++++++++++
+ 2 files changed, 721 insertions(+)
  create mode 100644 client/src/gesture-arena.test.ts
  create mode 100644 client/src/gesture-arena.ts
 
 diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
 new file mode 100644
-index 0000000..52872ee
+index 0000000..20780fc
 --- /dev/null
 +++ b/client/src/gesture-arena.test.ts
-@@ -0,0 +1,220 @@
+@@ -0,0 +1,261 @@
 +import { describe, expect, it, vi } from "vitest";
-+import {
-+    createGestureArena,
-+    type GestureRecognizer,
-+} from "./gesture-arena";
++import { createGestureArena, type GestureRecognizer } from "./gesture-arena";
 +
 +// The arena is application-wide: surfaces register recognizers and
 +// the arena owns pointer tracking, capture, and competition. One
@@ -80,7 +77,7 @@ index 0000000..52872ee
 +}
 +
 +describe("gesture arena", () => {
-+    it("first recognizer past hysteresis wins, losers cancel once", () => {
++    it("first recognizer past hysteresis wins, unbegun losers get no cancel", () => {
 +        const pan = recognizer("pan", {
 +            priority: 1,
 +            shouldBegin: vi.fn((e) => Math.abs(e.translation.y) > 10),
@@ -96,11 +93,11 @@ index 0000000..52872ee
 +        expect(dismiss.onBegin).not.toHaveBeenCalled();
 +        fire(el, "pointermove", 1, 100, 120);
 +        expect(dismiss.onBegin).toHaveBeenCalledOnce();
-+        expect(pan.onCancel).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
 +        fire(el, "pointermove", 1, 100, 140);
 +        // The winning move itself is delivered, then this one
 +        expect(dismiss.onMove).toHaveBeenCalledTimes(2);
-+        expect(pan.onCancel).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
 +        fire(el, "pointerup", 1, 100, 140);
 +        expect(dismiss.onEnd).toHaveBeenCalledWith(
 +            expect.objectContaining({ ended: true }),
@@ -121,7 +118,7 @@ index 0000000..52872ee
 +        expect(tap.onEnd).toHaveBeenCalledWith(
 +            expect.objectContaining({ ended: true }),
 +        );
-+        expect(pan.onCancel).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
 +
 +        fire(el, "pointerdown", 1, 0, 0);
 +        fire(el, "pointermove", 1, 30, 0);
@@ -138,12 +135,12 @@ index 0000000..52872ee
 +        expect(captured.has(1)).toBe(true);
 +        fire(el, "pointercancel", 1, 0, 0);
 +        expect(tap.onEnd).not.toHaveBeenCalled();
-+        expect(tap.onCancel).toHaveBeenCalledOnce();
++        expect(tap.onCancel).not.toHaveBeenCalled();
 +        expect(captured.has(1)).toBe(false);
 +
 +        fire(el, "pointerdown", 1, 0, 0);
 +        fire(el, "lostpointercapture", 1, 0, 0);
-+        expect(tap.onCancel).toHaveBeenCalledTimes(2);
++        expect(tap.onCancel).not.toHaveBeenCalled();
 +        expect(captured.has(1)).toBe(false);
 +    });
 +
@@ -241,13 +238,57 @@ index 0000000..52872ee
 +        fire(el, "pointerup", 1, 0, 0);
 +        expect(tap.onEnd).not.toHaveBeenCalled();
 +    });
++
++    it("velocity uses a 100ms window with the release sample, hold zeroes it", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const { el } = setup([pan]);
++        const fireAt = (type: string, x: number, t: number) => {
++            const e = new PointerEvent(type, {
++                pointerId: 1,
++                pointerType: "touch",
++                clientX: x,
++                clientY: 0,
++                bubbles: true,
++                isPrimary: true,
++            });
++            Object.defineProperty(e, "timeStamp", { value: t });
++            el.dispatchEvent(e);
++        };
++        fireAt("pointerdown", 0, 0);
++        fireAt("pointermove", 50, 50);
++        fireAt("pointerup", 100, 100);
++        const end = (pan.onEnd as ReturnType<typeof vi.fn>).mock.calls[0][0];
++        expect(end.velocity.x).toBeCloseTo(1000, 0);
++
++        fireAt("pointerdown", 0, 1000);
++        fireAt("pointermove", 50, 1050);
++        fireAt("pointerup", 50, 1400);
++        const held = (pan.onEnd as ReturnType<typeof vi.fn>).mock.calls[1][0];
++        expect(held.velocity.x).toBe(0);
++    });
++
++    it("maxPointers ignores extra fingers and dispose cancels begun", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const { el, arena } = setup([pan], { maxPointers: 2 });
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointermove", 1, 20, 0);
++        fire(el, "pointerdown", 2, 50, 0);
++        fire(el, "pointerdown", 3, 90, 0);
++        expect(arena.pointerCount()).toBe(2);
++        arena.dispose();
++        expect(pan.onCancel).toHaveBeenCalledOnce();
++    });
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..b13ab5b
+index 0000000..e228d44
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,381 @@
+@@ -0,0 +1,460 @@
 +// Application-wide gesture arena, modelled on Astryx's GestureHost:
 +// a surface registers recognizers, the arena owns pointer tracking
 +// and capture, and recognizers compete for each gesture. The first
@@ -282,6 +323,9 @@ index 0000000..b13ab5b
 +    firstPointerType: string;
 +    /** True on pointerup, false on cancel/lost capture */
 +    ended: boolean;
++    /** Centroid velocity px/s, 100ms window, release sample in,
++     * zero after a >50ms hold */
++    velocity: { x: number; y: number };
 +};
 +
 +export type GestureRecognizer = {
@@ -322,6 +366,8 @@ index 0000000..b13ab5b
 +    /** Delay capture until a recognizer wins, so a stationary
 +     * tap still reaches native controls under the surface */
 +    captureOnBegin?: boolean;
++    /** Extra pointers past this are not tracked at all */
++    maxPointers?: number;
 +};
 +
 +export type GestureArena = {
@@ -350,6 +396,29 @@ index 0000000..b13ab5b
 +    let downTime = 0;
 +    let firstPointerType = "";
 +    let disposed = false;
++    const begun = new Set<GestureRecognizer>();
++    let samples: { x: number; y: number; t: number }[] = [];
++
++    function velocityAt(now: number) {
++        const last = samples[samples.length - 1];
++        if (!last || now - last.t > 50) {
++            return { x: 0, y: 0 };
++        }
++        const windowed = samples.filter((s2) => last.t - s2.t <= 100);
++        const first = windowed[0];
++        if (!first || last.t <= first.t) {
++            return { x: 0, y: 0 };
++        }
++        return {
++            x: ((last.x - first.x) / (last.t - first.t)) * 1000,
++            y: ((last.y - first.y) / (last.t - first.t)) * 1000,
++        };
++    }
++
++    function addSample(x: number, y: number, t: number) {
++        samples.push({ x, y, t });
++        samples = samples.filter((s2) => t - s2.t <= 120);
++    }
 +
 +    function actualCentroid() {
 +        let x = 0;
@@ -382,6 +451,7 @@ index 0000000..b13ab5b
 +            downTime,
 +            firstPointerType,
 +            ended,
++            velocity: velocityAt(event.timeStamp),
 +        };
 +    }
 +
@@ -389,7 +459,9 @@ index 0000000..b13ab5b
 +        for (const r of ordered) {
 +            if (r !== winner && !cancelled.has(r)) {
 +                cancelled.add(r);
-+                r.onCancel?.(e);
++                if (begun.delete(r)) {
++                    r.onCancel?.(e);
++                }
 +            }
 +        }
 +    }
@@ -407,6 +479,7 @@ index 0000000..b13ab5b
 +        }
 +        cancelled.delete(winner);
 +        cancelOthers(winner, e);
++        begun.add(winner);
 +        winner.onBegin?.(e);
 +    }
 +
@@ -422,6 +495,8 @@ index 0000000..b13ab5b
 +
 +    function settleIdle() {
 +        active = null;
++        begun.clear();
++        samples = [];
 +        cancelled = new Set();
 +        adjust = { x: 0, y: 0 };
 +        opts.onIdle?.();
@@ -432,6 +507,9 @@ index 0000000..b13ab5b
 +            return;
 +        }
 +        if (opts.shouldTrack && !opts.shouldTrack(e)) {
++            return;
++        }
++        if (opts.maxPointers && pointers.size >= opts.maxPointers) {
 +            return;
 +        }
 +        const before = actualCentroid();
@@ -447,6 +525,7 @@ index 0000000..b13ab5b
 +            downCentroid = { x: e.clientX, y: e.clientY };
 +            adjust = { x: 0, y: 0 };
 +            downTime = e.timeStamp;
++            samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
 +            firstPointerType = e.pointerType;
 +            active = null;
 +            cancelled = new Set();
@@ -481,6 +560,18 @@ index 0000000..b13ab5b
 +        tracked.x = e.clientX;
 +        tracked.y = e.clientY;
 +        tracked.timeStamp = e.timeStamp;
++        const coalesced =
++            typeof e.getCoalescedEvents === "function"
++                ? e.getCoalescedEvents()
++                : [];
++        if (coalesced.length > 1 && pointers.size === 1) {
++            for (const c of coalesced) {
++                addSample(c.clientX, c.clientY, c.timeStamp);
++            }
++        } else {
++            const c = actualCentroid();
++            addSample(c.x, c.y, e.timeStamp);
++        }
 +        const arenaEvent = makeEvent(e, false);
 +        opts.onPointerMove?.(arenaEvent);
 +
@@ -495,7 +586,9 @@ index 0000000..b13ab5b
 +                const loser = active;
 +                active = null;
 +                cancelled.add(loser);
-+                loser.onCancel?.(arenaEvent);
++                if (begun.delete(loser)) {
++                    loser.onCancel?.(arenaEvent);
++                }
 +                begin(preemptor, arenaEvent);
 +                return;
 +            }
@@ -520,6 +613,9 @@ index 0000000..b13ab5b
 +            return;
 +        }
 +        const ended = e.type === "pointerup";
++        if (pointers.size === 1) {
++            addSample(e.clientX, e.clientY, e.timeStamp);
++        }
 +        const before = actualCentroid();
 +        pointers.delete(e.pointerId);
 +        releaseCapture(e.pointerId);
@@ -564,6 +660,7 @@ index 0000000..b13ab5b
 +        if (active) {
 +            const winner = active;
 +            active = null;
++            begun.delete(winner);
 +            if (ended) {
 +                winner.onEnd?.(arenaEvent);
 +            } else {
@@ -578,7 +675,6 @@ index 0000000..b13ab5b
 +            );
 +            if (winner) {
 +                cancelOthers(winner, arenaEvent);
-+                winner.onBegin?.(arenaEvent);
 +                winner.onEnd?.(arenaEvent);
 +            } else {
 +                cancelOthers({ name: "" }, arenaEvent);
@@ -595,8 +691,23 @@ index 0000000..b13ab5b
 +    el.addEventListener("pointercancel", onPointerUp);
 +    el.addEventListener("lostpointercapture", onPointerUp);
 +
++    function cancelBegun() {
++        const now = performance.now();
++        const e = new PointerEvent("pointercancel", {
++            pointerId: -1,
++            timeStamp: now,
++        } as PointerEventInit);
++        const arenaEvent = makeEvent(e, false);
++        for (const r of [...begun]) {
++            begun.delete(r);
++            r.onCancel?.(arenaEvent);
++        }
++        active = null;
++    }
++
 +    return {
 +        dispose() {
++            cancelBegun();
 +            disposed = true;
 +            el.removeEventListener("pointerdown", onPointerDown);
 +            el.removeEventListener("pointermove", onPointerMove);
@@ -610,6 +721,8 @@ index 0000000..b13ab5b
 +            active = null;
 +        },
 +        reset() {
++            cancelBegun();
++            samples = [];
 +            for (const id of pointers.keys()) {
 +                releaseCapture(id);
 +            }
@@ -621,10 +734,17 @@ index 0000000..b13ab5b
 +        activeName: () => active?.name ?? null,
 +        pointerCount: () => pointers.size,
 +        claim(name: string) {
++            // Handoff only: the caller already settled the loser
++            // and seeded the winner, so no cancel/begin delivery
 +            const next = ordered.find((r) => r.name === name);
-+            if (next) {
++            if (next && next !== active) {
++                if (active) {
++                    begun.delete(active);
++                    cancelled.add(active);
++                }
 +                active = next;
 +                cancelled.delete(next);
++                begun.add(next);
 +            }
 +        },
 +    };

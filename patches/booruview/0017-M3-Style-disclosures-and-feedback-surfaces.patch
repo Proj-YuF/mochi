@@ -1,4 +1,4 @@
-From b4f9085e270ff93be2a7b840c7a4727fc71365dc Mon Sep 17 00:00:00 2001
+From 8903d537611d1653a9ac01b65c864b9440dfa1f1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH] [M3] Style disclosures and feedback surfaces
@@ -12,14 +12,120 @@ fold:disclosures
 
 Assisted-By: Meta
 ---
- client/src/components/Collapsable.vue         | 153 +++++++++++--
- client/src/components/FeedbackModal.vue       | 210 ++++++++++--------
- client/src/components/Toast.vue               |  17 +-
+ client/src/components/Banner.test.ts          |  52 ----
+ client/src/components/Banner.vue              |  27 ---
+ client/src/components/Collapsable.vue         | 153 ++++++++++--
+ client/src/components/FeedbackModal.vue       | 225 ++++++++++--------
+ .../components/NightlyMaintenanceBanner.vue   |  33 ++-
+ client/src/components/SnackbarHost.test.ts    |  49 ++++
+ client/src/components/SnackbarHost.vue        |  69 ++++++
+ client/src/components/StaticBanner.vue        |  44 ----
+ client/src/components/Toast.test.ts           |  36 ---
+ client/src/components/Toast.vue               |  66 -----
  .../components/sidebar/footer/AboutTab.vue    |   2 +-
- client/src/main.ts                            |   2 +
+ client/src/main.test.ts                       |  25 +-
+ client/src/main.ts                            |  14 +-
  client/src/views/LandingView.vue              |   1 +
- 6 files changed, 262 insertions(+), 123 deletions(-)
+ 14 files changed, 427 insertions(+), 369 deletions(-)
+ delete mode 100644 client/src/components/Banner.test.ts
+ delete mode 100644 client/src/components/Banner.vue
+ create mode 100644 client/src/components/SnackbarHost.test.ts
+ create mode 100644 client/src/components/SnackbarHost.vue
+ delete mode 100644 client/src/components/StaticBanner.vue
+ delete mode 100644 client/src/components/Toast.test.ts
+ delete mode 100644 client/src/components/Toast.vue
 
+diff --git a/client/src/components/Banner.test.ts b/client/src/components/Banner.test.ts
+deleted file mode 100644
+index e380a74..0000000
+--- a/client/src/components/Banner.test.ts
++++ /dev/null
+@@ -1,52 +0,0 @@
+-import { mount } from "@vue/test-utils";
+-import { describe, expect, it, vi } from "vitest";
+-import { ref } from "vue";
+-import Banner from "@/components/Banner.vue";
+-
+-describe("Banner", () => {
+-    const makeIndicator = () => ({
+-        show: ref(true),
+-        onHide: vi.fn(),
+-    });
+-
+-    it("renders slot content", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "warning" },
+-            slots: { default: "This is a warning" },
+-        });
+-        expect(wrapper.text()).toContain("This is a warning");
+-    });
+-
+-    it("does not render when indicator.show is false", () => {
+-        const indicator = makeIndicator();
+-        indicator.show.value = false;
+-        const wrapper = mount(Banner, {
+-            props: { indicator, type: "warning" },
+-            slots: { default: "This is a warning" },
+-        });
+-        expect(wrapper.text()).not.toContain("This is a warning");
+-    });
+-
+-    it("applies banner-warning class for type warning", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "warning" },
+-        });
+-        expect(wrapper.classes()).toContain("banner-warning");
+-    });
+-
+-    it("applies banner-info class for type info", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "info" },
+-        });
+-        expect(wrapper.classes()).toContain("banner-info");
+-    });
+-
+-    it("calls onHide when the close button is clicked", async () => {
+-        const indicator = makeIndicator();
+-        const wrapper = mount(Banner, {
+-            props: { indicator, type: "warning" },
+-        });
+-        await wrapper.find(".banner-close").trigger("click");
+-        expect(indicator.onHide).toHaveBeenCalledTimes(1);
+-    });
+-});
+diff --git a/client/src/components/Banner.vue b/client/src/components/Banner.vue
+deleted file mode 100644
+index 0fe5785..0000000
+--- a/client/src/components/Banner.vue
++++ /dev/null
+@@ -1,27 +0,0 @@
+-<script setup lang="ts">
+-import type { Ref } from "vue";
+-import IconXLg from "~icons/bi/x-lg";
+-import StaticBanner from "./StaticBanner.vue";
+-
+-const props = defineProps<{
+-    indicator: { show: Ref<boolean>; onHide: () => void };
+-    type: "info" | "warning";
+-}>();
+-</script>
+-
+-<template>
+-    <StaticBanner v-if="indicator.show.value" :type="props.type">
+-        <div class="banner-content"><slot></slot></div>
+-        <a href="#" class="banner-close" @click.prevent="indicator.onHide()"
+-            ><IconXLg class="bi"
+-        /></a>
+-    </StaticBanner>
+-</template>
+-
+-<style lang="scss" scoped>
+-.banner-close {
+-    padding: 1rem;
+-    color: inherit;
+-    font-size: 1.7em;
+-}
+-</style>
 diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
 index d4dbf21..b1fa42b 100644
 --- a/client/src/components/Collapsable.vue
@@ -202,7 +308,7 @@ index d4dbf21..b1fa42b 100644
 +}
 +</style>
 diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
-index 9f48d7d..e985cd2 100644
+index 9f48d7d..6ddf474 100644
 --- a/client/src/components/FeedbackModal.vue
 +++ b/client/src/components/FeedbackModal.vue
 @@ -1,17 +1,25 @@
@@ -240,7 +346,21 @@ index 9f48d7d..e985cd2 100644
  const submitting = ref(false);
  const submitted = ref(false);
  
-@@ -44,6 +52,8 @@ async function onSubmit() {
+@@ -34,51 +42,62 @@ async function onSubmit() {
+ 
+         if (!resp.ok) {
+             const data = await resp.json().catch(() => ({}));
+-            store.toast = {
+-                msg:
++            store.showSnackbar({
++                label:
+                     data.error ??
+                     `Failed to submit feedback (code ${resp.status})`,
+-                type: "error",
+-            };
++                kind: "error",
++            });
+             return;
          }
  
          submitted.value = true;
@@ -249,7 +369,18 @@ index 9f48d7d..e985cd2 100644
          store.feedbackFormHappiness = null;
          store.feedbackFormText = "";
      } catch (e) {
-@@ -58,27 +68,36 @@ async function onSubmit() {
+         console.error(e);
+-        store.toast = {
+-            msg: `Error: ${e}`,
+-            type: "error",
+-        };
++        store.showSnackbar({
++            label: `Error: ${e}`,
++            kind: "error",
++        });
+     } finally {
+         submitting.value = false;
+     }
  }
  
  function onClose() {
@@ -498,7 +629,7 @@ index 9f48d7d..e985cd2 100644
          }
  
          input {
-@@ -274,13 +280,29 @@ function onClose() {
+@@ -274,13 +280,28 @@ function onClose() {
          }
  
          .selected {
@@ -529,40 +660,336 @@ index 9f48d7d..e985cd2 100644
 +    }
  }
  </style>
+diff --git a/client/src/components/NightlyMaintenanceBanner.vue b/client/src/components/NightlyMaintenanceBanner.vue
+index 4507f24..b212aa9 100644
+--- a/client/src/components/NightlyMaintenanceBanner.vue
++++ b/client/src/components/NightlyMaintenanceBanner.vue
+@@ -1,19 +1,36 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, watch } from "vue";
+ import { useDateNow, useRelativeTime } from "@/composable";
+ import { nightlyMaintenance } from "@/maintenance";
+-import StaticBanner from "./StaticBanner.vue";
++import store from "@/store";
+ 
++// Maintenance notice as a dismissible snackbar, remembered per
++// maintenance window once closed
+ const now = useDateNow();
+ const maintenance = computed(() => nightlyMaintenance(now.value));
+ const relTime = useRelativeTime(() => maintenance.value.starts);
 +
-diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
-index a3cb605..143dd53 100644
---- a/client/src/components/Toast.vue
-+++ b/client/src/components/Toast.vue
-@@ -17,7 +17,7 @@ defineEmits(["dismiss"]);
++watch(
++    () => maintenance.value.show,
++    (show) => {
++        if (!show) {
++            return;
++        }
++        const key = `maintenance-dismissed-${maintenance.value.starts.toISOString()}`;
++        if (localStorage.getItem(key)) {
++            return;
++        }
++        store.showSnackbar({
++            label: `Mochi will be down briefly for nightly maintenance starting ${relTime.value}.`,
++            timeoutMs: 15000,
++            replaceKey: "nightly-maintenance",
++            onClose: () => localStorage.setItem(key, "1"),
++        });
++    },
++    { immediate: true },
++);
+ </script>
+ 
+ <template>
+-    <StaticBanner v-if="maintenance.show" type="info">
+-        <div class="banner-content">
+-            booruview will be down briefly for nightly maintenance starting
+-            {{ relTime }}.
+-        </div>
+-    </StaticBanner>
++    <span hidden></span>
  </template>
- 
- <style lang="scss" scoped>
+diff --git a/client/src/components/SnackbarHost.test.ts b/client/src/components/SnackbarHost.test.ts
+new file mode 100644
+index 0000000..acfe7c3
+--- /dev/null
++++ b/client/src/components/SnackbarHost.test.ts
+@@ -0,0 +1,49 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++import SnackbarHost from "./SnackbarHost.vue";
++
++describe("snackbar queue and host", () => {
++    beforeEach(() => {
++        resetStore();
++        store.snackbars = [];
++    });
++
++    it("queues FIFO, replaceKey updates in place, action fires once", async () => {
++        const onAction = vi.fn();
++        store.showSnackbar({ label: "first", actionLabel: "Undo", onAction });
++        store.showSnackbar({ label: "second" });
++        store.showSnackbar({ label: "progress 1", replaceKey: "p" });
++        store.showSnackbar({ label: "progress 2", replaceKey: "p" });
++        expect(store.snackbars.map((s) => s.label)).toEqual([
++            "first",
++            "second",
++            "progress 2",
++        ]);
++
++        const wrapper = mount(SnackbarHost, { attachTo: document.body });
++        const el = wrapper.find("md-gb-snackbar");
++        expect(el.exists()).toBe(true);
++        expect(el.attributes("label-text")).toBe("first");
++        expect(el.attributes("action-label")).toBe("Undo");
++        expect(el.attributes("has-close-button")).toBeDefined();
++
++        el.element.dispatchEvent(
++            new CustomEvent("close", { detail: { reason: "action" } }),
++        );
++        expect(onAction).toHaveBeenCalledOnce();
++        expect(store.snackbars[0].label).toBe("second");
++        wrapper.unmount();
++    });
++
++    it("update alert shape is persistent with close", () => {
++        store.showSnackbar({
++            label: "Mochi updated, refresh the page",
++            timeoutMs: -1,
++            replaceKey: "app-updated",
++        });
++        expect(store.snackbars[0].timeoutMs).toBe(-1);
++        expect(store.snackbars[0].hasCloseButton).toBe(true);
++    });
++});
+diff --git a/client/src/components/SnackbarHost.vue b/client/src/components/SnackbarHost.vue
+new file mode 100644
+index 0000000..ecb4e17
+--- /dev/null
++++ b/client/src/components/SnackbarHost.vue
+@@ -0,0 +1,69 @@
++<script setup lang="ts">
++import { computed, watch } from "vue";
++import "@/material-web/labs/gb/components/snackbar/md-gb-snackbar";
++import store from "@/store";
++
++// One snackbar at a time from the store queue, stock
++// md-gb-snackbar customised only via attributes/CSS variables.
++// Dark-scoped while the viewer is open.
++const head = computed(() => store.snackbars[0] ?? null);
++let focusBefore: Element | null = null;
++
++watch(
++    () => head.value?.id,
++    () => {
++        const active = document.activeElement;
++        if (active && !active.closest("md-gb-snackbar")) {
++            focusBefore = active;
++        }
++    },
++);
++
++function onClose(e: Event) {
++    const item = head.value;
++    if (!item) {
++        return;
++    }
++    const reason =
++        (e as CustomEvent<{ reason?: string }>).detail?.reason ?? "dismiss";
++    const focusInside = document.activeElement?.closest("md-gb-snackbar");
++    store.dismissSnackbar(item.id, reason);
++    if (focusInside && focusBefore instanceof HTMLElement) {
++        focusBefore.focus();
++    }
++}
++</script>
++
++<template>
++    <md-gb-snackbar
++        v-if="head"
++        :key="head.id"
++        fixed
++        open
++        :label-text="head.label"
++        :action-label="head.actionLabel || undefined"
++        :has-close-button="head.hasCloseButton"
++        :timeout-ms="head.timeoutMs"
++        :class="{
++            'snackbar-error': head.kind === 'error',
++            'mochi-viewer-dark': store.fullscreenPostIndex !== null,
++        }"
++        @close="onClose"
++    ></md-gb-snackbar>
++</template>
++
++<style lang="scss" scoped>
++md-gb-snackbar {
++    --bottom-offset: calc(
++        var(--md-sys-space-200) + env(safe-area-inset-bottom, 0px)
++    );
++    --z-index: 1000;
++}
++
++.snackbar-error {
++    --container-color: var(--md-sys-color-error-container);
++    --supporting-text-color: var(--md-sys-color-on-error-container);
++    --action-label-text-color: var(--md-sys-color-on-error-container);
++    --icon-color: var(--md-sys-color-on-error-container);
++}
++</style>
+diff --git a/client/src/components/StaticBanner.vue b/client/src/components/StaticBanner.vue
+deleted file mode 100644
+index eab7423..0000000
+--- a/client/src/components/StaticBanner.vue
++++ /dev/null
+@@ -1,44 +0,0 @@
+-<script setup lang="ts">
+-const props = defineProps<{ type: "info" | "warning" }>();
+-</script>
+-
+-<template>
+-    <div class="banner" :class="`banner-${props.type}`">
+-        <slot></slot>
+-    </div>
+-</template>
+-
+-<style scoped lang="scss">
 -@import "@/assets/colors";
-+@import "@/assets/md-snackbar";
- 
- @keyframes slide-up {
-     0% {
-@@ -39,7 +39,11 @@ defineEmits(["dismiss"]);
-     opacity: 0;
- }
- 
-+// Material 3 snackbar, from @/assets/md-snackbar.
- .toast {
-+    @include md-snackbar-root;
-+    @include md-snackbar-base;
-+    @include md-snackbar-label;
-     position: fixed;
-     bottom: 80px;
-     left: 50%;
-@@ -47,20 +51,11 @@ defineEmits(["dismiss"]);
-     max-width: 90vw;
-     width: max-content;
-     z-index: 999;
+-
+-.banner {
+-    line-height: 1.5em;
+-    display: flex;
+-    align-items: center;
+-    width: 100%;
+-    z-index: 1;
+-    position: sticky;
+-    top: 0;
+-}
+-
+-.banner-warning {
+-    background-color: #ebca66;
+-    color: #111;
+-
+-    a {
+-        color: #111;
+-        font-weight: bold;
+-    }
+-}
+-
+-.banner-info {
+-    background-color: darken($color-primary-light, 5%);
+-    color: $color-primary-darker;
+-}
+-
+-:slotted(.banner-content) {
+-    flex: 1;
+-    overflow-wrap: break-word;
+-    padding: 1rem;
+-}
+-</style>
+diff --git a/client/src/components/Toast.test.ts b/client/src/components/Toast.test.ts
+deleted file mode 100644
+index eee003a..0000000
+--- a/client/src/components/Toast.test.ts
++++ /dev/null
+@@ -1,36 +0,0 @@
+-import { mount } from "@vue/test-utils";
+-import { describe, expect, it } from "vitest";
+-import Toast from "@/components/Toast.vue";
+-
+-describe("Toast", () => {
+-    it("renders slot content", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-            slots: { default: "Hello world" },
+-        });
+-        expect(wrapper.text()).toContain("Hello world");
+-    });
+-
+-    it("applies toast-info class for info kind", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-        });
+-        expect(wrapper.classes()).toContain("toast-info");
+-    });
+-
+-    it("applies toast-error class for error kind", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "error" },
+-        });
+-        expect(wrapper.classes()).toContain("toast-error");
+-    });
+-
+-    it("emits dismiss on click", async () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-        });
+-        await wrapper.trigger("click");
+-        expect(wrapper.emitted("dismiss")).toBeTruthy();
+-        expect(wrapper.emitted("dismiss")!.length).toBe(1);
+-    });
+-});
+diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
+deleted file mode 100644
+index a3cb605..0000000
+--- a/client/src/components/Toast.vue
++++ /dev/null
+@@ -1,66 +0,0 @@
+-<script setup lang="ts">
+-import type store from "@/store";
+-
+-type ToastKind = typeof store.toast.type;
+-const { kind } = defineProps<{ kind: ToastKind }>();
+-defineEmits(["dismiss"]);
+-</script>
+-
+-<template>
+-    <div
+-        class="toast"
+-        :class="{ [`toast-${kind}`]: true }"
+-        @click="$emit('dismiss')"
+-    >
+-        <slot></slot>
+-    </div>
+-</template>
+-
+-<style lang="scss" scoped>
+-@import "@/assets/colors";
+-
+-@keyframes slide-up {
+-    0% {
+-        bottom: 55px;
+-        opacity: 0;
+-    }
+-    100% {
+-        bottom: 80px;
+-        opacity: 1;
+-    }
+-}
+-
+-.v-enter-active {
+-    animation: 300ms ease-out slide-up;
+-}
+-
+-.v-leave-active {
+-    animation: 200ms linear reverse slide-up;
+-    opacity: 0;
+-}
+-
+-.toast {
+-    position: fixed;
+-    bottom: 80px;
+-    left: 50%;
+-    transform: translateX(-50%);
+-    max-width: 90vw;
+-    width: max-content;
+-    z-index: 999;
 -    border-radius: 0.8rem;
-     padding: 1.2rem 1.6rem;
+-    padding: 1.2rem 1.6rem;
 -    font-size: 1.1rem;
-     cursor: pointer;
+-    cursor: pointer;
 -    filter: drop-shadow(0 0 10px black);
 -    color: #fff;
 -    text-shadow: 0 0 3px #000a;
@@ -570,13 +997,12 @@ index a3cb605..143dd53 100644
 -
 -.toast-info {
 -    background-color: $color-primary-lighter;
- }
- 
- .toast-error {
+-}
+-
+-.toast-error {
 -    background-color: #700;
-+    @include md-snackbar-error;
- }
- </style>
+-}
+-</style>
 diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
 index a3aaef3..07ccd3a 100644
 --- a/client/src/components/sidebar/footer/AboutTab.vue
@@ -590,8 +1016,83 @@ index a3aaef3..07ccd3a 100644
              <a href="#" @click.prevent="store.openFeedbackModal()"
                  ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
                      >send</md-gb-icon
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index fd8c880..513c7ab 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -9,7 +9,7 @@ const storeMocks = vi.hoisted(() => ({
+     fetchAccountDataDebounced: vi.fn(() => Promise.resolve()),
+     notifyAppOutdated: vi.fn(),
+     settings: { checkForUpdates: true },
+-    toast: { msg: "", type: "info" },
++    showSnackbar: vi.fn(),
+ }));
+ 
+ vi.mock("./store", () => ({
+@@ -66,7 +66,7 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.notifyAppOutdated.mockClear();
+         storeMocks.settings.checkForUpdates = true;
+-        storeMocks.toast = { msg: "", type: "info" };
++        storeMocks.showSnackbar.mockClear();
+         fetchMock.mockReset();
+         vi.stubGlobal("fetch", fetchMock);
+         document.body.innerHTML = "";
+@@ -75,7 +75,9 @@ describe("app bootstrap (main.ts)", () => {
+     it("loads data on mount", async () => {
+         app = (await import("./main")).app;
+ 
+-        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalledTimes(1);
++        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalledTimes(
++            1,
++        );
+         expect(storeMocks.fetchAccountData).toHaveBeenCalledTimes(1);
+     });
+ 
+@@ -101,16 +103,17 @@ describe("app bootstrap (main.ts)", () => {
+         expect(fetchMock).toHaveBeenCalledWith("/mochi-version.json", {
+             cache: "no-store",
+         });
+-        expect(storeMocks.toast).toEqual({
+-            msg: "Mochi updated, refresh the page",
+-            type: "info",
+-        });
++        expect(storeMocks.showSnackbar).toHaveBeenCalledWith(
++            expect.objectContaining({
++                label: "Mochi updated, refresh the page",
++                timeoutMs: -1,
++            }),
++        );
+ 
+-        storeMocks.toast = { msg: "changed", type: "info" };
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+         expect(fetchMock).toHaveBeenCalledTimes(2);
+-        expect(storeMocks.toast).toEqual({ msg: "changed", type: "info" });
++        expect(storeMocks.showSnackbar).toHaveBeenCalledTimes(1);
+     });
+ 
+     it("does not toast when the version did not change", async () => {
+@@ -120,7 +123,7 @@ describe("app bootstrap (main.ts)", () => {
+         app = (await import("./main")).app;
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+-        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++        expect(storeMocks.showSnackbar).not.toHaveBeenCalled();
+     });
+ 
+     it("survives a version check failure", async () => {
+@@ -130,7 +133,7 @@ describe("app bootstrap (main.ts)", () => {
+         app = (await import("./main")).app;
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+-        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++        expect(storeMocks.showSnackbar).not.toHaveBeenCalled();
+         expect(fetchMock).toHaveBeenCalledTimes(1);
+     });
+ 
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 4db9071..fdf1861 100644
+index 4db9071..4b6c8c5 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
 @@ -4,6 +4,7 @@ import "virtual:mochi-theme.css";
@@ -602,14 +1103,34 @@ index 4db9071..fdf1861 100644
  import { patchFetch } from "./fetch";
  import { isLocalStorageSchemaVersionStale } from "./migrations";
  import { initRipple } from "./ripple/ripple";
-@@ -58,6 +59,7 @@ if (buildId) {
+@@ -48,19 +49,22 @@ if (buildId) {
+             if (version === buildId || notifiedBuilds.has(version)) return;
+ 
+             notifiedBuilds.add(version);
+-            store.toast = {
+-                msg: "Mochi updated, refresh the page",
+-                type: "info",
+-            };
++            store.showSnackbar({
++                label: "Mochi updated, refresh the page",
++                kind: "info",
++                timeoutMs: -1,
++                replaceKey: "app-updated",
++            });
+         } catch {
+             // A transient fetch failure should not interrupt the page.
+         }
      }, APP_VERSION_TTL_MS);
  }
  
 +initBackDismiss();
  initTheme();
  store.loadSettingsFromLocalStorage();
- // fetchAccountData reports its own failures via toast
+-// fetchAccountData reports its own failures via toast
++// fetchAccountData reports its own failures via snackbar
+ store.fetchAccountData().catch(() => {});
+ initRipple();
+ 
 diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
 index 170ba2c..777a62a 100644
 --- a/client/src/views/LandingView.vue

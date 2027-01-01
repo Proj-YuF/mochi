@@ -1,4 +1,4 @@
-From a43c2641c0b5c7625def62d45268cf3198f0592b Mon Sep 17 00:00:00 2001
+From 9e45ce238cf4148c0a7c89818d16e26c414c67b6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH] [M3] Restyle search controls and saved searches
@@ -12,15 +12,15 @@ fold:search
 
 Assisted-By: Meta
 ---
- .../src/components/search/QuickTagsButton.vue | 111 +++++++++++++-----
+ .../src/components/search/QuickTagsButton.vue | 111 ++++++++++++-----
  .../search/SearchFooterButtons.test.ts        |   8 +-
- .../components/search/SearchFooterButtons.vue |  58 +++++----
- .../src/components/search/SearchForm.test.ts  |  61 ++++++++++
- client/src/components/search/SearchForm.vue   | 108 ++++++++++-------
+ .../components/search/SearchFooterButtons.vue |  58 ++++++---
+ .../src/components/search/SearchForm.test.ts  |  87 +++++++++++--
+ client/src/components/search/SearchForm.vue   | 116 +++++++++++-------
  client/src/components/search/Suggestions.vue  |  56 ++++-----
  .../src/components/sidebar/main/RecentTab.vue |  30 ++---
- .../src/components/sidebar/main/SavedTab.vue  |  45 ++++---
- 8 files changed, 316 insertions(+), 161 deletions(-)
+ .../src/components/sidebar/main/SavedTab.vue  |  49 ++++----
+ 8 files changed, 335 insertions(+), 180 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
 index 1fc94c7..1a7ec33 100644
@@ -330,9 +330,105 @@ index d858e51..173d442 100644
  }
  </style>
 diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
-index e688e11..87e7c74 100644
+index e688e11..bd2d470 100644
 --- a/client/src/components/search/SearchForm.test.ts
 +++ b/client/src/components/search/SearchForm.test.ts
+@@ -54,7 +54,7 @@ describe("SearchForm autocomplete", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+     });
+ 
+     afterEach(() => {
+@@ -190,7 +190,7 @@ describe("SearchForm keyboard navigation", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         fetchMock.mockResolvedValue(
+             okJson({ results: [tag("dog"), tag("door"), tag("dolphin")] }),
+         );
+@@ -293,7 +293,7 @@ describe("SearchForm word boundary detection (OR queries)", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+     });
+ 
+     afterEach(() => {
+@@ -350,7 +350,7 @@ describe("SearchForm submit and mistake suggestions", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         fetchMock.mockResolvedValue(okJson({ results: [] }));
+     });
+ 
+@@ -416,8 +416,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+ 
+         await wrapper.find("input").trigger("keydown", { key: "Enter" });
+ 
+-        expect(store.toast.msg).toContain("sort:favcount");
+-        expect(store.toast.msg).toContain("sort:score");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("sort:favcount");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("sort:score");
+     });
+ 
+     it("shows a mistake-suggestion toast for `order:score`", async () => {
+@@ -427,8 +427,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+ 
+         await wrapper.find("input").trigger("keydown", { key: "Enter" });
+ 
+-        expect(store.toast.msg).toContain("order:score");
+-        expect(store.toast.msg).toContain("sort:");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("order:score");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("sort:");
+     });
+ 
+     it("shows a mistake-suggestion toast for `favcount:>=100`", async () => {
+@@ -438,8 +438,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+ 
+         await wrapper.find("input").trigger("keydown", { key: "Enter" });
+ 
+-        expect(store.toast.msg).toContain("favcount:>=100");
+-        expect(store.toast.msg).toContain("score:");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("favcount:>=100");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("score:");
+     });
+ });
+ 
+@@ -454,7 +454,7 @@ describe("SearchForm suggestion click", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         fetchMock.mockResolvedValue(
+             okJson({ results: [tag("dog"), tag("door")] }),
+         );
+@@ -523,7 +523,7 @@ describe("SearchForm editTag and focus events", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         fetchMock.mockResolvedValue(okJson({ results: [] }));
+     });
+ 
+@@ -591,7 +591,7 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
+         searchCache.cachedTagSearch = new Map();
+         store.query = new SearchQuery();
+         store.settings.blacklist = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         fetchMock.mockResolvedValue(okJson({ results: [tag("bluesky")] }));
+     });
+ 
 @@ -612,3 +612,64 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
          );
      });
@@ -348,7 +444,7 @@ index e688e11..87e7c74 100644
 +        searchCache.cachedTagSearch = new Map();
 +        store.query = new SearchQuery();
 +        store.settings.blacklist = [];
-+        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
 +        fetchMock.mockResolvedValue(
 +            okJson({ results: [tag("dog"), tag("door")] }),
 +        );
@@ -399,7 +495,7 @@ index e688e11..87e7c74 100644
 +    });
 +});
 diff --git a/client/src/components/search/SearchForm.vue b/client/src/components/search/SearchForm.vue
-index df520e5..376b304 100644
+index df520e5..b9fec5c 100644
 --- a/client/src/components/search/SearchForm.vue
 +++ b/client/src/components/search/SearchForm.vue
 @@ -9,7 +9,7 @@ import {
@@ -484,6 +580,21 @@ index df520e5..376b304 100644
  }
  
  function onSuggestionClick(index: number) {
+@@ -241,10 +267,10 @@ function onSubmit() {
+ 
+             for (const mistake of mistakeSuggestions) {
+                 if (mistake.pattern.test(value)) {
+-                    store.toast = {
+-                        msg: `"${value}" is probably a mistake. try "${mistake.suggestion}"`,
+-                        type: "info",
+-                    };
++                    store.showSnackbar({
++                        label: `"${value}" is probably a mistake. try "${mistake.suggestion}"`,
++                        kind: "info",
++                    });
+                     break;
+                 }
+             }
 @@ -307,7 +333,7 @@ onUnmounted(() => {
      <div
          class="container"
@@ -781,7 +892,7 @@ index 2a69c21..5d8c701 100644
  }
  </style>
 diff --git a/client/src/components/sidebar/main/SavedTab.vue b/client/src/components/sidebar/main/SavedTab.vue
-index 8bcba1c..1a2335e 100644
+index 8bcba1c..79b6609 100644
 --- a/client/src/components/sidebar/main/SavedTab.vue
 +++ b/client/src/components/sidebar/main/SavedTab.vue
 @@ -4,9 +4,6 @@ import TagList from "@/components/TagList.vue";
@@ -794,15 +905,26 @@ index 8bcba1c..1a2335e 100644
  
  const savedSearches = store.savedSearches();
  const listRef = useTemplateRef("savedList");
-@@ -29,6 +26,7 @@ function styledTags(query: SearchQuery) {
+@@ -29,22 +26,27 @@ function styledTags(query: SearchQuery) {
  async function onDelete(index: number) {
      const entry = savedSearches.value[index];
      if (!entry) return;
 +
      store.removeFromSavedSearches([entry.query.toJSONSimple()]);
      await nextTick();
-     const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
-@@ -44,7 +42,10 @@ function tip() {
+-    const buttons = listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
++    const buttons =
++        listRef.value?.querySelectorAll<HTMLButtonElement>(".btn-delete");
+     if (buttons?.length) buttons[Math.min(index, buttons.length - 1)]?.focus();
+     else listRef.value?.focus();
+ }
+ 
+ function tip() {
+-    window.alert("the one in the search tab :)");
++    store.showSnackbar({ label: "the one in the search tab :)" });
+ }
+ </script>
+ 
  <template>
      <p v-if="savedSearches.length === 0" ref="savedList" tabindex="-1">
          Your saved searches will appear here. Searches can be saved with the
@@ -814,7 +936,7 @@ index 8bcba1c..1a2335e 100644
      </p>
      <div v-else ref="savedList" class="recent-list" tabindex="-1">
          <div
-@@ -52,19 +53,26 @@ function tip() {
+@@ -52,19 +54,26 @@ function tip() {
              v-for="(entry, i) of savedSearches"
              :key="entry.date.getTime()"
          >
@@ -844,7 +966,7 @@ index 8bcba1c..1a2335e 100644
                  </button>
                  <span class="time" :title="entry.date.toLocaleString()">{{
                      useRelativeTime(entry.date)
-@@ -86,9 +94,14 @@ function tip() {
+@@ -86,9 +95,14 @@ function tip() {
  
  <style lang="scss" scoped>
  @import "@/assets/buttons";
@@ -860,7 +982,7 @@ index 8bcba1c..1a2335e 100644
      position: relative;
      margin-bottom: 0.8rem;
      overflow: hidden;
-@@ -99,19 +112,19 @@ function tip() {
+@@ -99,19 +113,18 @@ function tip() {
      top: 16px;
      right: 16px;
      font-size: 1.3em;
@@ -871,8 +993,7 @@ index 8bcba1c..1a2335e 100644
  .entry-footer {
 -    border-top: 1px solid $color-primary-lighter;
 -    background-color: $color-primary-darker;
-+    border-top: 1px solid
-+        var(--md-sys-color-outline-variant);
++    border-top: 1px solid var(--md-sys-color-outline-variant);
      display: flex;
      flex-direction: row;
      align-items: center;

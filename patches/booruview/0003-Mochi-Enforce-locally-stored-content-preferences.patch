@@ -1,4 +1,4 @@
-From e6535cf133f10f456ed75474ac4e1c62f14d8936 Mon Sep 17 00:00:00 2001
+From 2dfe20fe43ee0144dfec41dcb06832603fe1134a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -12,17 +12,20 @@ Assisted-By: Meta
  client/src/App.test.ts                        |   1 -
  client/src/App.vue                            |  18 --
  client/src/blacklist.ts                       |  10 +
- client/src/components/ContentWarning.test.ts  | 133 -----------
- client/src/components/ContentWarning.vue      | 220 ------------------
+ client/src/components/ContentWarning.test.ts  | 133 --------
+ client/src/components/ContentWarning.vue      | 220 -------------
  .../fullscreen-view/FullscreenView.vue        |  22 +-
  client/src/components/search/SearchForm.vue   |  20 +-
- client/src/content-policy.test.ts             | 163 +++++++++++++
- client/src/content-policy.ts                  |  89 +++++++
+ client/src/content-policy.test.ts             | 163 ++++++++++
+ client/src/content-policy.ts                  |  89 ++++++
  client/src/router.test.ts                     |   7 +-
- client/src/searchable-route.ts                |  80 +++++--
- client/src/store.ts                           |  67 +++---
+ client/src/searchable-route.ts                |  80 ++++-
+ client/src/store-account.test.ts              |  67 ++--
+ client/src/store-search.test.ts               |  10 +-
+ client/src/store-settings.test.ts             |   6 +-
+ client/src/store.ts                           | 301 +++++++++++++-----
  client/src/test-helpers.ts                    |   2 +
- 13 files changed, 403 insertions(+), 429 deletions(-)
+ 16 files changed, 636 insertions(+), 513 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.test.ts
@@ -994,8 +997,208 @@ index 0973895..e364fc1 100644
      }
  
      return Object.assign(state, {
+diff --git a/client/src/store-account.test.ts b/client/src/store-account.test.ts
+index 3856cd1..e3ed601 100644
+--- a/client/src/store-account.test.ts
++++ b/client/src/store-account.test.ts
+@@ -185,9 +185,9 @@ describe("addToAccountData", () => {
+             store.addToAccountData({ favorite_tags: [makeTag("dog")] }),
+         ).rejects.toThrow();
+ 
+-        expect(store.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Mochi updated, refresh the page",
++            kind: "error",
+         });
+     });
+ 
+@@ -201,7 +201,7 @@ describe("addToAccountData", () => {
+             store.addToAccountData({ favorite_tags: [makeTag("dog")] }),
+         ).rejects.toThrow();
+ 
+-        expect(store.toast).toEqual({ msg: "", type: "info" });
++        expect(store.snackbars).toEqual([]);
+     });
+ 
+     it("retains the optimistic mutation when the PATCH fails", async () => {
+@@ -497,9 +497,9 @@ describe("fetchAccountData", () => {
+         await expect(store.fetchAccountData()).rejects.toThrow();
+ 
+         expect(store.account!.data).toBeUndefined();
+-        expect(store.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Mochi updated, refresh the page",
++            kind: "error",
+         });
+     });
+ 
+@@ -518,9 +518,9 @@ describe("fetchAccountData", () => {
+         await expect(store.fetchAccountData()).rejects.toThrow();
+ 
+         expect(store.account!.data).toBeUndefined();
+-        expect(store.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Mochi updated, refresh the page",
++            kind: "error",
+         });
+     });
+ 
+@@ -564,9 +564,9 @@ describe("fetchAccountData", () => {
+         await expect(store.fetchAccountData()).rejects.toThrow();
+ 
+         expect(store.account!.data).toBeUndefined();
+-        expect(store.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Mochi updated, refresh the page",
++            kind: "error",
+         });
+     });
+ 
+@@ -615,9 +615,9 @@ describe("fetchAccountData", () => {
+             username: null,
+             lastModified: expect.any(Number),
+         });
+-        expect(store.toast).toEqual({
+-            msg: "Please login again",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Please login again",
++            kind: "error",
+         });
+     });
+ 
+@@ -629,9 +629,9 @@ describe("fetchAccountData", () => {
+ 
+         expect(store.account!.data).toBeUndefined();
+         expect(store.fetchingAccountData).toBe(false);
+-        expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: (code 500) {}",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Failed to fetch account data: (code 500) {}",
++            kind: "error",
+         });
+     });
+ 
+@@ -643,9 +643,9 @@ describe("fetchAccountData", () => {
+         await expect(store.fetchAccountData()).rejects.toThrow("mock error");
+ 
+         expect(store.fetchingAccountData).toBe(false);
+-        expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: Error: mock error",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Failed to fetch account data: Error: mock error",
++            kind: "error",
+         });
+     });
+ 
+@@ -663,9 +663,9 @@ describe("fetchAccountData", () => {
+ 
+         expect(store.account!.data).toBeUndefined();
+         expect(store.fetchingAccountData).toBe(false);
+-        expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: Error: bad json",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Failed to fetch account data: Error: bad json",
++            kind: "error",
+         });
+     });
+ 
+@@ -790,7 +790,10 @@ describe("login", () => {
+             "bad credentials",
+         );
+ 
+-        expect(store.toast).toEqual({ msg: "bad credentials", type: "error" });
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "bad credentials",
++            kind: "error",
++        });
+         expect(store.account).toBeNull();
+     });
+ 
+@@ -835,9 +838,9 @@ describe("login", () => {
+             "mock error",
+         );
+ 
+-        expect(store.toast).toEqual({
+-            msg: "Failed to login: Error: mock error",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Failed to login: Error: mock error",
++            kind: "error",
+         });
+     });
+ 
+@@ -849,9 +852,9 @@ describe("login", () => {
+         await expect(store.login("alice", "hunter2")).rejects.toThrow();
+ 
+         expect(store.account!.username).toBe("alice");
+-        expect(store.toast).toEqual({
+-            msg: "Failed to fetch account data: (code 500) {}",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Failed to fetch account data: (code 500) {}",
++            kind: "error",
+         });
+     });
+ });
+diff --git a/client/src/store-search.test.ts b/client/src/store-search.test.ts
+index 7d22d4d..dc5e744 100644
+--- a/client/src/store-search.test.ts
++++ b/client/src/store-search.test.ts
+@@ -321,8 +321,8 @@ describe("searchAndUpdateResults", () => {
+         await store.searchAndUpdateResults({ query, page: 1 });
+ 
+         expect(store.fetchingPosts).toBe(false);
+-        expect(store.toast.type).toBe("error");
+-        expect(store.toast.msg).toBe("rate limited");
++        expect(store.snackbars.at(-1)?.kind).toBe("error");
++        expect(store.snackbars.at(-1)?.label ?? "").toBe("rate limited");
+         expect(store.hasSearched).toBe(false);
+     });
+ 
+@@ -340,8 +340,10 @@ describe("searchAndUpdateResults", () => {
+         await store.searchAndUpdateResults({ query, page: 1 });
+ 
+         expect(store.fetchingPosts).toBe(false);
+-        expect(store.toast.type).toBe("error");
+-        expect(store.toast.msg).toBe("Something went wrong: Error: mock error");
++        expect(store.snackbars.at(-1)?.kind).toBe("error");
++        expect(store.snackbars.at(-1)?.label ?? "").toBe(
++            "Something went wrong: Error: mock error",
++        );
+     });
+ 
+     it("waits for fetchingAccountData to finish before searching", async () => {
+diff --git a/client/src/store-settings.test.ts b/client/src/store-settings.test.ts
+index 198de09..f4b47e6 100644
+--- a/client/src/store-settings.test.ts
++++ b/client/src/store-settings.test.ts
+@@ -575,9 +575,9 @@ describe("settings account sync", () => {
+ 
+         await expect(store.pushSettingsToAccount()).rejects.toThrow();
+ 
+-        expect(store.toast).toEqual({
+-            msg: "booruview updated, refresh the page",
+-            type: "error",
++        expect(store.snackbars.at(-1)).toMatchObject({
++            label: "Mochi updated, refresh the page",
++            kind: "error",
+         });
+     });
+ });
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 0ef92d7..91e0266 100644
+index 0ef92d7..b5b8932 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
 @@ -4,7 +4,6 @@ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
@@ -1006,7 +1209,43 @@ index 0ef92d7..91e0266 100644
      postAllowed,
      ratings,
  } from "./content-policy";
-@@ -172,6 +171,9 @@ const CONTENT_POLICY_KEY = "contentPolicy";
+@@ -98,9 +97,34 @@ function unwrapProxy(url: string): string {
+ }
+ 
+ export function notifyAppOutdated() {
+-    store.toast = { msg: "booruview updated, refresh the page", type: "error" };
++    store.showSnackbar({
++        label: "Mochi updated, refresh the page",
++        kind: "error",
++        timeoutMs: -1,
++        replaceKey: "app-updated",
++    });
+ }
+ 
++export type SnackbarOptions = {
++    label: string;
++    kind?: "error" | "info";
++    actionLabel?: string;
++    onAction?: () => void;
++    onClose?: (reason: string) => void;
++    hasCloseButton?: boolean;
++    timeoutMs?: number;
++    replaceKey?: string;
++};
++
++export type SnackbarItem = Required<
++    Omit<SnackbarOptions, "onAction" | "onClose" | "replaceKey">
++> & {
++    id: number;
++    onAction?: () => void;
++    onClose?: (reason: string) => void;
++    replaceKey?: string;
++};
++
+ // A version mismatch means this client is stale and must not merge or save
+ // account data until the page is reloaded
+ function accountDataVersionMatches(resp: AccountDataResponse): boolean {
+@@ -172,6 +196,9 @@ const CONTENT_POLICY_KEY = "contentPolicy";
  
  type Store = {
      contentPolicy: ContentPreferences;
@@ -1016,7 +1255,65 @@ index 0ef92d7..91e0266 100644
      loadContentPolicy(): void;
      saveContentPolicy(policy: ContentPreferences): void;
      contentExclusions(): Tag[] | null;
-@@ -372,6 +374,7 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -220,10 +247,9 @@ type Store = {
+ 
+     s3Origin: string;
+ 
+-    toast: {
+-        msg: string;
+-        type: "error" | "info";
+-    };
++    snackbars: SnackbarItem[];
++    showSnackbar(options: SnackbarOptions): number;
++    dismissSnackbar(id: number, reason: string): void;
+ 
+     chipMenu: {
+         tag: Tag;
+@@ -233,14 +259,13 @@ type Store = {
+ 
+     fullscreenPostIndex: number | null;
+ 
+-    userIsSwipingToChangePage: boolean;
+-
+     settings: {
+         autoplayVideo: boolean;
+         blacklist: Tag[];
+         checkForUpdates: boolean;
+         closeSidebarOnSearch: boolean;
+         sidebarClosed: boolean;
++        sidebarGestures: boolean;
+         columnCount: number;
+         columnSizing: ColumnSizing;
+         columnWidth: number;
+@@ -369,9 +394,35 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+         : routes.search;
+ }
+ 
++let snackbarSeq = 0;
++
++// Blacklist mutations serialise per tag so Undo cannot overtake
++// the hide it undoes; optimistic apply happens before the wait
++const blacklistChains = new Map<string, Promise<unknown>>();
++const blacklistLatest = new Map<string, number>();
++let blacklistSeq = 0;
++
++function serialiseBlacklist<T>(
++    names: string[],
++    request: () => Promise<T>,
++): Promise<T> {
++    const prev = Promise.all(
++        names.map((n) => blacklistChains.get(n) ?? Promise.resolve()),
++    );
++    const run = prev.then(request, request);
++    for (const n of names) {
++        blacklistChains.set(
++            n,
++            run.catch(() => {}),
++        );
++    }
++    return run;
++}
++
  const store = reactive<Store>({
      account: readAccountFromLocalStorage(),
      contentPolicy: { rating: "general", controversial: true },
@@ -1024,7 +1321,7 @@ index 0ef92d7..91e0266 100644
  
      loadContentPolicy() {
          const fallback: ContentPreferences = {
-@@ -379,6 +382,7 @@ const store = reactive<Store>({
+@@ -379,6 +430,7 @@ const store = reactive<Store>({
              controversial: true,
          };
          let policy: ContentPreferences = { ...fallback };
@@ -1032,7 +1329,7 @@ index 0ef92d7..91e0266 100644
  
          try {
              const raw = localStorage.getItem(CONTENT_POLICY_KEY);
-@@ -393,35 +397,37 @@ const store = reactive<Store>({
+@@ -393,35 +445,37 @@ const store = reactive<Store>({
                          rating: saved.rating,
                          controversial: saved.controversial,
                      };
@@ -1092,7 +1389,7 @@ index 0ef92d7..91e0266 100644
      },
  
      saveContentPolicy(policy: ContentPreferences) {
-@@ -437,12 +443,14 @@ const store = reactive<Store>({
+@@ -437,12 +491,14 @@ const store = reactive<Store>({
              JSON.stringify({
                  rating: policy.rating,
                  controversial: policy.controversial,
@@ -1107,7 +1404,206 @@ index 0ef92d7..91e0266 100644
      },
  
      contentExclusions(): Tag[] | null {
-@@ -1155,6 +1163,10 @@ const store = reactive<Store>({
+@@ -477,19 +533,19 @@ const store = reactive<Store>({
+             data = await resp.json();
+         } catch (err) {
+             this.account = null;
+-            this.toast = {
+-                msg: `Failed to login: ${err}`,
+-                type: "error",
+-            };
++            this.showSnackbar({
++                label: `Failed to login: ${err}`,
++                kind: "error",
++            });
+             console.error(err);
+             throw err;
+         }
+ 
+         if ("error" in data) {
+-            this.toast = {
+-                msg: data.error,
+-                type: "error",
+-            };
++            this.showSnackbar({
++                label: data.error,
++                kind: "error",
++            });
+             throw new Error(data.error);
+         }
+ 
+@@ -561,6 +617,14 @@ const store = reactive<Store>({
+                 this.account.data.favorite_posts,
+             );
+         }
++        if (data.blacklist) {
++            const existing = new Set(
++                this.account.data.blacklist.map((t) => t.name),
++            );
++            this.account.data.blacklist = data.blacklist
++                .filter((t) => !existing.has(t.name))
++                .concat(this.account.data.blacklist);
++        }
+         const payload = {
+             version: CURRENT_ACCOUNT_DATA_VERSION,
+             add: data,
+@@ -642,6 +706,12 @@ const store = reactive<Store>({
+             this.account.data.favorite_posts =
+                 this.account.data.favorite_posts.filter((p) => !ids.has(p.id));
+         }
++        if (data.blacklist_names) {
++            const names = new Set(data.blacklist_names);
++            this.account.data.blacklist = this.account.data.blacklist.filter(
++                (t) => !names.has(t.name),
++            );
++        }
+ 
+         const payload = {
+             version: CURRENT_ACCOUNT_DATA_VERSION,
+@@ -712,10 +782,10 @@ const store = reactive<Store>({
+                 });
+             } catch (e) {
+                 console.error(e);
+-                this.toast = {
+-                    msg: `Failed to fetch account data: ${e}`,
+-                    type: "error",
+-                };
++                this.showSnackbar({
++                    label: `Failed to fetch account data: ${e}`,
++                    kind: "error",
++                });
+                 throw e;
+             }
+ 
+@@ -723,10 +793,10 @@ const store = reactive<Store>({
+             if (resp.status === 401) {
+                 this.account = null;
+                 this.saveAccountStateToLocalStorage();
+-                this.toast = {
+-                    msg: "Please login again",
+-                    type: "error",
+-                };
++                this.showSnackbar({
++                    label: "Please login again",
++                    kind: "error",
++                });
+                 return;
+             }
+ 
+@@ -735,10 +805,10 @@ const store = reactive<Store>({
+                 // Clone so the version check can consume the body without
+                 // breaking the resp.text() below
+                 await warnOnDataVersionMismatch(resp.clone());
+-                this.toast = {
+-                    msg: `Failed to fetch account data: (code ${resp.status}) ${await resp.text()}`,
+-                    type: "error",
+-                };
++                this.showSnackbar({
++                    label: `Failed to fetch account data: (code ${resp.status}) ${await resp.text()}`,
++                    kind: "error",
++                });
+                 throw new Error("error fetching account data");
+             }
+ 
+@@ -747,10 +817,10 @@ const store = reactive<Store>({
+                 data = (await resp.json()) as AccountDataResponse;
+             } catch (err) {
+                 console.error(err);
+-                this.toast = {
+-                    msg: `Failed to fetch account data: ${err}`,
+-                    type: "error",
+-                };
++                this.showSnackbar({
++                    label: `Failed to fetch account data: ${err}`,
++                    kind: "error",
++                });
+                 throw err;
+             }
+ 
+@@ -771,10 +841,10 @@ const store = reactive<Store>({
+                 await this.applySettingsFromAccount(data.settings ?? null);
+             } catch (err) {
+                 console.error(err);
+-                this.toast = {
+-                    msg: `Failed to fetch account data: ${err}`,
+-                    type: "error",
+-                };
++                this.showSnackbar({
++                    label: `Failed to fetch account data: ${err}`,
++                    kind: "error",
++                });
+                 throw err;
+             }
+             this.loadContentPolicy();
+@@ -1020,23 +1090,62 @@ const store = reactive<Store>({
+ 
+     s3Origin: JSON.parse(document.getElementById("s3-origin")!.textContent),
+ 
+-    toast: {
+-        msg: "",
+-        type: "info",
++    snackbars: [],
++
++    showSnackbar(options: SnackbarOptions): number {
++        const item: SnackbarItem = {
++            id: ++snackbarSeq,
++            label: options.label,
++            kind: options.kind ?? "info",
++            actionLabel: options.actionLabel ?? "",
++            onAction: options.onAction,
++            onClose: options.onClose,
++            hasCloseButton: options.hasCloseButton ?? true,
++            timeoutMs:
++                options.timeoutMs ?? (options.kind === "error" ? 10000 : 5000),
++            replaceKey: options.replaceKey,
++        };
++        if (item.replaceKey) {
++            const existing = this.snackbars.findIndex(
++                (s2) => s2.replaceKey === item.replaceKey,
++            );
++            if (existing >= 0) {
++                item.id = this.snackbars[existing].id;
++                this.snackbars.splice(existing, 1, item);
++                return item.id;
++            }
++        }
++        this.snackbars.push(item);
++        // Cap the queue: drop oldest waiting, never the visible head
++        while (this.snackbars.length > 5) {
++            this.snackbars.splice(1, 1);
++        }
++        return item.id;
++    },
++
++    dismissSnackbar(id: number, reason: string) {
++        const index = this.snackbars.findIndex((s2) => s2.id === id);
++        if (index < 0) {
++            return;
++        }
++        const [item] = this.snackbars.splice(index, 1);
++        if (reason === "action") {
++            item.onAction?.();
++        }
++        item.onClose?.(reason);
+     },
+ 
+     chipMenu: null,
+ 
+     fullscreenPostIndex: null,
+ 
+-    userIsSwipingToChangePage: false,
+-
+     settings: {
+         autoplayVideo: true,
+         blacklist: [],
+         checkForUpdates: true,
+         closeSidebarOnSearch: true,
+         sidebarClosed: true,
++        sidebarGestures: true,
+         columnCount: 3,
+         columnSizing: "dynamic",
+         columnWidth: 400,
+@@ -1155,6 +1264,10 @@ const store = reactive<Store>({
          }
  
          this.settingsAlreadyLoaded = true;
@@ -1118,7 +1614,7 @@ index 0ef92d7..91e0266 100644
      },
  
      saveSettingsToLocalStorage() {
-@@ -1162,10 +1174,6 @@ const store = reactive<Store>({
+@@ -1162,10 +1275,6 @@ const store = reactive<Store>({
              localStorage.setItem(k, JSON.stringify(v));
          });
          storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
@@ -1129,7 +1625,7 @@ index 0ef92d7..91e0266 100644
      },
  
      saveSettings() {
-@@ -1289,6 +1297,11 @@ const store = reactive<Store>({
+@@ -1289,6 +1398,11 @@ const store = reactive<Store>({
  
      onOpenFeedbackModal: new EventTarget(),
      openFeedbackModal() {
@@ -1141,8 +1637,83 @@ index 0ef92d7..91e0266 100644
          this.onOpenFeedbackModal.dispatchEvent(
              new CustomEvent("open_feedback_modal"),
          );
+@@ -1596,18 +1710,61 @@ const store = reactive<Store>({
+     },
+ 
+     async addToBlacklist(tags: Tag[]) {
++        const names = tags.map((t) => t.name);
++        const seq = ++blacklistSeq;
++        for (const n of names) {
++            blacklistLatest.set(n, seq);
++        }
++        const prior = [...this.blacklist().value];
+         if (this.account?.data) {
+-            return this.addToAccountData({ blacklist: tags });
++            const existing = new Set(prior.map((t) => t.name));
++            this.account.data.blacklist = tags
++                .filter((t) => !existing.has(t.name))
++                .concat(prior);
++            try {
++                await serialiseBlacklist(names, () =>
++                    this.addToAccountData({ blacklist: tags }),
++                );
++            } catch (err) {
++                if (names.every((n) => blacklistLatest.get(n) === seq)) {
++                    this.account.data.blacklist = prior;
++                }
++                throw err;
++            }
++            return;
+         }
+-        this.settings.blacklist = tags.concat(this.settings.blacklist);
++        const existing = new Set(prior.map((t) => t.name));
++        this.settings.blacklist = tags
++            .filter((t) => !existing.has(t.name))
++            .concat(prior);
+         this.saveSettings();
+     },
+ 
+     async removeFromBlacklist(tagNames: string[]) {
++        const seq = ++blacklistSeq;
++        for (const n of tagNames) {
++            blacklistLatest.set(n, seq);
++        }
++        const prior = [...this.blacklist().value];
+         if (this.account?.data) {
+-            return this.removeFromAccountData({ blacklist_names: tagNames });
++            this.account.data.blacklist = prior.filter(
++                (t) => !tagNames.includes(t.name),
++            );
++            try {
++                await serialiseBlacklist(tagNames, () =>
++                    this.removeFromAccountData({
++                        blacklist_names: tagNames,
++                    }),
++                );
++            } catch (err) {
++                if (tagNames.every((n) => blacklistLatest.get(n) === seq)) {
++                    this.account.data.blacklist = prior;
++                }
++                throw err;
++            }
++            return;
+         }
+-        this.settings.blacklist = this.settings.blacklist.filter(
++        this.settings.blacklist = prior.filter(
+             (t) => !tagNames.includes(t.name),
+         );
+         this.saveSettings();
+@@ -1705,7 +1862,7 @@ function getRoutes(): Store["routes"] {
+             searchPosts: (tags, page) => store.searchPosts(tags, page),
+             addToSearchHistory: (entries) => store.addToSearchHistory(entries),
+             setToast: (msg, type) => {
+-                store.toast = { msg, type };
++                store.showSnackbar({ label: msg, kind: type });
+             },
+             fetchingAccountData: () => store.fetchingAccountData,
+             tagsToSearchQuery: (tagNames) => store.tagsToSearchQuery(tagNames),
 diff --git a/client/src/test-helpers.ts b/client/src/test-helpers.ts
-index a674a45..79e98e6 100644
+index eeb8fd6..d04f956 100644
 --- a/client/src/test-helpers.ts
 +++ b/client/src/test-helpers.ts
 @@ -48,6 +48,8 @@ export const errJson = (status: number, body: unknown) => {

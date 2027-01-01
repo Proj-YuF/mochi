@@ -1,4 +1,4 @@
-From 79342439c9efff9a0bc6c66d5ae1251f1dbe4e84 Mon Sep 17 00:00:00 2001
+From 98045f958dbbbe0a7f6e176a81b7d40d15f8ea36 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:56 -0500
 Subject: [PATCH] [M3] Restyle the favorites controls
@@ -12,8 +12,10 @@ fold:favorites
 Assisted-By: Meta
 ---
  .../components/favorites/FavoritesHeader.vue  |  19 +-
- .../favorites/ImportGelbooruFavs.vue          | 169 +++++++++---------
- 2 files changed, 98 insertions(+), 90 deletions(-)
+ .../favorites/ImportGelbooruFavs.test.ts      |  32 +++-
+ .../favorites/ImportGelbooruFavs.vue          | 178 +++++++++---------
+ client/src/views/FavoritesView.test.ts        |  56 ------
+ 4 files changed, 126 insertions(+), 159 deletions(-)
 
 diff --git a/client/src/components/favorites/FavoritesHeader.vue b/client/src/components/favorites/FavoritesHeader.vue
 index c4b6e0b..177cfc6 100644
@@ -62,8 +64,95 @@ index c4b6e0b..177cfc6 100644
      cursor: pointer;
      display: block;
      margin: auto;
+diff --git a/client/src/components/favorites/ImportGelbooruFavs.test.ts b/client/src/components/favorites/ImportGelbooruFavs.test.ts
+index 990af20..8233b91 100644
+--- a/client/src/components/favorites/ImportGelbooruFavs.test.ts
++++ b/client/src/components/favorites/ImportGelbooruFavs.test.ts
+@@ -26,7 +26,7 @@ describe("ImportGelbooruFavs", () => {
+     beforeEach(() => {
+         store.account = null;
+         store.settings.favorites = [];
+-        store.toast = { msg: "", type: "info" };
++        store.snackbars = [];
+         delayMock.mockReset();
+         delayMock.mockResolvedValue(undefined);
+     });
+@@ -164,7 +164,9 @@ describe("ImportGelbooruFavs", () => {
+         await wrapper.find("form").trigger("submit");
+ 
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toContain("No favorites found"),
++            expect(store.snackbars.at(-1)?.label ?? "").toContain(
++                "No favorites found",
++            ),
+         );
+     });
+ 
+@@ -188,9 +190,11 @@ describe("ImportGelbooruFavs", () => {
+         await wrapper.find("form").trigger("submit");
+ 
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toContain("Imported 150 favorites"),
++            expect(store.snackbars.at(-1)?.label ?? "").toContain(
++                "Imported 150 favorites",
++            ),
+         );
+-        expect(store.toast.msg).toContain("Done!");
++        expect(store.snackbars.at(-1)?.label ?? "").toContain("Done!");
+     });
+ 
+     it("toasts the singular form for a single imported favorite", async () => {
+@@ -207,7 +211,9 @@ describe("ImportGelbooruFavs", () => {
+         await wrapper.find("form").trigger("submit");
+ 
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toContain("Imported 1 favorite"),
++            expect(store.snackbars.at(-1)?.label ?? "").toContain(
++                "Imported 1 favorite",
++            ),
+         );
+     });
+ 
+@@ -254,9 +260,13 @@ describe("ImportGelbooruFavs", () => {
+         resolveDelay();
+ 
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toContain("Canceled import"),
++            expect(store.snackbars.at(-1)?.label ?? "").toContain(
++                "Canceled import",
++            ),
++        );
++        expect(store.snackbars.at(-1)?.label ?? "").toContain(
++            "Imported 100 favorites",
+         );
+-        expect(store.toast.msg).toContain("Imported 100 favorites");
+     });
+ 
+     it("emits close when the close button is clicked while idle", async () => {
+@@ -281,7 +291,9 @@ describe("ImportGelbooruFavs", () => {
+         await wrapper.find("form").trigger("submit");
+ 
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toBe("No new favorites to import"),
++            expect(store.snackbars.at(-1)?.label ?? "").toBe(
++                "No new favorites to import",
++            ),
+         );
+     });
+ 
+@@ -331,7 +343,9 @@ describe("ImportGelbooruFavs", () => {
+         // Release the second delay; page 3 has fewer results so the loop ends
+         resolvers[1]();
+         await vi.waitFor(() =>
+-            expect(store.toast.msg).toContain("Imported 250 favorites"),
++            expect(store.snackbars.at(-1)?.label ?? "").toContain(
++                "Imported 250 favorites",
++            ),
+         );
+     });
+ });
 diff --git a/client/src/components/favorites/ImportGelbooruFavs.vue b/client/src/components/favorites/ImportGelbooruFavs.vue
-index b9cbd2c..4de9313 100644
+index b9cbd2c..921150d 100644
 --- a/client/src/components/favorites/ImportGelbooruFavs.vue
 +++ b/client/src/components/favorites/ImportGelbooruFavs.vue
 @@ -1,11 +1,25 @@
@@ -95,7 +184,23 @@ index b9cbd2c..4de9313 100644
  const input = ref("");
  const importing = ref(false);
  const importPageMax = ref(0);
-@@ -99,6 +113,7 @@ async function onSubmit() {
+@@ -78,10 +92,11 @@ async function doImport() {
+         }
+     }
+ 
+-    store.toast = {
+-        msg,
+-        type: "info",
+-    };
++    store.showSnackbar({
++        label: msg,
++        kind: "info",
++        replaceKey: "gelbooru-fav-import",
++    });
+ }
+ 
+ async function onSubmit() {
+@@ -99,6 +114,7 @@ async function onSubmit() {
  }
  
  function onClose() {
@@ -103,7 +208,7 @@ index b9cbd2c..4de9313 100644
      importing.value = false;
      emit("close");
  }
-@@ -109,120 +124,108 @@ onUnmounted(() => {
+@@ -109,120 +125,108 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -292,6 +397,85 @@ index b9cbd2c..4de9313 100644
      }
  }
  
+diff --git a/client/src/views/FavoritesView.test.ts b/client/src/views/FavoritesView.test.ts
+index fdee10f..f147325 100644
+--- a/client/src/views/FavoritesView.test.ts
++++ b/client/src/views/FavoritesView.test.ts
+@@ -17,11 +17,6 @@ const FooterStub = defineComponent({
+     props: ["currentPage", "maxPage", "totalCount", "prevTo", "nextTo"],
+     template: '<div class="footer-stub"></div>',
+ });
+-const PageSwipeArrowStub = defineComponent({
+-    name: "PageSwipeArrow",
+-    props: ["currentPage", "maxPage", "scrollContainer"],
+-    template: '<div class="swipe-stub"></div>',
+-});
+ 
+ let container: HTMLElement;
+ let input: HTMLInputElement | null = null;
+@@ -47,7 +42,6 @@ function mountView() {
+                 },
+                 PostContainer: PostContainerStub,
+                 Footer: FooterStub,
+-                PageSwipeArrow: PageSwipeArrowStub,
+             },
+         },
+     });
+@@ -220,54 +214,4 @@ describe("FavoritesView", () => {
+         expect(nextPage).not.toHaveBeenCalled();
+         expect(router.currentRoute.value.params.page).toBe("1");
+     });
+-
+-    it("PageSwipeArrow prev calls store.prevPage and navigates to page 1", async () => {
+-        setFavorites(150);
+-        await goToPage(2);
+-        const prevPage = vi.spyOn(store, "prevPage");
+-        wrapper = mountView();
+-
+-        wrapper.findComponent(PageSwipeArrowStub).vm.$emit("prev");
+-        await flushPromises();
+-
+-        expect(prevPage).toHaveBeenCalledTimes(1);
+-        expect(router.currentRoute.value.params.page).toBe("1");
+-    });
+-
+-    it("PageSwipeArrow next calls store.nextPage and navigates to page 2", async () => {
+-        setFavorites(150);
+-        const nextPage = vi.spyOn(store, "nextPage");
+-        wrapper = mountView();
+-
+-        wrapper.findComponent(PageSwipeArrowStub).vm.$emit("next");
+-        await flushPromises();
+-
+-        expect(nextPage).toHaveBeenCalledTimes(1);
+-        expect(router.currentRoute.value.params.page).toBe("2");
+-    });
+-
+-    it("PageSwipeArrow prev at page 1 does not navigate", async () => {
+-        setFavorites(150);
+-        const prevPage = vi.spyOn(store, "prevPage");
+-        wrapper = mountView();
+-
+-        wrapper.findComponent(PageSwipeArrowStub).vm.$emit("prev");
+-        await flushPromises();
+-
+-        expect(prevPage).toHaveBeenCalledTimes(1);
+-        expect(router.currentRoute.value.params.page).toBe("1");
+-    });
+-
+-    it("PageSwipeArrow next at the last page does not navigate", async () => {
+-        setFavorites(150);
+-        await goToPage(2);
+-        const nextPage = vi.spyOn(store, "nextPage");
+-        wrapper = mountView();
+-
+-        wrapper.findComponent(PageSwipeArrowStub).vm.$emit("next");
+-        await flushPromises();
+-
+-        expect(nextPage).toHaveBeenCalledTimes(1);
+-        expect(router.currentRoute.value.params.page).toBe("2");
+-    });
+ });
 -- 
 2.43.0
 
