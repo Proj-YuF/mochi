@@ -1,0 +1,413 @@
+From ccc6736e1e91e2bf4c948c3baffbebafcaab84b3 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:16:22 +0000
+Subject: [PATCH] Shimmer skeletons, pager paint, chrome interrupt
+
+Turrim-style horizontal shimmer at 900ms, 100ms grid fade,
+track-only pager frames with permanent layers, tile opacity
+swap without load-fade transition, interruptible chrome fade
+with velocity continuity.
+
+Assisted-By: Muse Spark
+---
+ client/src/components/FallbackImage.vue       |  2 +-
+ client/src/components/PostContainer.vue       | 36 ++++-----------
+ client/src/components/PostContent.vue         | 44 ++++++-------------
+ .../components/fullscreen-view/ContentTab.vue |  5 +++
+ .../components/fullscreen-view/InfoTab.vue    | 24 +++++-----
+ .../fullscreen-view/shared-element.ts         | 10 ++++-
+ .../fullscreen-view/zoom-gestures.ts          | 44 ++++++++++++++++---
+ 7 files changed, 88 insertions(+), 77 deletions(-)
+
+diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
+index 528266e..24de890 100644
+--- a/client/src/components/FallbackImage.vue
++++ b/client/src/components/FallbackImage.vue
+@@ -59,7 +59,7 @@ defineExpose({ img });
+ img {
+     @media (prefers-reduced-motion: no-preference) {
+         opacity: 0;
+-        transition: opacity 50ms linear;
++        transition: opacity 100ms linear;
+         &.loaded {
+             opacity: 1;
+         }
+diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
+index 9da30cb..16bb38e 100644
+--- a/client/src/components/PostContainer.vue
++++ b/client/src/components/PostContainer.vue
+@@ -143,8 +143,8 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+ // the same columns and gaps as the post grid, so the layout does
+ // not shift when posts arrive. Aspect ratios cycle per tile and
+ // offset per column, like the masonry heights they stand in for.
+-// Global pulse phase, shared with per-item tiles
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
++// Global shimmer phase, shared with per-item tiles
++const shimmerDelay = `${-(performance.now() % 900)}ms`;
+ const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
+ const showSkeleton = computed(() => loading && posts.length === 0);
+ const skeletonColumns = computed<string[][]>(() => {
+@@ -206,7 +206,7 @@ onUnmounted(() => {
+                 class="skeleton-tile"
+                 v-for="(ratio, rowIndex) in col"
+                 :key="rowIndex"
+-                :style="{ aspectRatio: ratio, animationDelay: pulseDelay }"
++                :style="{ aspectRatio: ratio, animationDelay: shimmerDelay }"
+             ></div>
+         </div>
+     </div>
+@@ -238,33 +238,15 @@ onUnmounted(() => {
+ 
+ .skeleton-tile {
+     border-radius: var(--md-sys-shape-corner-sm);
+-    background-color: color-mix(
+-        in oklab,
+-        var(--md-sys-color-on-surface) 8%,
+-        var(--md-sys-color-surface)
+-    );
+-
+-    // Opacity pulse, globally synced; reduced motion flat
++    background-color: hsl(from var(--md-sys-color-on-surface) h s l / 14.9%);
+     @media (prefers-reduced-motion: no-preference) {
+-        animation: skeleton-pulse 1.2s ease-in-out infinite;
+-    }
+-
+-    @media (forced-colors: active) {
+-        forced-color-adjust: none;
+-        background-color: GrayText;
+-        background-image: none;
+-    }
+-}
+-
+-@keyframes skeleton-pulse {
+-    0%,
+-    100% {
+-        opacity: 0.55;
+-    }
+-    50% {
+-        opacity: 1;
++        background-image: linear-gradient(90deg, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 0%, hsl(from var(--md-sys-color-on-surface) h s l / 27.5%) 50%, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 100%);
++        background-size: 200% 100%;
++        animation: skeleton-shimmer 900ms linear infinite;
+     }
++    @media (forced-colors: active) { forced-color-adjust: none; background-color: GrayText; background-image: none; }
+ }
++@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+ 
+ .post-container {
+     display: flex;
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 070e82f..f5d88b2 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -50,10 +50,10 @@ const media = computed(() => [
+ 
+ const showImage = ref(false);
+ const imageLoaded = ref(false);
+-// Global pulse phase: negative delay from the shared clock
+-// modulo the 1.2s cycle, so every tile sweeps in sync even
++// Global shimmer phase: negative delay from the shared clock
++// modulo the 900ms cycle, so every tile sweeps in sync even
+ // when its image arrives on a different frame
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
++const shimmerDelay = `${-(performance.now() % 900)}ms`;
+ const containerRef = useTemplateRef("container");
+ 
+ let downAt: { x: number; y: number; t: number } | null = null;
+@@ -156,7 +156,7 @@ onUnmounted(() => {
+         :style="{
+             maxHeight: maxHeight + 'px',
+             height: renderHeight + 'px',
+-            animationDelay: pulseDelay,
++            animationDelay: shimmerDelay,
+         }"
+         @click="openPost"
+         @pointerdown="onPointerDown"
+@@ -199,16 +199,14 @@ onUnmounted(() => {
+     width: 100%;
+     padding: 0;
+     border: 0;
+-    background-color: color-mix(
+-        in oklab,
+-        var(--md-sys-color-on-surface) 8%,
+-        var(--md-sys-color-surface)
+-    );
+-    // Per-item loading pulse behind the image, synced
+-    // globally; removed entirely once loaded
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: post-pulse 1.2s ease-in-out infinite;
+-    }
++    // Per-item Turrim shimmer behind image, synced globally;
++    // removed entirely once loaded
++    background-color: hsl(from var(--md-sys-color-on-surface) h s l / 14.9%);
++        @media (prefers-reduced-motion: no-preference) {
++            background-image: linear-gradient(90deg, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 0%, hsl(from var(--md-sys-color-on-surface) h s l / 27.5%) 50%, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 100%);
++            background-size: 200% 100%;
++            animation: skeleton-shimmer 900ms linear infinite;
++        }
+     &.loaded {
+         animation: none;
+         background-image: none;
+@@ -276,21 +274,5 @@ onUnmounted(() => {
+ </style>
+ 
+ <style lang="scss" scoped>
+-@keyframes post-pulse {
+-    0%,
+-    100% {
+-        background-color: color-mix(
+-            in oklab,
+-            var(--md-sys-color-on-surface) 8%,
+-            var(--md-sys-color-surface)
+-        );
+-    }
+-    50% {
+-        background-color: color-mix(
+-            in oklab,
+-            var(--md-sys-color-on-surface) 18%,
+-            var(--md-sys-color-surface)
+-        );
+-    }
+-}
++@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+ </style>
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index 7da8614..35e0c31 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -428,6 +428,7 @@ onUnmounted(() => {
+                     class="pager-neighbor-media"
+                     :media="slot.data.media"
+                     :previewUrls="slot.data.previewUrls"
++                    :hold-source="motionActive"
+                     alt=""
+                 />
+             </div>
+@@ -586,6 +587,9 @@ img.fullscreen-content {
+ .pager-track {
+     position: absolute;
+     inset: 0;
++    /* Permanent layer (Astryx): toggling will-change at offset 0
++       demotes/re-rasters seven full-screen slides per swipe. */
++    will-change: transform;
+ }
+ 
+ .pager-slide-prev,
+@@ -620,6 +624,7 @@ img.fullscreen-content {
+ .pager-slide {
+     position: absolute;
+     inset: 0;
++    will-change: transform;
+ }
+ 
+ .pager-slide-prev {
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index 750851d..c9aff7f 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -18,7 +18,7 @@ const downloadUrl = useDownloadURL(() => post);
+ // list replaces the skeleton with minimal layout shift.
+ // Mirror TagList exactly: section headings (h3, 1rem margins)
+ // then .tag-group rows of 32px corner-sm chips, 0.3rem gap.
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
++const shimmerDelay = `${-(performance.now() % 900)}ms`;
+ const skeletonSections = [
+     { heading: 52, chips: [96, 120] },
+     { heading: 84, chips: [88, 132, 72] },
+@@ -103,13 +103,13 @@ const styledTags = computed(() =>
+         </div>
+         <div v-if="loading" class="info-skeleton" aria-hidden="true">
+             <template v-for="(section, s) in skeletonSections" :key="s">
+-                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px`, animationDelay: pulseDelay }"></h3>
++                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px`, animationDelay: shimmerDelay }"></h3>
+                 <div class="tag-group">
+                     <div
+                         v-for="(w, n) in section.chips"
+                         :key="n"
+                         class="skeleton-chip"
+-                        :style="{ inlineSize: `${w}px`, animationDelay: pulseDelay }"
++                        :style="{ inlineSize: `${w}px`, animationDelay: shimmerDelay }"
+                     ></div>
+                 </div>
+             </template>
+@@ -149,22 +149,26 @@ const styledTags = computed(() =>
+     gap: 0.3rem;
+ }
+ .skeleton-heading {
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: info-pulse 1.2s ease-in-out infinite;
+-    }
+     block-size: 1.2em;
+     border-radius: var(--md-sys-shape-corner-sm);
+-    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface));
++    background-color: hsl(from var(--md-sys-color-on-surface) h s l / 14.9%);
++    @media (prefers-reduced-motion: no-preference) {
++        background-image: linear-gradient(90deg, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 0%, hsl(from var(--md-sys-color-on-surface) h s l / 27.5%) 50%, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 100%);
++        background-size: 200% 100%;
++        animation: skeleton-shimmer 900ms linear infinite;
++    }
+ }
+ .skeleton-chip {
+     block-size: 32px;
+     border-radius: var(--md-sys-shape-corner-sm);
+     outline: 1px solid var(--md-sys-color-outline-variant);
+     outline-offset: -1px;
+-    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
++    background-color: hsl(from var(--md-sys-color-on-surface) h s l / 14.9%);
+     @media (prefers-reduced-motion: no-preference) {
+-        animation: info-pulse 1.2s ease-in-out infinite;
++        background-image: linear-gradient(90deg, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 0%, hsl(from var(--md-sys-color-on-surface) h s l / 27.5%) 50%, hsl(from var(--md-sys-color-on-surface) h s l / 14.9%) 100%);
++        background-size: 200% 100%;
++        animation: skeleton-shimmer 900ms linear infinite;
+     }
+ }
+-@keyframes info-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
++@keyframes skeleton-shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+ </style>
+diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
+index 3d641f9..d33b2e4 100644
+--- a/client/src/components/fullscreen-view/shared-element.ts
++++ b/client/src/components/fullscreen-view/shared-element.ts
+@@ -59,7 +59,13 @@ function cleanupFlip(el: Element, leaving = false) {
+     }
+     state.registry.dispose();
+     if (state.tile) {
+-        state.tile.style.opacity = "";
++        // Tile img carries a 100ms load fade transition; restoring
++        // opacity through it dips for a frame after settle (blink).
++        // Swap instantly, restore transition next frame.
++        const tile = state.tile;
++        tile.style.transition = "none";
++        tile.style.opacity = "";
++        requestAnimationFrame(() => { tile.style.transition = ""; });
+     }
+     (el as HTMLElement).style.pointerEvents = "";
+     (el as HTMLElement).style.opacity = "";
+@@ -430,6 +436,7 @@ export function viewerEnter(el: Element, done: () => void) {
+         return;
+     }
+     state.tile = tile.img;
++    tile.img.style.transition = "none";
+     tile.img.style.opacity = "0";
+     state.destImg = img;
+     runFlight(
+@@ -485,6 +492,7 @@ export function viewerLeave(el: Element, done: () => void) {
+         return;
+     }
+     state.tile = tile.img;
++    tile.img.style.transition = "none";
+     tile.img.style.opacity = "0";
+     state.destImg = img;
+     runFlight(
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
+index 9f8b27a..ca6aafa 100644
+--- a/client/src/components/fullscreen-view/zoom-gestures.ts
++++ b/client/src/components/fullscreen-view/zoom-gestures.ts
+@@ -571,10 +571,21 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     // Persistent chrome visibility: only tap (and fine-pointer
+     // mouse move) changes it; zoom/pan/pager/dismiss never do.
+     let chromeHidden = false;
++    // Fade velocity for interruptible tap toggle (ReFra): a tap
++    // mid-fade reverses from current opacity AND velocity.
++    let chromeVelocity = { scrim: 0, bar: 0 };
+     let chromeState: ChromeState = "rest";
+     let tileHidden = false;
+ 
+-    function render() {
++    function render(trackOnly = false) {
++        if (trackOnly) {
++            const t = opts.page?.track;
++            if (t) {
++                t.style.willChange = "transform";
++                t.style.transform = pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
++            }
++            return;
++        }
+         if (geom) {
+             const g = geom;
+             el.style.transform = `translate(${g.fitX + model.x - g.fitX * model.s}px, ${g.fitY + model.y - g.fitY * model.s}px) scale(${model.s})`;
+@@ -582,7 +593,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         }
+         const track = opts.page?.track;
+         if (track) {
+-            track.style.willChange = pageOffset === 0 ? "" : "transform";
++            track.style.willChange = "transform";
+             track.style.transform =
+                 pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
+         }
+@@ -615,6 +626,9 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             chrome.bar.inert = !enabled;
+         }
+         if (heldTile) {
++            // No load-fade transition on tile hide/unhide: it
++            // dips opacity for a frame after dismissal settles.
++            heldTile.style.transition = "none";
+             heldTile.style.opacity = tileHidden ? "0" : "";
+         }
+     }
+@@ -1096,6 +1110,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         dismissChromeStart = null;
+         chromeState = "rest";
+         chromeOpacity = { scrim: null, bar: null };
++        chromeVelocity = { scrim: 0, bar: 0 };
+         render();
+         dismissChrome = null;
+         restoreTile();
+@@ -1138,10 +1153,11 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             scrim: readOpacity("scrim", chrome.scrim, toScrim),
+             bar: readOpacity("bar", chrome.bar, toBar),
+         };
++        const vel = { ...chromeVelocity };
+         const durationMs =
+             Math.max(
+-                springSettleTime(from.scrim, 0, toScrim, spring.k, 0.001),
+-                springSettleTime(from.bar, 0, toBar, spring.k, 0.001),
++                springSettleTime(from.scrim, vel.scrim, toScrim, spring.k, 0.001),
++                springSettleTime(from.bar, vel.bar, toBar, spring.k, 0.001),
+             ) * 1000;
+         const fadeStart = performance.now();
+         // Apply interactivity change synchronously at fade start
+@@ -1152,8 +1168,12 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             (_progress, now) => {
+                 const t = Math.max(0, (now - fadeStart) / 1000);
+                 chromeOpacity = {
+-                    scrim: springValueAt(from.scrim, 0, toScrim, spring.k, t),
+-                    bar: springValueAt(from.bar, 0, toBar, spring.k, t),
++                    scrim: springValueAt(from.scrim, vel.scrim, toScrim, spring.k, t),
++                    bar: springValueAt(from.bar, vel.bar, toBar, spring.k, t),
++                };
++                chromeVelocity = {
++                    scrim: springVelocityAt(from.scrim, vel.scrim, toScrim, spring.k, t),
++                    bar: springVelocityAt(from.bar, vel.bar, toBar, spring.k, t),
+                 };
+                 render();
+             },
+@@ -1194,6 +1214,13 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         }
+     }
+     function scheduleTapToggle() {
++        // Mid-fade tap reverses immediately (interruptible);
++        // the 280ms wait only disambiguates double-tap at rest.
++        if (chromeState === "fading-rest" || chromeState === "fading-gone") {
++            if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++            toggleChrome();
++            return;
++        }
+         if (tapToggleTimer) clearTimeout(tapToggleTimer);
+         tapToggleTimer = setTimeout(() => {
+             tapToggleTimer = null;
+@@ -1351,7 +1378,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+ 
+     function renderPage(offset: number) {
+         pageOffset = offset;
+-        render();
++        // Pager frames write track transform only (Astryx
++        // SnapPaging): rewriting image clip-path + chrome
++        // children per frame is paint work that janks fast swipes.
++        render(true);
+     }
+ 
+     function cancelPageAnim() {
+-- 
+2.43.0
+
