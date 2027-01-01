@@ -1,4 +1,4 @@
-From c8c19927e4bc54638331a6efeecd72e1c35c8a2f Mon Sep 17 00:00:00 2001
+From 0625697164775f68e8d39568811ff75a0269ece5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -18,12 +18,12 @@ while drag-scrubbed, landing exactly on the tile.
 Assisted-By: Meta
 ---
  client/src/components/PostContent.test.ts     |    5 +-
- client/src/components/PostContent.vue         |   77 +-
+ client/src/components/PostContent.vue         |   79 +-
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   55 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../fullscreen-view/ContentTab.test.ts        |  179 +-
- .../components/fullscreen-view/ContentTab.vue |  603 +++-
+ .../components/fullscreen-view/ContentTab.vue |  613 ++++-
  .../fullscreen-view/FullscreenView.test.ts    |   82 +-
  .../fullscreen-view/FullscreenView.vue        |  481 +++-
  .../components/fullscreen-view/InfoTab.vue    |   47 +-
@@ -39,7 +39,7 @@ Assisted-By: Meta
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 22 files changed, 6049 insertions(+), 384 deletions(-)
+ 22 files changed, 6065 insertions(+), 380 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -71,7 +71,7 @@ index 83d6406..5c18304 100644
  
      it("renders the GIF label for gif posts", async () => {
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..0172153 100644
+index 584571a..9c05a20 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,9 @@
@@ -88,7 +88,7 @@ index 584571a..0172153 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -43,6 +41,23 @@ const media = computed(() => [
+@@ -43,6 +41,25 @@ const media = computed(() => [
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
@@ -106,13 +106,15 @@ index 584571a..0172153 100644
 +                  held: true,
 +              }
 +            : null;
++    // Opening a post supersedes any dismiss flight in progress
++    window.dispatchEvent(new CustomEvent("mochi-open-post"));
 +    store.fullscreenPostIndex = index;
 +}
 +
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -79,35 +94,46 @@ onUnmounted(() => {
+@@ -79,35 +96,46 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -173,7 +175,7 @@ index 584571a..0172153 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -129,14 +155,13 @@ onUnmounted(() => {
+@@ -129,14 +157,13 @@ onUnmounted(() => {
      opacity: 0.5;
      border-radius: 9999px;
      padding: 0.5em 0.5em;
@@ -191,7 +193,7 @@ index 584571a..0172153 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -148,21 +173,19 @@ onUnmounted(() => {
+@@ -148,21 +175,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
@@ -593,7 +595,7 @@ index d98a10a..905bda8 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..89f923f 100644
+index abd188a..4c5c93d 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,57 @@
@@ -665,29 +667,10 @@ index abd188a..89f923f 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,54 +63,271 @@ const media = computed(() => [
+@@ -30,6 +63,118 @@ const media = computed(() => [
      },
  ]);
  
--const previewUrls = computed(() => {
--    if (!post.lowres_url_optimized.length) {
--        return [];
--    }
--    return [post.lowres_url_optimized];
--});
--
--usePanZoom({
--    enable: () => store.settings.enablePanZoom && !isVideo.value,
--    el: () => imgRef.value?.img ?? null,
--    key: () => post.id,
--});
--
--function onNavLeftClick() {
--    if (store.settings.swapLeftRightPostNavButtons) {
--        emit("next");
--    } else {
--        emit("prev");
--    }
 +function neighborData(getPost: () => Post | null) {
 +    const neighborContent = useFullscreenMediaURLs(() => getPost() ?? post);
 +    const neighborIsVideo = useIsVideo(() => getPost() ?? post);
@@ -712,13 +695,10 @@ index abd188a..89f923f 100644
 +                : [],
 +        };
 +    });
- }
++}
 +const prevNeighbor = neighborData(() => prevPost);
 +const nextNeighbor = neighborData(() => nextPost);
- 
--function onNavRightClick() {
--    if (store.settings.swapLeftRightPostNavButtons) {
--        emit("prev");
++
 +// Neighbor identity freezes for the whole pager gesture/settle
 +// and commits only when the post swap lands (or the settle
 +// springs back): a commit re-rendering the slides mid-settle is
@@ -739,8 +719,7 @@ index abd188a..89f923f 100644
 +function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
 +    if (active) {
 +        activeKinds.add(kind);
-     } else {
--        emit("next");
++    } else {
 +        activeKinds.delete(kind);
 +    }
 +    motionActive.value = activeKinds.size > 0;
@@ -752,23 +731,9 @@ index abd188a..89f923f 100644
 +    }
 +    if (kind === "page" && !active && !commitPending) {
 +        frozenNeighbors.value = null;
-     }
- }
- 
--// Allows stationary clicks to "pass-through" the image and hit the nav buttons
--const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
--    if (e.button !== 0) {
--        return;
--    }
--    const x = e.clientX;
--    const y = e.clientY;
--    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
--        if (!el) {
--            continue;
--        }
--        const r = el.getBoundingClientRect();
--        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
--            el.click();
++    }
++}
++
 +// A gesture commit settles the track onto the neighbor slide,
 +// then navigation swaps the post; the track resets with no
 +// animation. Button/keyboard navigation instead slides the
@@ -782,8 +747,8 @@ index abd188a..89f923f 100644
 +            commitPending = false;
 +            // Identity commits in the same frame the track reset
 +            frozenNeighbors.value = null;
-             return;
-         }
++            return;
++        }
 +        await nextTick();
 +        // Button/keyboard slide goes through the pager settle
 +        // owner, so a grab catches it like a gesture settle
@@ -818,13 +783,18 @@ index abd188a..89f923f 100644
 +    panBy: (dx: number, dy: number) => zoomGestures?.panBy(dx, dy),
 +});
 +
-+const previewUrls = computed(() => {
-+    if (!post.lowres_url_optimized.length) {
-+        return [];
-     }
-+    return [post.lowres_url_optimized];
+ const previewUrls = computed(() => {
+     if (!post.lowres_url_optimized.length) {
+         return [];
+@@ -37,46 +182,169 @@ const previewUrls = computed(() => {
+     return [post.lowres_url_optimized];
  });
  
+-usePanZoom({
+-    enable: () => store.settings.enablePanZoom && !isVideo.value,
+-    el: () => imgRef.value?.img ?? null,
+-    key: () => post.id,
+-});
 +// Astryx-modelled gestures (zoom-gestures.ts): pinch/double-tap
 +// zoom-to-point with overshoot, touch momentum coast and
 +// rubber-banding, drag-to-dismiss at fitted size, and the
@@ -951,7 +921,47 @@ index abd188a..89f923f 100644
 +    },
 +    { flush: "post" },
 +);
-+
+ 
+-function onNavLeftClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("next");
+-    } else {
+-        emit("prev");
++function onOpenPost() {
++    zoomGestures?.cancelDismissFlight();
++    const viewer = contentTab.value?.closest<HTMLElement>(
++        ".fullscreen-viewer",
++    );
++    if (viewer) {
++        viewer.style.pointerEvents = "";
+     }
+-}
+-
+-function onNavRightClick() {
+-    if (store.settings.swapLeftRightPostNavButtons) {
+-        emit("prev");
+-    } else {
+-        emit("next");
++    const el = imgRef.value?.img ?? videoWrapRef.value;
++    if (el) {
++        el.style.pointerEvents = "";
+     }
+ }
++onMounted(() => window.addEventListener("mochi-open-post", onOpenPost));
++onUnmounted(() =>
++    window.removeEventListener("mochi-open-post", onOpenPost),
++);
+ 
+-// Allows stationary clicks to "pass-through" the image and hit the nav buttons
+-const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
+-    if (e.button !== 0) {
+-        return;
+-    }
+-    const x = e.clientX;
+-    const y = e.clientY;
+-    for (const el of [leftNavBtn.value, rightNavBtn.value]) {
+-        if (!el) {
+-            continue;
 +watch(
 +    () => post.id,
 +    () => {
@@ -963,18 +973,23 @@ index abd188a..89f923f 100644
 +        );
 +        if (viewer) {
 +            viewer.style.pointerEvents = "";
-+        }
+         }
+-        const r = el.getBoundingClientRect();
+-        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
+-            el.click();
+-            return;
 +        const el = imgRef.value?.img ?? videoWrapRef.value;
 +        if (el) {
 +            el.style.pointerEvents = "";
-+        }
+         }
+-    }
+-});
 +    },
 +);
-+
+ 
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-     // overscrolling the page (refresh by pulling down)
-@@ -85,62 +335,113 @@ onMounted(() => {
+@@ -85,62 +353,113 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1138,7 +1153,7 @@ index abd188a..89f923f 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +450,105 @@ onUnmounted(() => {
+@@ -149,33 +468,105 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1183,17 +1198,17 @@ index abd188a..89f923f 100644
      height: 100%;
 +    width: 100%;
 +    position: relative;
-+}
-+
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
 +/* 3-slide pager: neighbors sit one stride (stage width + 40px
 +   gap) either side; zoom-gestures translates the track. */
 +.content-tab,
 +.pager-track {
 +    touch-action: none;
- }
- 
--.hidden-nav-btn {
--    z-index: 1;
++}
++
 +.pager-track {
      position: absolute;
 -    top: 0;
