@@ -1,4 +1,4 @@
-From 8352c5cea65980e92d796b3079e66581851fdf52 Mon Sep 17 00:00:00 2001
+From 4c15b49645c954a443e939c8326471f76732c2f5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -43,7 +43,7 @@ Assisted-By: Meta
  .../fullscreen-view/shared-element.ts         |  586 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1260 +++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1275 +++++++
  .../fullscreen-view/zoom-gestures.ts          | 3096 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
@@ -51,7 +51,7 @@ Assisted-By: Meta
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7563 insertions(+), 432 deletions(-)
+ 30 files changed, 7578 insertions(+), 432 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -4397,10 +4397,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..70b8ebd
+index 0000000..567d924
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1260 @@
+@@ -0,0 +1,1275 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5125,6 +5125,8 @@ index 0000000..70b8ebd
 +        await sleep(80);
 +        fire("pointerup", 1, 40, 400);
 +        await until(() => onCommit.mock.calls.length > 0);
++        await until(() => Math.abs(trackX(track) - (-440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +    });
@@ -5149,6 +5151,8 @@ index 0000000..70b8ebd
 +        }
 +        fire("pointerup", 1, 210, 400);
 +        await until(() => onCommit.mock.calls.length > 0);
++        await until(() => Math.abs(trackX(track) - (-440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +    });
@@ -5240,6 +5244,8 @@ index 0000000..70b8ebd
 +        await sleep(80);
 +        fire("pointerup", 1, 360, 400, "pen");
 +        await until(() => onCommit.mock.calls.length > 0);
++        await until(() => Math.abs(trackX(track) - (440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(440, 0);
 +        expect(onCommit).toHaveBeenCalledWith(-1);
 +    });
@@ -5252,7 +5258,10 @@ index 0000000..70b8ebd
 +        fire("pointerup", 1, 40, 400);
 +        await until(() => onCommit.mock.calls.length > 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
++        await until(() => Math.abs(trackX(track) - (-440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
++        await sleep(400);
 +        gestures.reset();
 +        expect(trackX(track)).toBe(0);
 +        fire("pointerdown", 1, 200, 300);
@@ -5307,6 +5316,8 @@ index 0000000..70b8ebd
 +        fire("pointermove", 1, 40, 400);
 +        await sleep(80);
 +        fire("pointerup", 1, 40, 400);
++        await until(() => Math.abs(trackX(track) - (-440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +        expect(animate).not.toHaveBeenCalled();
@@ -5341,6 +5352,8 @@ index 0000000..70b8ebd
 +        fire("pointerup", 1, 205, 400, "touch", t0 + 48);
 +        await until(() => onCommit.mock.calls.length > 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
++        await until(() => Math.abs(trackX(track) - (-440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
 +    });
 +
@@ -5542,6 +5555,8 @@ index 0000000..70b8ebd
 +    it("slideFrom is catchable by a pager drag", async () => {
 +        const { track } = withPager();
 +        gestures.slideFrom(1);
++        await until(() => Math.abs(trackX(track) - (440)) < 0.5);
++
 +        expect(trackX(track)).toBeCloseTo(440, 0);
 +        fire("pointerdown", 1, 300, 400);
 +        fire("pointermove", 1, 200, 400);
