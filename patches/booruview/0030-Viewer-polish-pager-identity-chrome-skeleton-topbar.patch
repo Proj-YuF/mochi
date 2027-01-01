@@ -1,0 +1,573 @@
+From f82b6c9652766eaf4120bf2e413f2db1515d660d Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:17:04 +0000
+Subject: [PATCH] Viewer polish: pager identity, chrome, skeleton, topbar
+
+Tag skeleton mirrors TagList sections and corner-sm chips.
+Rapid swipe no longer resets track/arena on identity commit
+and decoded full-res never drops to preview. Back button is
+standard with 50% surface-container container. Dismiss
+interrupt springs back with chrome fade. Topbar always full
+width. Shared element lands on button grid area. Grid hidden
+under opaque viewer scrim.
+
+Assisted-By: Meta
+---
+ client/src/App.vue                            | 13 +++++
+ client/src/components/ProgressiveImage.vue    | 12 ++++-
+ .../components/fullscreen-view/ContentTab.vue | 13 ++++-
+ .../fullscreen-view/FullscreenView.test.ts    |  4 +-
+ .../fullscreen-view/FullscreenView.vue        |  7 +--
+ .../fullscreen-view/InfoTab.test.ts           |  8 +++
+ .../components/fullscreen-view/InfoTab.vue    | 43 ++++++++++-----
+ .../fullscreen-view/shared-element.test.ts    |  6 +++
+ .../fullscreen-view/shared-element.ts         |  7 ++-
+ .../fullscreen-view/zoom-gestures.ts          | 51 ++++++++++++------
+ client/src/components/sidebar/Sidebar.vue     | 54 ++-----------------
+ client/src/store.ts                           |  4 ++
+ 12 files changed, 137 insertions(+), 85 deletions(-)
+
+diff --git a/client/src/App.vue b/client/src/App.vue
+index ac895d7..dd0a703 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -173,6 +173,19 @@ onUnmounted(() => {
+     min-height: 0;
+ }
+ 
++/* Grid under a fully opaque viewer scrim need not paint:
++   visibility (not backface-visibility, which only culls 3D
++   back faces) skips paint while preserving layout/scroll and
++   tile rects. Restored during enter/leave/dismiss flights. */
++.app:has(
++        .fullscreen-viewer:not(.viewer-enter-active):not(
++                .viewer-leave-active
++            ):not(.viewer-dismissing)
++    )
++    main {
++    visibility: hidden;
++}
++
+ main {
+     flex: 1;
+     min-height: 0;
+diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
+index db7e937..6cac951 100644
+--- a/client/src/components/ProgressiveImage.vue
++++ b/client/src/components/ProgressiveImage.vue
+@@ -85,9 +85,17 @@ const urlKey = computed(
+ );
+ 
+ watch(urlKey, () => {
+-    loaded.value = false;
++    loaded.value = store.decodedUrls.has(fullUrl.value);
+ });
+ 
++function onVisibleLoad(e: Event) {
++    const url = (e.target as HTMLImageElement).getAttribute("src");
++    if (url && url === fullUrl.value) {
++        store.decodedUrls.add(url);
++        loaded.value = true;
++    }
++}
++
+ function onVisibleError(e: Event) {
+     const failedUrl = (e.target as HTMLImageElement).getAttribute("src") ?? "";
+     if (!failedUrl) {
+@@ -117,6 +125,7 @@ async function onPreloadLoad(event: Event) {
+         if (url) store.missingUrls.add(url);
+         return;
+     }
++    if (url) store.decodedUrls.add(url);
+     if (url === fullUrl.value) loaded.value = true;
+ }
+ 
+@@ -143,6 +152,7 @@ defineExpose({ img });
+         class="progressive-image"
+         :src="src"
+         @error="onVisibleError"
++        @load="onVisibleLoad"
+     />
+     <img
+         v-if="!loaded && showPreload"
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index f1a7f3f..477e07e 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -145,16 +145,22 @@ function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
+ // animation. Button/keyboard navigation instead slides the
+ // track from the neighbor (the post just left) to the new post.
+ let commitPending = false;
++let interruptedDismiss = false;
++let commitDir: -1 | 0 | 1 = 0;
+ watch(
+     () => post.id,
+     async () => {
+-        zoomGestures?.reset();
++        zoomGestures?.reset(commitPending ? commitDir : 0);
+         if (commitPending) {
+             commitPending = false;
+             // Identity commits in the same frame the track reset
+             frozenNeighbors.value = null;
+             return;
+         }
++        if (interruptedDismiss) {
++            interruptedDismiss = false;
++            return;
++        }
+         await nextTick();
+         // Button/keyboard slide goes through the pager settle
+         // owner, so a grab catches it like a gesture settle
+@@ -243,6 +249,7 @@ watch(
+                     );
+                 if (viewer) {
+                     viewer.style.pointerEvents = "none";
++                    viewer.classList.add("viewer-dismissing");
+                 }
+                 el.style.pointerEvents = "none";
+             },
+@@ -292,6 +299,7 @@ watch(
+                 },
+                 onCommit: async (dir) => {
+                     commitPending = true;
++                    commitDir = dir;
+                     const fromId = post.id;
+                     try {
+                         await navigate?.(dir);
+@@ -324,12 +332,14 @@ watch(
+ );
+ 
+ function onOpenPost() {
++    interruptedDismiss = zoomGestures?.isDismissing() ?? false;
+     zoomGestures?.cancelDismissFlight();
+     const viewer = contentTab.value?.closest<HTMLElement>(
+         ".fullscreen-viewer",
+     );
+     if (viewer) {
+         viewer.style.pointerEvents = "";
++        viewer.classList.remove("viewer-dismissing");
+     }
+     const el = imgRef.value?.img ?? videoWrapRef.value;
+     if (el) {
+@@ -352,6 +362,7 @@ watch(
+         );
+         if (viewer) {
+             viewer.style.pointerEvents = "";
++        viewer.classList.remove("viewer-dismissing");
+         }
+         const el = imgRef.value?.img ?? videoWrapRef.value;
+         if (el) {
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 64e91d7..d5e9be7 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -145,12 +145,12 @@ describe("FullscreenView", () => {
+         expect(contentBtn.classes()).not.toContain("active");
+     });
+ 
+-    it("does not preload info, back is tonal, tap focus does not show prev/next", async () => {
++    it("does not preload info, back is standard with tonal container, tap focus does not show prev/next", async () => {
+         await setupPosts(3);
+         const wrapper = mountView(0);
+         expect(store.tagsForPost).not.toHaveBeenCalled();
+         const back = wrapper.find('md-gb-icon-button[title="back"]');
+-        expect((back.element as unknown as { color: string }).color).toBe("tonal");
++        expect((back.element as unknown as { color: string }).color).toBe("standard");
+         // Phone tap focus: focusin without :focus-visible.
+         const btn = wrapper.find('button[title="view tags"]');
+         btn.element.dispatchEvent(
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 0b38a0c..d431807 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -493,7 +493,7 @@ onUnmounted(() => {
+             >
+                 <md-gb-icon-button
+                     class="chrome-btn chrome-back"
+-                    color="tonal"
++                    color="standard"
+                     type="button"
+                     @click="close()"
+                     title="back"
+@@ -684,12 +684,13 @@ onUnmounted(() => {
+     /* Container colour on the tonal button itself (not a host
+        background), so container, ripple and bounds coincide.
+        Host keeps only the blur + circular clip. */
++    /* 50% surface-container, on-surface-variant icon */
+     --container-color: color-mix(
+         in oklab,
+-        var(--fullscreen-toolbar-surface) 88%,
++        var(--md-sys-color-surface-container) 50%,
+         transparent
+     );
+-    --icon-color: var(--md-sys-color-on-surface);
++    --icon-color: var(--md-sys-color-on-surface-variant);
+     border-radius: var(--md-sys-shape-corner-full);
+     @supports (backdrop-filter: blur(16px)) {
+         backdrop-filter: blur(16px);
+diff --git a/client/src/components/fullscreen-view/InfoTab.test.ts b/client/src/components/fullscreen-view/InfoTab.test.ts
+index af1e073..c83603e 100644
+--- a/client/src/components/fullscreen-view/InfoTab.test.ts
++++ b/client/src/components/fullscreen-view/InfoTab.test.ts
+@@ -42,6 +42,14 @@ describe("InfoTab", () => {
+         vi.useRealTimers();
+     });
+ 
++    it("skeleton mirrors tag sections and chip groups", () => {
++        globalThis.fetch = vi.fn().mockResolvedValue(okJson({ results: [] })) as unknown as typeof globalThis.fetch;
++        const w = mountInfoTab(makePost({ id: 1, tags: ["dog"] }));
++        expect(w.findAll(".skeleton-heading")).toHaveLength(5);
++        expect(w.findAll(".info-skeleton .tag-group")).toHaveLength(5);
++        expect(w.findAll(".skeleton-chip").length).toBeGreaterThan(10);
++    });
++
+     it("fetches tags once per post even when the request fails", async () => {
+         // A 429 body has no results field, so loadTags throws and caches
+         // nothing. The watcher must not refetch on its own afterwards.
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index f84cf92..941b26f 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -16,9 +16,14 @@ const downloadUrl = useDownloadURL(() => post);
+ 
+ // Varied chip widths approximating tag chips, so the loaded
+ // list replaces the skeleton with minimal layout shift.
+-const skeletonWidths = [
+-    72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92,
+-    108, 60, 124,
++// Mirror TagList exactly: section headings (h3, 1rem margins)
++// then .tag-group rows of 32px corner-sm chips, 0.3rem gap.
++const skeletonSections = [
++    { heading: 52, chips: [96, 120] },
++    { heading: 84, chips: [88, 132, 72] },
++    { heading: 88, chips: [116] },
++    { heading: 40, chips: [72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92, 108, 60, 124] },
++    { heading: 72, chips: [104, 80, 128] },
+ ];
+ 
+ watch(
+@@ -96,12 +101,17 @@ const styledTags = computed(() =>
+             </a>
+         </div>
+         <div v-if="loading" class="info-skeleton" aria-hidden="true">
+-            <div
+-                v-for="(w, n) in skeletonWidths"
+-                :key="n"
+-                class="skeleton-chip"
+-                :style="{ inlineSize: `${w}px` }"
+-            ></div>
++            <template v-for="(section, s) in skeletonSections" :key="s">
++                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px` }"></h3>
++                <div class="tag-group">
++                    <div
++                        v-for="(w, n) in section.chips"
++                        :key="n"
++                        class="skeleton-chip"
++                        :style="{ inlineSize: `${w}px` }"
++                    ></div>
++                </div>
++            </template>
+         </div>
+         <TagList v-else :jiggle="false" :tags="styledTags" />
+     </div>
+@@ -130,16 +140,23 @@ const styledTags = computed(() =>
+     float: right;
+ }
+ .info-skeleton {
++    min-block-size: 240px;
++}
++.tag-group {
+     display: flex;
+     flex-wrap: wrap;
+     gap: 0.3rem;
+-    padding: 16px;
+-    min-block-size: 240px;
+-    align-content: flex-start;
++}
++.skeleton-heading {
++    block-size: 1.2em;
++    border-radius: var(--md-sys-shape-corner-sm);
++    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface));
+ }
+ .skeleton-chip {
+     block-size: 32px;
+-    border-radius: var(--md-sys-shape-corner-full);
++    border-radius: var(--md-sys-shape-corner-sm);
++    outline: 1px solid var(--md-sys-color-outline-variant);
++    outline-offset: -1px;
+     background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
+     @media (prefers-reduced-motion: no-preference) {
+         background-image: linear-gradient(45deg, transparent 40%, hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%, transparent 60%);
+diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
+index abec406..3ead2e3 100644
+--- a/client/src/components/fullscreen-view/shared-element.test.ts
++++ b/client/src/components/fullscreen-view/shared-element.test.ts
+@@ -38,6 +38,9 @@ describe("shared-element leave", () => {
+         const tile = document.createElement("img");
+         Object.defineProperty(tile, "naturalWidth", { value: 800 });
+         vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(
++            rect(11, 21, 98, 98),
++        );
++        vi.spyOn(tileButton, "getBoundingClientRect").mockReturnValue(
+             rect(10, 20, 100, 100),
+         );
+         tileButton.append(tile);
+@@ -100,6 +103,9 @@ describe("shared-element leave", () => {
+         const tile = document.createElement("img");
+         Object.defineProperty(tile, "naturalWidth", { value: 800 });
+         vi.spyOn(tile, "getBoundingClientRect").mockReturnValue(
++            rect(11, 21, 98, 98),
++        );
++        vi.spyOn(tileButton, "getBoundingClientRect").mockReturnValue(
+             rect(10, 20, 100, 100),
+         );
+         tileButton.append(tile);
+diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
+index 794222d..fa191d2 100644
+--- a/client/src/components/fullscreen-view/shared-element.ts
++++ b/client/src/components/fullscreen-view/shared-element.ts
+@@ -162,7 +162,12 @@ export function findViewerTile(
+         if (!tile.naturalWidth) {
+             continue;
+         }
+-        const rect = tile.getBoundingClientRect();
++        // Land on the button's grid area, not the img box:
++        // img inline layout/rounding can differ by a pixel
++        // from the tile the eye sees in the grid
++        const rect =
++            tile.closest("button")?.getBoundingClientRect() ??
++            tile.getBoundingClientRect();
+         if (!(rect.width > 0 && rect.height > 0)) {
+             continue;
+         }
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
+index ea9b25c..ee776ad 100644
+--- a/client/src/components/fullscreen-view/zoom-gestures.ts
++++ b/client/src/components/fullscreen-view/zoom-gestures.ts
+@@ -144,7 +144,7 @@ export const KEYBOARD_PAN_STEP_PX = 50;
+ export type ZoomGestures = {
+     isActive: () => boolean;
+     dispose: () => void;
+-    reset: () => void;
++    reset: (commitDir?: -1 | 0 | 1) => void;
+     getScale: () => number;
+     // Spring a committed page back (navigation did not land).
+     returnPage: () => void;
+@@ -2375,11 +2375,24 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             el.style.transformOrigin = "";
+             el.style.opacity = "";
+         },
+-        reset() {
++        reset(commitDir: -1 | 0 | 1 = 0) {
++            // Rapid swipe: user may already be dragging the next
++            // page when identity commits. Resetting track/arena
++            // then is the brick wall + teleport. Preserve an
++            // in-flight gesture/settle; only model/chrome reset.
++            const inFlight = pointers.size > 0 || pageCurve !== null;
+             cancelAnimations();
+-            cancelPageAnim();
++            if (!inFlight) {
++                cancelPageAnim();
++                renderPage(0);
++            } else if (commitDir !== 0) {
++                // Identity shifted one page under the drag:
++                // compensate track by one stride, kill the old
++                // settle curve, keep pointers/arena alive.
++                cancelPageAnim();
++                renderPage(pageOffset + commitDir * pageStride());
++            }
+             pageCommitFired = false;
+-            renderPage(0);
+             // Post change (pager commit) must not resurrect
+             // chrome the user hid.
+             restoreChrome(true);
+@@ -2390,11 +2403,13 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             }
+             model = { x: 0, y: 0, s: 1 };
+             clip = { clipX: 0, clipY: 0 };
+-            setPageActive(false);
++            if (!inFlight) {
++                setPageActive(false);
++                arena?.reset();
++                pointers.clear();
++                gesture = null;
++            }
+             geom = measure();
+-            arena?.reset();
+-            pointers.clear();
+-            gesture = null;
+             maybeReleasePromotion();
+             wheelRawScale = null;
+             panTracker.reset();
+@@ -2442,15 +2457,21 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             if (!dismissCommitting) {
+                 return;
+             }
+-            // Superseded by opening another post: generation
+-            // bump makes the flight completion inert
++            // Opening same/another post interrupts the dismiss
++            // flight: catch shown model, spring back to rest
++            // while chrome/scrim fade back in. No jump cut, no
++            // pager slide. Generation bump inerts completion.
+             dismissGeneration += 1;
+             dismissCommitting = false;
+-            cancelAnimations();
+-            model = { x: 0, y: 0, s: 1 };
+-            clip = { clipX: 0, clipY: 0 };
+-            restoreChrome();
+-            render();
++            catchFlight(performance.now());
++            chromeHidden = false;
++            fadeChrome(1, 1, SETTLE);
++            restoreTile();
++            setDismissActive(false);
++            settleTo(
++                { x: 0, y: 0, s: 1 },
++                { clipTo: { clipX: 0, clipY: 0 } },
++            );
+         },
+         zoomBy(factor: number) {
+             if (
+diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
+index 0369674..567bbcf 100644
+--- a/client/src/components/sidebar/Sidebar.vue
++++ b/client/src/components/sidebar/Sidebar.vue
+@@ -23,33 +23,8 @@ const isMobile = useIsMobile();
+ // Drawer gestures are scrapped: menu button, scrim tap, and
+ // Escape only. Open/close is a CSS transition (expressive
+ // default spatial spring) on transform/opacity, so no
+-// per-frame JS runs on low-end devices. measure() only sets
+-// the two endpoint variables the topbar transition needs,
+-// on mount and resize; endpoints align by construction.
+-const containerRef = useTemplateRef<HTMLElement>("containerRef");
+-const contentRef = useTemplateRef<HTMLElement>("contentRef");
+-const topbarBgRef = useTemplateRef<HTMLElement>("topbarBgRef");
+-
+-function measure() {
+-    const container = containerRef.value;
+-    if (!container) {
+-        return;
+-    }
+-    const viewportWidth = window.innerWidth || 400;
+-    const drawerWidth =
+-        contentRef.value?.clientWidth ||
+-        Math.min(306, Math.max(1, viewportWidth - 64));
+-    const topbarBgWidth = topbarBgRef.value?.clientWidth || viewportWidth;
+-    container.style.setProperty(
+-        "--topbar-open-scale",
+-        `${drawerWidth / topbarBgWidth}`,
+-    );
+-    container.style.setProperty(
+-        "--nav-closed-x",
+-        `${viewportWidth - drawerWidth}px`,
+-    );
+-}
+-
++// per-frame JS runs on low-end devices. Topbar is always
++// full width; drawer open/close never changes its geometry.
+ function setClosed(closed: boolean) {
+     store.settings.sidebarClosed = closed;
+     store.saveSettings();
+@@ -79,14 +54,11 @@ function onKeyDown(e: KeyboardEvent) {
+ }
+ 
+ onMounted(() => {
+-    measure();
+     document.addEventListener("keydown", onKeyDown);
+-    window.addEventListener("resize", measure);
+ });
+ 
+ onUnmounted(() => {
+     document.removeEventListener("keydown", onKeyDown);
+-    window.removeEventListener("resize", measure);
+ });
+ 
+ function goSearch() {
+@@ -105,7 +77,6 @@ function goFavorites() {
+ 
+ <template>
+     <header
+-        ref="containerRef"
+         class="sidebar-container"
+         :class="{
+             closed: store.settings.sidebarClosed,
+@@ -113,7 +84,7 @@ function goFavorites() {
+         }"
+     >
+         <div class="buttons">
+-            <div ref="topbarBgRef" class="topbar-bg" aria-hidden="true"></div>
++            <div class="topbar-bg" aria-hidden="true"></div>
+             <md-gb-icon-button
+                 color="tonal"
+                 size="sm"
+@@ -170,7 +141,6 @@ function goFavorites() {
+ 
+         <div
+             id="sidebar-content"
+-            ref="contentRef"
+             class="content"
+             :inert="store.settings.sidebarClosed"
+         >
+@@ -352,7 +322,7 @@ $sidebar-btn-width: 60px;
+         top: 0;
+         left: 0;
+         z-index: 2;
+-        inline-size: var(--sidebar-drawer-inline-size);
++        inline-size: 100%;
+         background-color: transparent;
+         box-shadow: none;
+         touch-action: pan-y;
+@@ -370,27 +340,13 @@ $sidebar-btn-width: 60px;
+         z-index: -1;
+         block-size: 100%;
+         // Radius sits offscreen when closed at scaleX(1)
+-        inline-size: calc(100vw + var(--md-sys-shape-corner-xl));
++        inline-size: 100%;
+         background-color: var(--container-color);
+-        border-start-end-radius: var(--md-sys-shape-corner-xl);
+-        border-end-end-radius: var(--md-sys-shape-corner-xl);
+-        transform-origin: left center;
+-        scale: var(--topbar-open-scale, 1) 1;
+ 
+-        .closed & {
+-            scale: 1 1;
+-        }
+     }
+ }
+ 
+ .nav-button-group {
+-    @media (max-width: $mobile-width) {
+-        translate: 0 0;
+-
+-        .closed & {
+-            translate: var(--nav-closed-x, 0px) 0;
+-        }
+-    }
+ 
+     md-gb-button::part(btn) {
+         --container-color: var(--md-sys-color-surface);
+diff --git a/client/src/store.ts b/client/src/store.ts
+index 0816979..012a393 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -214,6 +214,9 @@ type Store = {
+     // Tracks media urls that return a 404 response so we can avoid re-fetching them.
+     // This is a workaround for the temporary media fallback.
+     missingUrls: Set<string>;
++    // Full-res urls already decoded (pager window slots), so a
++    // slide becoming current never drops back to preview.
++    decodedUrls: Set<string>;
+ 
+     login(username: string, password: string): Promise<void>;
+     logout(): Promise<void>;
+@@ -520,6 +523,7 @@ const store = reactive<Store>({
+ 
+     fetchingAccountData: false,
+     missingUrls: new Set(),
++    decodedUrls: new Set(),
+ 
+     async login(username: string, password: string): Promise<void> {
+         let data: { error: string } | { username: string };
+-- 
+2.43.0
+
