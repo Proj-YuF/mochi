@@ -1,4 +1,4 @@
-From 92f58a43bbf78cbfc5fe92a193188b01b3518d24 Mon Sep 17 00:00:00 2001
+From df3b92df2b2b75beadacee794b2678475d8f2768 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -71,7 +71,7 @@ index 83d6406..5c18304 100644
  
      it("renders the GIF label for gif posts", async () => {
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..9fae447 100644
+index 584571a..017ee31 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,9 @@
@@ -93,7 +93,7 @@ index 584571a..9fae447 100644
  const containerRef = useTemplateRef("container");
  
 +let downAt: { x: number; y: number; t: number } | null = null;
-+let lastOpenedAt = 0;
++let lastOpenedAt = -Infinity;
 +function onPointerDown(e: PointerEvent) {
 +    downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
 +}
