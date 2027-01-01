@@ -1,4 +1,4 @@
-From ca50a3ee80f42a98094d02d5a15ab572b857c591 Mon Sep 17 00:00:00 2001
+From 820f7a34f2557c6ad06b6003355f1b36bed94d3e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -12,19 +12,21 @@ Assisted-By: OpenAI, Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
  client/src/App.vue                          | 130 +++++++++++---------
- client/src/components/FallbackImage.vue     |  28 ++++-
+ client/src/components/FallbackImage.vue     |  38 +++++-
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 101 ++++++++++++++-
  client/src/components/PostContent.vue       | 100 ++++++++++++++-
  client/src/router.test.ts                   |  17 +--
  client/src/router.ts                        |  16 ++-
+ client/src/scroll-restore.test.ts           |   8 ++
+ client/src/scroll-restore.ts                |  16 ++-
  client/src/searchable-route.ts              |   1 +
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 14 files changed, 386 insertions(+), 150 deletions(-)
+ 16 files changed, 419 insertions(+), 151 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -253,10 +255,10 @@ index 4bd2dcf..1f59bd8 100644
          outline: none;
      }
 diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
-index 6da7389..24de890 100644
+index 6da7389..4ff95c7 100644
 --- a/client/src/components/FallbackImage.vue
 +++ b/client/src/components/FallbackImage.vue
-@@ -1,9 +1,15 @@
+@@ -1,9 +1,22 @@
  <script setup lang="ts">
 -import { computed, useTemplateRef } from "vue";
 +import { computed, onMounted, ref, useTemplateRef } from "vue";
@@ -265,15 +267,22 @@ index 6da7389..24de890 100644
  
  const img = useTemplateRef("img");
 +const loaded = ref(false);
++const settled = ref(false);
 +const emit = defineEmits<{ load: [] }>();
 +function onLoad() {
 +    loaded.value = true;
 +    emit("load");
++    // Opacity transition only for the loading/crossfade phase:
++    // removed after, so tile hide/unhide for shared-element
++    // flights never transitions (flash) and costs nothing
++    setTimeout(() => {
++        settled.value = true;
++    }, 120);
 +}
  const props = defineProps<{
      media: { url: string; width: number; height: number }[];
  }>();
-@@ -28,6 +34,12 @@ function onError() {
+@@ -28,6 +41,12 @@ function onError() {
      if (current.value) store.missingUrls.add(current.value.url);
  }
  
@@ -286,11 +295,11 @@ index 6da7389..24de890 100644
  defineExpose({ img });
  </script>
  
-@@ -37,6 +49,20 @@ defineExpose({ img });
+@@ -37,6 +56,23 @@ defineExpose({ img });
          :src="current?.url ?? ''"
          :width="current?.width"
          :height="current?.height"
-+        :class="{ loaded }"
++        :class="{ loaded, settled }"
 +        @load="onLoad"
          @error="onError"
      />
@@ -303,6 +312,9 @@ index 6da7389..24de890 100644
 +        transition: opacity 100ms linear;
 +        &.loaded {
 +            opacity: 1;
++        }
++        &.settled {
++            transition: none;
 +        }
 +    }
 +}
@@ -809,6 +821,62 @@ index 8403041..93458f6 100644
 +        .catch((e) => console.error(e));
 +    return undefined;
 +});
+diff --git a/client/src/scroll-restore.test.ts b/client/src/scroll-restore.test.ts
+index 1076aaa..1e38d03 100644
+--- a/client/src/scroll-restore.test.ts
++++ b/client/src/scroll-restore.test.ts
+@@ -43,6 +43,14 @@ describe("scroll-restore", () => {
+         expect(container.scrollTop).toBe(0);
+     });
+ 
++    it("keeps grid scroll made during dismiss flight, no snap-back", () => {
++        container.scrollTop = 800;
++        const saved = captureScroll();
++        container.scrollTop = 1100;
++        restoreScroll(saved);
++        expect(container.scrollTop).toBe(1100);
++    });
++
+     it("does not scroll while the fullscreen viewer is open", () => {
+         container.scrollTop = 300;
+         store.fullscreenPostIndex = 0;
+diff --git a/client/src/scroll-restore.ts b/client/src/scroll-restore.ts
+index 485fdc4..0a68086 100644
+--- a/client/src/scroll-restore.ts
++++ b/client/src/scroll-restore.ts
+@@ -6,9 +6,12 @@ import {
+ import { router } from "./router";
+ import store from "./store";
+ 
++let capturedTop: number | null = null;
++
+ export function captureScroll(): ScrollRestorationSessionEntry {
+     const container = document.getElementById("scroll-container");
+-    return { default: { top: container?.scrollTop ?? 0 } };
++    capturedTop = container?.scrollTop ?? 0;
++    return { default: { top: capturedTop } };
+ }
+ 
+ export function restoreScroll(
+@@ -22,7 +25,18 @@ export function restoreScroll(
+ 
+     const container = document.getElementById("scroll-container");
+     if (container) {
++        // User scrolled the grid during the dismiss flight:
++        // keep their position, never snap back to the capture
++        if (
++            capturedTop !== null &&
++            container.scrollTop !== capturedTop &&
++            (saved?.default?.top ?? 0) === capturedTop
++        ) {
++            capturedTop = container.scrollTop;
++            return;
++        }
+         container.scrollTop = saved?.default?.top ?? 0;
++        capturedTop = container.scrollTop;
+     }
+ }
+ 
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
 index e364fc1..6cff5b2 100644
 --- a/client/src/searchable-route.ts

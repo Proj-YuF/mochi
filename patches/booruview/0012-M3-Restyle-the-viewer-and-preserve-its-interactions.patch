@@ -1,4 +1,4 @@
-From e6063e69eb075bd0d3a883b768b5145afe14a0c0 Mon Sep 17 00:00:00 2001
+From 8352c5cea65980e92d796b3079e66581851fdf52 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -31,7 +31,7 @@ Assisted-By: Meta
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../fullscreen-view/ContentTab.test.ts        |  169 +-
- .../components/fullscreen-view/ContentTab.vue |  636 +++-
+ .../components/fullscreen-view/ContentTab.vue |  643 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
  .../fullscreen-view/FullscreenView.vue        |  638 +++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
@@ -39,19 +39,19 @@ Assisted-By: Meta
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
- .../fullscreen-view/shared-element.test.ts    |  149 +
- .../fullscreen-view/shared-element.ts         |  558 +++
+ .../fullscreen-view/shared-element.test.ts    |  153 +
+ .../fullscreen-view/shared-element.ts         |  586 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1163 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 3013 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1260 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3096 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7344 insertions(+), 432 deletions(-)
+ 30 files changed, 7563 insertions(+), 432 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -752,7 +752,7 @@ index d98a10a..288528b 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..a54eb95 100644
+index abd188a..01dd651 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,66 @@
@@ -960,7 +960,7 @@ index abd188a..a54eb95 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,46 +198,186 @@ const previewUrls = computed(() => {
+@@ -37,46 +198,193 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -980,10 +980,17 @@ index abd188a..a54eb95 100644
 +watch(
 +    () => imgRef.value?.img ?? videoWrapRef.value ?? null,
 +    (el) => {
-+        zoomGestures?.dispose();
-+        zoomGestures = null;
 +        const track = trackRef.value;
 +        if (!el || !track) {
++            zoomGestures?.dispose();
++            zoomGestures = null;
++            return;
++        }
++        // Identity commit swaps the current img element mid-
++        // settle: adopt it, never dispose (dispose cancels the
++        // pager settle and the swipe snaps on release)
++        if (zoomGestures) {
++            zoomGestures.setElement(el);
 +            return;
 +        }
 +        zoomGestures = createZoomGestures({
@@ -1180,7 +1187,7 @@ index abd188a..a54eb95 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -85,62 +386,103 @@ onMounted(() => {
+@@ -85,62 +393,103 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1334,7 +1341,7 @@ index abd188a..a54eb95 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +491,103 @@ onUnmounted(() => {
+@@ -149,33 +498,103 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1394,9 +1401,7 @@ index abd188a..a54eb95 100644
 +}
 +
 +.pager-track {
-     position: absolute;
--    top: 0;
--    bottom: 0;
++    position: absolute;
 +    inset: 0;
 +    /* Permanent layer (Astryx): toggling will-change at offset 0
 +       demotes/re-rasters seven full-screen slides per swipe. */
@@ -1405,14 +1410,12 @@ index abd188a..a54eb95 100644
 +
 +.pager-slide:not(.pager-slide-current) {
 +    overflow: hidden;
- }
- 
--.hidden-nav-left-btn {
--    /* left button takes up 33% of the screen */
--    left: 0;
--    right: 67%;
++}
++
 +.pager-loading {
-+    position: absolute;
+     position: absolute;
+-    top: 0;
+-    bottom: 0;
 +    inset: 0;
 +    display: grid;
 +    place-items: center;
@@ -1426,6 +1429,22 @@ index abd188a..a54eb95 100644
 +        border-top-color: var(--md-sys-color-primary);
 +        animation: pager-spin 800ms linear infinite;
 +    }
++}
++
++@keyframes pager-spin {
++    to {
++        transform: rotate(360deg);
++    }
+ }
+ 
+-.hidden-nav-left-btn {
+-    /* left button takes up 33% of the screen */
+-    left: 0;
+-    right: 67%;
++.pager-slide {
++    position: absolute;
++    inset: 0;
++    will-change: transform;
  }
  
 -.hidden-nav-right-btn {
@@ -1434,18 +1453,6 @@ index abd188a..a54eb95 100644
 -    */
 -    left: 33%;
 -    right: 0;
-+@keyframes pager-spin {
-+    to {
-+        transform: rotate(360deg);
-+    }
-+}
-+
-+.pager-slide {
-+    position: absolute;
-+    inset: 0;
-+    will-change: transform;
-+}
-+
 +.fullscreen-video-box {
 +    position: absolute;
 +    inset: 0;
@@ -1659,7 +1666,7 @@ index 67b84cb..a01239d 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..7e1eb7c 100644
+index 3341518..874ba2f 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,29 +1,50 @@
@@ -2368,7 +2375,7 @@ index 3341518..7e1eb7c 100644
 +    pointer-events: auto;
 +    --container-color: color-mix(
 +        in oklab,
-+        var(--fullscreen-toolbar-surface) 88%,
++        var(--fullscreen-toolbar-surface) 70%,
 +        transparent
 +    );
 +    @supports (backdrop-filter: blur(16px)) {
@@ -3076,10 +3083,10 @@ index 0000000..fb68ecb
 +}
 diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
 new file mode 100644
-index 0000000..1d895d9
+index 0000000..1b8b257
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.test.ts
-@@ -0,0 +1,149 @@
+@@ -0,0 +1,153 @@
 +import { afterEach, describe, expect, it, vi } from "vitest";
 +import { cancelViewerEnter, viewerEnter, viewerLeave } from "./shared-element";
 +
@@ -3170,8 +3177,12 @@ index 0000000..1d895d9
 +        expect(img.style.transformOrigin).toBe("0px 0px");
 +        await new Promise((r) => setTimeout(r, 700));
 +        expect(done).toHaveBeenCalledOnce();
-+        // Cleanup restores tile and clears the flight writes
++        // Cleanup restores tile and clears the flight writes.
++        // Regression gate (settle flash): restore bypasses the
++        // tile img load-fade transition, restored next frame
 +        expect(tile.style.opacity).toBe("");
++        // Transition restored by the next frame after cleanup
++        expect(tile.style.transition).toBe("");
 +        expect(img.style.transform).toBe("");
 +        expect(img.style.clipPath).toBe("");
 +    });
@@ -3231,10 +3242,10 @@ index 0000000..1d895d9
 +});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..a97f5e9
+index 0000000..f77de34
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,558 @@
+@@ -0,0 +1,586 @@
 +import {
 +    createAnimationRegistry,
 +    type AnimationRegistry,
@@ -3302,7 +3313,12 @@ index 0000000..a97f5e9
 +        const tile = state.tile;
 +        tile.style.transition = "none";
 +        tile.style.opacity = "";
-+        requestAnimationFrame(() => { tile.style.transition = ""; });
++        requestAnimationFrame(() => {
++            // Only restore if still shown: a re-hide before this
++            // frame must keep transition none or the next unhide
++            // transitions through the load fade (flash)
++            if (tile.style.opacity === "") tile.style.transition = "";
++        });
 +    }
 +    (el as HTMLElement).style.pointerEvents = "";
 +    (el as HTMLElement).style.opacity = "";
@@ -3542,6 +3558,10 @@ index 0000000..a97f5e9
 +    from: CropModel,
 +    to: CropModel,
 +    chrome: {
++        // Chase a moving target (grid scrolled during flight):
++        // target recomputed per frame from scroll delta only,
++        // no layout reads after the initial rect
++        targetAt?: () => CropModel;
 +        scrimFrom: number;
 +        barFrom: number;
 +        scrimTo: number;
@@ -3584,7 +3604,7 @@ index 0000000..a97f5e9
 +        duration,
 +        (progress) => {
 +            const eased = ease(progress);
-+            const crop = interpolateCrop(from, to, eased);
++            const crop = interpolateCrop(from, chrome.targetAt?.() ?? to, eased);
 +            state.current = crop;
 +            if (img && fit) {
 +                img.style.transformOrigin = "0 0";
@@ -3754,11 +3774,30 @@ index 0000000..a97f5e9
 +    tile.img.style.transition = "none";
 +    tile.img.style.opacity = "0";
 +    state.destImg = img;
++    const tileStage = tileInStage(box, tile.rect);
++    const scroller = document.getElementById("scroll-container");
++    const scroll0 = {
++        left: scroller?.scrollLeft ?? 0,
++        top: scroller?.scrollTop ?? 0,
++    };
 +    runFlight(
 +        el,
 +        from,
-+        coverCrop(tileInStage(box, tile.rect), fit),
++        coverCrop(tileStage, fit),
 +        {
++            targetAt: () =>
++                coverCrop(
++                    {
++                        ...tileStage,
++                        left:
++                            tileStage.left -
++                            ((scroller?.scrollLeft ?? 0) - scroll0.left),
++                        top:
++                            tileStage.top -
++                            ((scroller?.scrollTop ?? 0) - scroll0.top),
++                    },
++                    fit,
++                ),
 +            scrimFrom: 1,
 +            barFrom: 1,
 +            scrimTo: 0,
@@ -4358,10 +4397,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..304bb0d
+index 0000000..70b8ebd
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1163 @@
+@@ -0,0 +1,1260 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5024,6 +5063,34 @@ index 0000000..304bb0d
 +        gestures.dispose();
 +        const track = document.createElement("div");
 +        viewer.append(track);
++        // Faithful WAAPI platform stub: keyframes apply over
++        // real duration (jsdom's finishes instantly, hiding
++        // settle animation from black-box position sampling)
++        track.animate = ((frames: Keyframe[], opts: KeyframeAnimationOptions) => {
++            const duration = Number(opts.duration ?? 0);
++            const start = performance.now();
++            let cancelled = false;
++            const finished = new Promise<void>((resolve, reject) => {
++                const step = () => {
++                    if (cancelled) return reject(new Error("cancelled"));
++                    const u = Math.min(1, (performance.now() - start) / duration);
++                    const idx = Math.min(
++                        frames.length - 1,
++                        Math.floor(u * frames.length),
++                    );
++                    track.style.transform = String(frames[idx].transform ?? "");
++                    if (u < 1) requestAnimationFrame(step);
++                    else resolve();
++                };
++                requestAnimationFrame(step);
++            });
++            return {
++                finished,
++                cancel() {
++                    cancelled = true;
++                },
++            } as unknown as Animation;
++        }) as typeof track.animate;
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
 +            host,
@@ -5085,6 +5152,42 @@ index 0000000..304bb0d
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +    });
++
++    it("release settle animates through intermediate positions with inertia, final exact", async () => {
++        const { track, onCommit } = withPager();
++        fire("pointerdown", 1, 340, 400);
++        for (const x of [314, 288, 262, 236, 210, 184, 158, 132, 106, 80]) {
++            fire("pointermove", 1, x, 400);
++            await sleep(30);
++        }
++        const releaseX = trackX(track);
++        const t0 = performance.now();
++        fire("pointerup", 1, 80, 400);
++        // Identity commit swaps the img element mid-settle;
++        // adopting it must not cancel the animation
++        await sleep(32);
++        const nextImg = document.createElement("img");
++        Object.defineProperty(nextImg, "naturalWidth", { value: 800 });
++        Object.defineProperty(nextImg, "naturalHeight", { value: 1000 });
++        stage.append(nextImg);
++        gestures.setElement(nextImg);
++        const samples: number[] = [];
++        while (performance.now() - t0 < 900) {
++            samples.push(gestures.getPageOffset());
++            if (Math.abs(gestures.getPageOffset() + 440) < 0.5) break;
++            await sleep(16);
++        }
++        const intermediate = samples.filter(
++            (x) => x < releaseX - 5 && x > -435,
++        );
++        // Animation frames exist between release and target,
++        // settle takes real time, final page exact
++        expect(intermediate.length).toBeGreaterThan(3);
++        expect(performance.now() - t0).toBeGreaterThan(100);
++        await until(() => Math.abs(gestures.getPageOffset() + 440) < 0.5);
++        expect(gestures.getPageOffset()).toBeCloseTo(-440, 0);
++        expect(onCommit).toHaveBeenCalledWith(1);
++    }, 30000);
 +
 +    it("dragging past the last post rubber-bands and never commits", async () => {
 +        const { track, onCommit } = withPager({ canNext: false });
@@ -5259,6 +5362,34 @@ index 0000000..304bb0d
 +        );
 +        const track = document.createElement("div");
 +        viewer.append(track);
++        // Faithful WAAPI platform stub: keyframes apply over
++        // real duration (jsdom's finishes instantly, hiding
++        // settle animation from black-box position sampling)
++        track.animate = ((frames: Keyframe[], opts: KeyframeAnimationOptions) => {
++            const duration = Number(opts.duration ?? 0);
++            const start = performance.now();
++            let cancelled = false;
++            const finished = new Promise<void>((resolve, reject) => {
++                const step = () => {
++                    if (cancelled) return reject(new Error("cancelled"));
++                    const u = Math.min(1, (performance.now() - start) / duration);
++                    const idx = Math.min(
++                        frames.length - 1,
++                        Math.floor(u * frames.length),
++                    );
++                    track.style.transform = String(frames[idx].transform ?? "");
++                    if (u < 1) requestAnimationFrame(step);
++                    else resolve();
++                };
++                requestAnimationFrame(step);
++            });
++            return {
++                finished,
++                cancel() {
++                    cancelled = true;
++                },
++            } as unknown as Animation;
++        }) as typeof track.animate;
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
 +            host,
@@ -5343,6 +5474,10 @@ index 0000000..304bb0d
 +        fire("pointerdown", 1, 200, 300);
 +        fire("pointermove", 1, 200, 460);
 +        expect(tile.style.opacity).toBe("0");
++        // Regression gate (settle flash): tile hide/unhide must
++        // bypass the img load-fade opacity transition, even if
++        // another path restored transition externally
++        expect(tile.style.transition).toBe("none");
 +        // Astryx: travel 150 after hysteresis, scale
 +        // 1 - 4.91e-6 * 150^2, centre follows finger
 +        expect(gestures.getScale()).toBeCloseTo(1 - 4.91e-6 * 150 * 150, 3);
@@ -5351,6 +5486,7 @@ index 0000000..304bb0d
 +        fire("pointerup", 1, 200, 306);
 +        await sleep(800);
 +        expect(tile.style.opacity).toBe("");
++        expect(tile.style.transition).toBe("none");
 +        expect(onDismissCommit).not.toHaveBeenCalled();
 +        tile.remove();
 +    });
@@ -5527,10 +5663,10 @@ index 0000000..304bb0d
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..0b2eb61
+index 0000000..c50757e
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3013 @@
+@@ -0,0 +1,3096 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -5681,6 +5817,9 @@ index 0000000..0b2eb61
 +export type ZoomGestures = {
 +    isActive: () => boolean;
 +    dispose: () => void;
++    // Identity commit swaps the current slide's img element;
++    // adopt it without disposing (dispose cancels the settle)
++    setElement: (el: HTMLElement) => void;
 +    reset: (commitDir?: -1 | 0 | 1, preserveInterrupt?: boolean) => void;
 +    getScale: () => number;
 +    // Spring a committed page back (navigation did not land).
@@ -5760,8 +5899,8 @@ index 0000000..0b2eb61
 +} from "./viewer-physics";
 +
 +export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
-+    const el = opts.el;
-+    const stage = el.parentElement as HTMLElement;
++    let el = opts.el;
++    let stage = el.parentElement as HTMLElement;
 +    if (!motionFlags.viewer) {
 +        // Disabled module: static viewer, no arena, no settles.
 +        // Button/keyboard navigation swaps posts instantly.
@@ -5775,6 +5914,7 @@ index 0000000..0b2eb61
 +        return {
 +            isActive: () => false,
 +            dispose: clear,
++            setElement: () => {},
 +            reset: clear,
 +            getScale: () => 1,
 +            returnPage: clear,
@@ -5904,6 +6044,17 @@ index 0000000..0b2eb61
 +
 +    function isZoomed(m: Model): boolean {
 +        return m.s > 1 + ZOOMED_EPSILON;
++    }
++
++    // Exact fit is identity within epsilon on every axis: a
++    // residual offset at s~1 is not fit (double-tap must zoom
++    // out to identity, not read fit and zoom back in)
++    function isExactFit(m: Model): boolean {
++        return (
++            Math.abs(m.s - 1) <= ZOOMED_EPSILON &&
++            Math.abs(m.x) <= 0.5 &&
++            Math.abs(m.y) <= 0.5
++        );
 +    }
 +
 +    function doubleTapScale(g: Geom): number {
@@ -6120,7 +6271,16 @@ index 0000000..0b2eb61
 +            per = new Map();
 +            written.set(el, per);
 +        }
-+        if (per.get(prop) === value) return;
++        // Verify against the live style: other paths (flight
++        // cleanup, WAAPI fill) write these properties directly,
++        // and a stale cache entry would skip a needed write
++        // (tile transition restored externally, then opacity
++        // change transitions through the load fade = flash)
++        if (
++            per.get(prop) === value &&
++            (el.style as unknown as Record<string, string>)[prop] === value
++        )
++            return;
 +        per.set(prop, value);
 +        (el.style as unknown as Record<string, string>)[prop] = value;
 +    }
@@ -6281,6 +6441,7 @@ index 0000000..0b2eb61
 +        curves: { x: Curve; y: Curve; s: Curve },
 +        onDone: () => void,
 +        clipCurves?: ClipCurves,
++        chaseScroll?: { el: HTMLElement; left: number; top: number },
 +    ) {
 +        if (!geom) {
 +            onDone();
@@ -6329,6 +6490,32 @@ index 0000000..0b2eb61
 +                        evaluateCurve(curves.s, now).value,
 +                    ),
 +                };
++                if (chaseScroll) {
++                    // Grid scrolled during flight: target chases
++                    // by scroll delta only (transform write, no
++                    // layout reads), landing on the moved tile
++                    const u = Math.min(
++                        1,
++                        (now - start) / Math.max(1, totalSec * 1000),
++                    );
++                    model = {
++                        ...model,
++                        x:
++                            model.x -
++                            (chaseScroll.el.scrollLeft - chaseScroll.left) * u,
++                        y:
++                            model.y -
++                            (chaseScroll.el.scrollTop - chaseScroll.top) * u,
++                    };
++                }
++                if (
++                    endModel.x === 0 &&
++                    endModel.y === 0 &&
++                    endModel.s === 1 &&
++                    isExactFit(model)
++                ) {
++                    model = { x: 0, y: 0, s: 1 };
++                }
 +                if (clipCurves) {
 +                    clip = {
 +                        clipX: evaluateCurve(clipCurves.x, now).value,
@@ -6349,7 +6536,17 @@ index 0000000..0b2eb61
 +                    // state from here, no completion callback.
 +                    return;
 +                }
-+                model = endModel;
++                model = chaseScroll
++                    ? {
++                          ...endModel,
++                          x:
++                              endModel.x -
++                              (chaseScroll.el.scrollLeft - chaseScroll.left),
++                          y:
++                              endModel.y -
++                              (chaseScroll.el.scrollTop - chaseScroll.top),
++                      }
++                    : endModel;
 +                if (clipCurves) {
 +                    clip = {
 +                        clipX: curveEnd(clipCurves.x),
@@ -6933,6 +7130,19 @@ index 0000000..0b2eb61
 +                requestAnimationFrame(() => restoreTile());
 +            },
 +            clipSpringCurves(endClip, DISMISS_SIZE),
++            target
++                ? (() => {
++                      const scroller =
++                          document.getElementById("scroll-container");
++                      return scroller
++                          ? {
++                                el: scroller,
++                                left: scroller.scrollLeft,
++                                top: scroller.scrollTop,
++                            }
++                          : undefined;
++                  })()
++                : undefined,
 +        );
 +    }
 +
@@ -7283,7 +7493,7 @@ index 0000000..0b2eb61
 +        // as fit and zoom back in, and zoom-out lands exact fit.
 +        const base = gesture?.caughtTarget ?? targetModel ?? model;
 +        catchFlight(now);
-+        if (isZoomed(base)) {
++        if (isZoomed(base) || !isExactFit(base)) {
 +            settleTo({ x: 0, y: 0, s: 1 });
 +            return;
 +        }
@@ -8189,6 +8399,15 @@ index 0000000..0b2eb61
 +    });
 +
 +    return {
++        setElement(next: HTMLElement) {
++            if (next === el) return;
++            el.style.transform = "";
++            el.style.clipPath = "";
++            el = next;
++            stage = el.parentElement as HTMLElement;
++            geom = measure();
++            render();
++        },
 +        dispose() {
 +            window.removeEventListener("pointermove", onMouseMoveShowChrome);
 +            arena?.dispose();
@@ -8368,7 +8587,7 @@ index 0000000..0b2eb61
 +            return dismissCommitting;
 +        },
 +        getPageOffset() {
-+            return pageOffset;
++            return currentPageOffset();
 +        },
 +        restoreChrome() {
 +            restoreChrome();
