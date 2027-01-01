@@ -1,0 +1,1651 @@
+From 5cc7ba7373f0d1a9235e2686e6a8027a013ba309 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 10:16:22 +0000
+Subject: [PATCH] Pulse skeletons, pager slots, chrome interrupt
+
+Tailwind-style pulse at 1s with top-to-bottom wave stagger,
+square skeleton tiles, skeleton-to-image crossfade, info
+skeleton on post change, post-keyed pager slots with early
+identity commit and compositor settle, interruptible chrome
+fade with velocity continuity, back button container colour.
+
+Assisted-By: Meta
+---
+ client/src/assets/_skeleton.scss              |  41 +++
+ client/src/components/FallbackImage.vue       |   2 +-
+ client/src/components/PostContainer.vue       |  63 ++--
+ client/src/components/PostContent.vue         | 106 ++++---
+ .../fullscreen-view/ContentTab.test.ts        |  70 +++--
+ .../components/fullscreen-view/ContentTab.vue | 288 ++++++++----------
+ .../fullscreen-view/FullscreenView.test.ts    |   2 +-
+ .../fullscreen-view/FullscreenView.vue        |   4 +-
+ .../fullscreen-view/InfoTab.test.ts           |  23 +-
+ .../components/fullscreen-view/InfoTab.vue    |  55 ++--
+ .../fullscreen-view/shared-element.ts         |  10 +-
+ .../fullscreen-view/zoom-gestures.ts          | 276 +++++++++++++----
+ client/src/skeleton-wave.test.ts              |  27 ++
+ client/src/skeleton-wave.ts                   |  20 ++
+ 14 files changed, 617 insertions(+), 370 deletions(-)
+ create mode 100644 client/src/assets/_skeleton.scss
+ create mode 100644 client/src/skeleton-wave.test.ts
+ create mode 100644 client/src/skeleton-wave.ts
+
+diff --git a/client/src/assets/_skeleton.scss b/client/src/assets/_skeleton.scss
+new file mode 100644
+index 0000000..37b05db
+--- /dev/null
++++ b/client/src/assets/_skeleton.scss
+@@ -0,0 +1,41 @@
++// Skeleton placeholders: surface base, on-surface pulse layer.
++// Tailwind animate-pulse timing at 2x speed (1s cycle). The
++// per-tile wave stagger arrives as --skeleton-delay (see
++// skeleton-wave.ts); opacity is the only animated property.
++.skeleton-surface {
++    position: relative;
++    background-color: var(--md-sys-color-surface);
++
++    &::after {
++        content: "";
++        position: absolute;
++        inset: 0;
++        background-color: color-mix(
++            in oklab,
++            var(--md-sys-color-on-surface) 15%,
++            transparent
++        );
++        pointer-events: none;
++
++        @media (prefers-reduced-motion: no-preference) {
++            animation: skeleton-pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
++            animation-delay: var(--skeleton-delay, 0ms);
++        }
++
++        @media (forced-colors: active) {
++            forced-color-adjust: none;
++            background-color: GrayText;
++            animation: none;
++        }
++    }
++}
++
++@keyframes skeleton-pulse {
++    0%,
++    100% {
++        opacity: 1;
++    }
++    50% {
++        opacity: 0.5;
++    }
++}
+diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
+index 528266e..24de890 100644
+--- a/client/src/components/FallbackImage.vue
++++ b/client/src/components/FallbackImage.vue
+@@ -59,7 +59,7 @@ defineExpose({ img });
+ img {
+     @media (prefers-reduced-motion: no-preference) {
+         opacity: 0;
+-        transition: opacity 50ms linear;
++        transition: opacity 100ms linear;
+         &.loaded {
+             opacity: 1;
+         }
+diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
+index 9da30cb..eb1b2cf 100644
+--- a/client/src/components/PostContainer.vue
++++ b/client/src/components/PostContainer.vue
+@@ -9,6 +9,7 @@ import {
+ } from "vue";
+ import store from "@/store";
+ import PostContent from "./PostContent.vue";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ type CroppedPost = {
+     post: Post;
+@@ -143,19 +144,22 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+ // the same columns and gaps as the post grid, so the layout does
+ // not shift when posts arrive. Aspect ratios cycle per tile and
+ // offset per column, like the masonry heights they stand in for.
+-// Global pulse phase, shared with per-item tiles
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
+ const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
+ const showSkeleton = computed(() => loading && posts.length === 0);
+-const skeletonColumns = computed<string[][]>(() => {
++const skeletonColumns = computed(() => {
+     const count = columnDimensions.value?.count ?? 1;
+-    return Array.from({ length: count }, (_, col) =>
+-        Array.from(
+-            { length: 4 },
+-            (_, row) =>
+-                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length],
+-        ),
+-    );
++    const colWidth = columnDimensions.value?.width ?? 180;
++    return Array.from({ length: count }, (_, col) => {
++        let offsetTop = 0;
++        return Array.from({ length: 4 }, (_, row) => {
++            const ratio =
++                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length];
++            const [w, h] = ratio.split(" / ").map(Number);
++            const tile = { ratio, offsetTop };
++            offsetTop += (colWidth * h) / w + postGap;
++            return tile;
++        });
++    });
+ });
+ 
+ const obs = new ResizeObserver(onResize);
+@@ -203,10 +207,13 @@ onUnmounted(() => {
+             :key="colIndex"
+         >
+             <div
+-                class="skeleton-tile"
+-                v-for="(ratio, rowIndex) in col"
++                class="skeleton-tile skeleton-surface"
++                v-for="(tile, rowIndex) in col"
+                 :key="rowIndex"
+-                :style="{ aspectRatio: ratio, animationDelay: pulseDelay }"
++                :style="{
++                    aspectRatio: tile.ratio,
++                    '--skeleton-delay': skeletonDelay(tile.offsetTop),
++                }"
+             ></div>
+         </div>
+     </div>
+@@ -227,6 +234,7 @@ onUnmounted(() => {
+ </template>
+ 
+ <style lang="scss" scoped>
++@import "@/assets/skeleton";
+ .loading-status {
+     position: absolute;
+     width: 1px;
+@@ -237,33 +245,8 @@ onUnmounted(() => {
+ }
+ 
+ .skeleton-tile {
+-    border-radius: var(--md-sys-shape-corner-sm);
+-    background-color: color-mix(
+-        in oklab,
+-        var(--md-sys-color-on-surface) 8%,
+-        var(--md-sys-color-surface)
+-    );
+-
+-    // Opacity pulse, globally synced; reduced motion flat
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: skeleton-pulse 1.2s ease-in-out infinite;
+-    }
+-
+-    @media (forced-colors: active) {
+-        forced-color-adjust: none;
+-        background-color: GrayText;
+-        background-image: none;
+-    }
+-}
+-
+-@keyframes skeleton-pulse {
+-    0%,
+-    100% {
+-        opacity: 0.55;
+-    }
+-    50% {
+-        opacity: 1;
+-    }
++    // Square like the grid tiles it stands in for
++    border-radius: 0;
+ }
+ 
+ .post-container {
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 070e82f..340972c 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -1,9 +1,18 @@
+ <script setup lang="ts">
+-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
+ import { openingSample } from "@/opening-sample";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
+     defineProps<{
+@@ -50,11 +59,25 @@ const media = computed(() => [
+ 
+ const showImage = ref(false);
+ const imageLoaded = ref(false);
+-// Global pulse phase: negative delay from the shared clock
+-// modulo the 1.2s cycle, so every tile sweeps in sync even
+-// when its image arrives on a different frame
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
++// Skeleton stays through the 100ms crossfade, then leaves the
++// DOM so transparent images never show it underneath
++const skeletonGone = ref(false);
++let skeletonTimer: ReturnType<typeof setTimeout> | null = null;
++function onImageLoad() {
++    imageLoaded.value = true;
++    skeletonTimer = setTimeout(() => {
++        skeletonGone.value = true;
++    }, 120);
++}
++// Wave stagger from vertical position, set on layout only
++const waveDelay = ref("0ms");
+ const containerRef = useTemplateRef("container");
++function measureWave() {
++    if (containerRef.value) {
++        waveDelay.value = skeletonDelay(containerRef.value.offsetTop);
++    }
++}
++onMounted(measureWave);
+ 
+ let downAt: { x: number; y: number; t: number } | null = null;
+ let lastOpenedAt = -Infinity;
+@@ -138,12 +161,21 @@ watch(
+ 
+         showImage.value = false;
+         imageLoaded.value = false;
++        skeletonGone.value = false;
++        if (skeletonTimer) {
++            clearTimeout(skeletonTimer);
++            skeletonTimer = null;
++        }
++        measureWave();
+         scrollObserver.observe(containerRef.value!);
+     },
+ );
+ 
+ onUnmounted(() => {
+     scrollObserver.disconnect();
++    if (skeletonTimer) {
++        clearTimeout(skeletonTimer);
++    }
+ });
+ </script>
+ 
+@@ -156,18 +188,24 @@ onUnmounted(() => {
+         :style="{
+             maxHeight: maxHeight + 'px',
+             height: renderHeight + 'px',
+-            animationDelay: pulseDelay,
++            '--skeleton-delay': waveDelay,
+         }"
+         @click="openPost"
+         @pointerdown="onPointerDown"
+         @pointerup="onPointerUp"
+         ref="container"
+     >
++        <span
++            v-if="!skeletonGone"
++            class="tile-skeleton skeleton-surface"
++            :class="{ fading: imageLoaded }"
++            aria-hidden="true"
++        ></span>
+         <FallbackImage
+             v-if="showImage"
+             class="content"
+             :media="media"
+-            @load="imageLoaded = true"
++            @load="onImageLoad"
+         />
+ 
+         <span class="icons" v-if="favorited || isGif">
+@@ -193,27 +231,13 @@ onUnmounted(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/skeleton";
+ 
+ .post {
+     display: block;
+     width: 100%;
+     padding: 0;
+     border: 0;
+-    background-color: color-mix(
+-        in oklab,
+-        var(--md-sys-color-on-surface) 8%,
+-        var(--md-sys-color-surface)
+-    );
+-    // Per-item loading pulse behind the image, synced
+-    // globally; removed entirely once loaded
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: post-pulse 1.2s ease-in-out infinite;
+-    }
+-    &.loaded {
+-        animation: none;
+-        background-image: none;
+-        background-color: transparent;
+-    }
+     break-inside: avoid;
+     font-size: 0;
+     position: relative;
+@@ -224,6 +248,24 @@ onUnmounted(() => {
+     width: 100%;
+     height: 100%;
+     object-fit: cover;
++    position: relative;
++}
++
++// Crossfade: image fades in (FallbackImage, 100ms) while the
++// skeleton fades out over the same 100ms, then unmounts
++.tile-skeleton {
++    position: absolute;
++    inset: 0;
++    opacity: 1;
++    transition: opacity 100ms linear;
++
++    &.fading {
++        opacity: 0;
++    }
++
++    @media (prefers-reduced-motion: reduce) {
++        transition: none;
++    }
+ }
+ 
+ .icons {
+@@ -274,23 +316,3 @@ onUnmounted(() => {
+     opacity: 0.6;
+ }
+ </style>
+-
+-<style lang="scss" scoped>
+-@keyframes post-pulse {
+-    0%,
+-    100% {
+-        background-color: color-mix(
+-            in oklab,
+-            var(--md-sys-color-on-surface) 8%,
+-            var(--md-sys-color-surface)
+-        );
+-    }
+-    50% {
+-        background-color: color-mix(
+-            in oklab,
+-            var(--md-sys-color-on-surface) 18%,
+-            var(--md-sys-color-surface)
+-        );
+-    }
+-}
+-</style>
+diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
+index 19e56f1..e69b113 100644
+--- a/client/src/components/fullscreen-view/ContentTab.test.ts
++++ b/client/src/components/fullscreen-view/ContentTab.test.ts
+@@ -243,46 +243,52 @@ describe("ContentTab", () => {
+         expect(w.emitted("dismiss")).toBeUndefined();
+     });
+ 
+-    it("freezes neighbor identity during a pager gesture and settle", async () => {
+-        const w = mountContentTab(makePost(2), {
+-            prevPost: makePost(1, "https://example.com/prev.jpg", {
+-                lowres_url_optimized: "https://example.com/prev.webp",
+-            }),
+-            nextPost: makePost(3, "https://example.com/next.jpg", {
+-                lowres_url_optimized: "https://example.com/next.webp",
++    it("keys slides by post id across identity commit", async () => {
++        const posts = [1, 2, 3, 4].map((id) =>
++            makePost(id, `https://example.com/${id}.jpg`, {
++                lowres_url_optimized: `https://example.com/${id}.webp`,
+             }),
++        );
++        const w = mountContentTab(posts[1], {
++            prevPost: posts[0],
++            nextPost: posts[2],
++            windowPosts: [
++                null,
++                null,
++                posts[0],
++                posts[1],
++                posts[2],
++                posts[3],
++                null,
++            ],
+             canPrev: true,
+             canNext: true,
+         });
+         await w.vm.$nextTick();
+-        const img = w.find("img.fullscreen-content").element;
+-        const fire = (type: string, x: number) =>
+-            img.dispatchEvent(
+-                new PointerEvent(type, {
+-                    pointerId: 1,
+-                    pointerType: "touch",
+-                    clientX: x,
+-                    clientY: 400,
+-                    bubbles: true,
+-                }),
+-            );
+-        fire("pointerdown", 300);
+-        fire("pointermove", 270);
+-        // Neighbors change under the gesture: the slides must not.
++        const slide3 = w.find('[data-post-id="3"]').element;
++        expect(slide3.classList.contains("pager-slide-next")).toBe(true);
++
++        // Identity commits early: post 3 becomes current and its
++        // DOM node moves with it, no source rotation
+         await w.setProps({
+-            nextPost: makePost(9, "https://example.com/other.jpg", {
+-                lowres_url_optimized: "https://example.com/other.webp",
+-            }),
++            post: posts[2],
++            prevPost: posts[1],
++            nextPost: posts[3],
++            windowPosts: [
++                null,
++                posts[0],
++                posts[1],
++                posts[2],
++                posts[3],
++                null,
++                null,
++            ],
+         });
+-        expect(w.find(".pager-slide-next img").attributes("src")).toContain(
+-            "next.webp",
+-        );
+-        fire("pointerup", 270);
+-        // Settle finishes, freeze releases, identity commits.
+-        await new Promise((r) => setTimeout(r, 900));
+         await w.vm.$nextTick();
+-        expect(w.find(".pager-slide-next img").attributes("src")).toContain(
+-            "other.webp",
++        const slide3After = w.find('[data-post-id="3"]').element;
++        expect(slide3After).toBe(slide3);
++        expect(slide3After.classList.contains("pager-slide-current")).toBe(
++            true,
+         );
+     });
+ });
+diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
+index 7da8614..88ad9fa 100644
+--- a/client/src/components/fullscreen-view/ContentTab.vue
++++ b/client/src/components/fullscreen-view/ContentTab.vue
+@@ -24,8 +24,15 @@ import {
+ import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
+ 
+ const gestureHost = inject(gestureHostKey)!;
+-const imgRef = useTemplateRef("imgRef");
+-const videoWrapRef = useTemplateRef("videoWrapRef");
++// Function ref: the current slide lives inside the slot v-for
++const imgRef = ref<{ img: HTMLImageElement | null } | null>(null);
++function setImgRef(el: unknown) {
++    imgRef.value = el as { img: HTMLImageElement | null } | null;
++}
++const videoWrapRef = ref<HTMLElement | null>(null);
++function setVideoWrapRef(el: unknown) {
++    videoWrapRef.value = el as HTMLElement | null;
++}
+ const trackRef = useTemplateRef("trackRef");
+ const {
+     post,
+@@ -92,34 +99,34 @@ function neighborData(getPost: () => Post | null) {
+ }
+ const prevNeighbor = neighborData(() => prevPost);
+ const nextNeighbor = neighborData(() => nextPost);
+-// Recycling window slots +-2/+-3: decoded ahead offscreen so
+-// rapid swipes never wait for the 3-slide pool to rotate.
+-const slotM3 = neighborData(() => windowPosts[0] ?? null);
+-const slotM2 = neighborData(() => windowPosts[1] ?? null);
+-const slotP2 = neighborData(() => windowPosts[5] ?? null);
+-const slotP3 = neighborData(() => windowPosts[6] ?? null);
+-const extraSlots = computed(() => [
+-    { offset: -3, data: slotM3.value },
+-    { offset: -2, data: slotM2.value },
+-    { offset: 2, data: slotP2.value },
+-    { offset: 3, data: slotP3.value },
+-]);
+-
+-// Neighbor identity freezes for the whole pager gesture/settle
+-// and commits only when the post swap lands (or the settle
+-// springs back): a commit re-rendering the slides mid-settle is
+-// the duplicated/cropped neighbor in John's video. Source swaps
+-// defer with it (holdSource below).
+-const frozenNeighbors = ref<{
+-    prev: ReturnType<typeof neighborData>["value"];
+-    next: ReturnType<typeof neighborData>["value"];
+-} | null>(null);
+-const displayedPrev = computed(() =>
+-    frozenNeighbors.value ? frozenNeighbors.value.prev : prevNeighbor.value,
++// Astryx-faithful slots: one window of slides keyed by post id
++// at absolute offsets -3..+3. Identity commits early (two
++// frames into the settle); Vue moves each post's DOM node to
++// its new offset instead of rotating sources through fixed
++// slots, so no visible slide ever changes identity.
++const slotOffsets = [-3, -2, -1, 0, 1, 2, 3];
++const slotData = slotOffsets.map((offset, i) =>
++    neighborData(
++        () =>
++            windowPosts[i] ??
++            (offset === -1
++                ? prevPost
++                : offset === 1
++                  ? nextPost
++                  : offset === 0
++                    ? post
++                    : null),
++    ),
+ );
+-const displayedNext = computed(() =>
+-    frozenNeighbors.value ? frozenNeighbors.value.next : nextNeighbor.value,
++const slots = computed(() =>
++    slotOffsets.map((offset, i) => ({
++        offset,
++        data: slotData[i].value,
++        key: slotData[i].value?.post.id ?? `empty${offset}`,
++    })),
+ );
++const displayedPrev = prevNeighbor;
++const displayedNext = nextNeighbor;
+ const activeKinds = new Set<string>();
+ const motionActive = ref(false);
+ function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
+@@ -129,15 +136,6 @@ function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
+         activeKinds.delete(kind);
+     }
+     motionActive.value = activeKinds.size > 0;
+-    if (kind === "page" && active && !frozenNeighbors.value) {
+-        frozenNeighbors.value = {
+-            prev: prevNeighbor.value,
+-            next: nextNeighbor.value,
+-        };
+-    }
+-    if (kind === "page" && !active && !commitPending) {
+-        frozenNeighbors.value = null;
+-    }
+ }
+ 
+ // A gesture commit settles the track onto the neighbor slide,
+@@ -153,8 +151,6 @@ watch(
+         zoomGestures?.reset(commitPending ? commitDir : 0, interruptedDismiss);
+         if (commitPending) {
+             commitPending = false;
+-            // Identity commits in the same frame the track reset
+-            frozenNeighbors.value = null;
+             return;
+         }
+         if (interruptedDismiss) {
+@@ -323,7 +319,8 @@ watch(
+                         viewer?.querySelector<HTMLElement>(".screen-cover") ??
+                         null,
+                     bar:
+-                        viewer?.querySelector<HTMLElement>(".viewer-chrome") ?? null,
++                        viewer?.querySelector<HTMLElement>(".viewer-chrome") ??
++                        null,
+                 };
+             },
+         });
+@@ -350,9 +347,7 @@ function onOpenPost(e: Event) {
+               }
+             : null,
+     );
+-    const viewer = contentTab.value?.closest<HTMLElement>(
+-        ".fullscreen-viewer",
+-    );
++    const viewer = contentTab.value?.closest<HTMLElement>(".fullscreen-viewer");
+     if (viewer) {
+         viewer.style.pointerEvents = "";
+         viewer.classList.remove("viewer-dismissing");
+@@ -363,9 +358,7 @@ function onOpenPost(e: Event) {
+     }
+ }
+ onMounted(() => window.addEventListener("mochi-open-post", onOpenPost));
+-onUnmounted(() =>
+-    window.removeEventListener("mochi-open-post", onOpenPost),
+-);
++onUnmounted(() => window.removeEventListener("mochi-open-post", onOpenPost));
+ 
+ watch(
+     () => post.id,
+@@ -373,12 +366,11 @@ watch(
+         // Opening another post during a dismiss flight
+         // supersedes it; restore input for the new post
+         zoomGestures?.cancelDismissFlight();
+-        const viewer = contentTab.value?.closest<HTMLElement>(
+-            ".fullscreen-viewer",
+-        );
++        const viewer =
++            contentTab.value?.closest<HTMLElement>(".fullscreen-viewer");
+         if (viewer) {
+             viewer.style.pointerEvents = "";
+-        viewer.classList.remove("viewer-dismissing");
++            viewer.classList.remove("viewer-dismissing");
+         }
+         const el = imgRef.value?.img ?? videoWrapRef.value;
+         if (el) {
+@@ -407,121 +399,87 @@ onUnmounted(() => {
+ 
+         <div ref="trackRef" class="pager-track">
+             <div
+-                v-for="slot in extraSlots"
+-                :key="slot.offset"
+-                class="pager-slide pager-slide-extra"
++                v-for="slot in slots"
++                :key="slot.key"
++                class="pager-slide"
++                :class="{
++                    'pager-slide-current': slot.offset === 0,
++                    'pager-slide-prev': slot.offset === -1,
++                    'pager-slide-next': slot.offset === 1,
++                    'pager-slide-empty': !slot.data,
++                }"
++                :data-post-id="slot.data?.post.id"
+                 :style="{
+                     transform: `translateX(calc(${slot.offset * 100}% + ${slot.offset * 40}px))`,
+                 }"
+-                aria-hidden="true"
+-                inert
+-            >
+-                <img
+-                    v-if="slot.data?.isVideo && slot.data.poster"
+-                    class="pager-neighbor-media"
+-                    :src="slot.data.poster"
+-                    alt=""
+-                    decoding="async"
+-                />
+-                <ProgressiveImage
+-                    v-else-if="slot.data && !slot.data.isVideo"
+-                    class="pager-neighbor-media"
+-                    :media="slot.data.media"
+-                    :previewUrls="slot.data.previewUrls"
+-                    alt=""
+-                />
+-            </div>
+-            <div
+-                class="pager-slide pager-slide-prev"
+-                :class="{ 'pager-slide-empty': !displayedPrev }"
+-                aria-hidden="true"
+-                inert
++                :aria-hidden="slot.offset !== 0"
++                :inert="slot.offset !== 0"
+             >
+-                <div
+-                    v-if="!displayedPrev && canPrev"
+-                    class="pager-loading"
+-                    aria-hidden="true"
+-                ></div>
+-                <img
+-                    v-else-if="displayedPrev?.isVideo && displayedPrev.poster"
+-                    class="pager-neighbor-media"
+-                    :src="displayedPrev.poster"
+-                    alt=""
+-                />
+-                <ProgressiveImage
+-                    v-else-if="displayedPrev && !displayedPrev.isVideo"
+-                    class="pager-neighbor-media"
+-                    :media="displayedPrev.media"
+-                    :previewUrls="displayedPrev.previewUrls"
+-                    :hold-source="!!frozenNeighbors"
+-                    alt=""
+-                />
+-            </div>
+-
+-            <div class="pager-slide pager-slide-current">
+-                <div
+-                    v-if="isVideo"
+-                    ref="videoWrapRef"
+-                    class="fullscreen-video-box"
+-                >
+-                    <FallbackVideo
+-                        class="fullscreen-content"
+-                        :media="media"
+-                        :posterUrls="[post.lowres_url_optimized]"
+-                        :autoplay="store.settings.autoplayVideo"
+-                        :muted="store.settings.muteVideo"
+-                        :key="`video-${post.id}`"
+-                        controls
+-                        loop
++                <template v-if="slot.offset === 0">
++                    <div
++                        v-if="isVideo"
++                        :ref="setVideoWrapRef"
++                        class="fullscreen-video-box"
++                    >
++                        <FallbackVideo
++                            class="fullscreen-content"
++                            :media="media"
++                            :posterUrls="[post.lowres_url_optimized]"
++                            :autoplay="store.settings.autoplayVideo"
++                            :muted="store.settings.muteVideo"
++                            :key="`video-${post.id}`"
++                            controls
++                            loop
++                        />
++                    </div>
++                    <div v-else class="fullscreen-image-box">
++                        <ProgressiveImage
++                            :ref="setImgRef"
++                            class="fullscreen-content"
++                            :media="media"
++                            :previewUrls="previewUrls"
++                            :openingSample="
++                                openingSample?.id === post.id
++                                    ? openingSample.url
++                                    : undefined
++                            "
++                            :holdSample="
++                                openingSample?.id === post.id &&
++                                openingSample.held
++                            "
++                            :hold-source="motionActive"
++                            :width="content.width"
++                            :height="content.height"
++                            :alt="imageAlt"
++                        />
++                    </div>
++                </template>
++                <template v-else>
++                    <div
++                        v-if="
++                            !slot.data &&
++                            ((slot.offset === -1 && canPrev) ||
++                                (slot.offset === 1 && canNext))
++                        "
++                        class="pager-loading"
++                        aria-hidden="true"
++                    ></div>
++                    <img
++                        v-else-if="slot.data?.isVideo && slot.data.poster"
++                        class="pager-neighbor-media"
++                        :src="slot.data.poster"
++                        alt=""
++                        decoding="async"
+                     />
+-                </div>
+-                <div v-else class="fullscreen-image-box">
+                     <ProgressiveImage
+-                        ref="imgRef"
+-                        class="fullscreen-content"
+-                        :media="media"
+-                        :previewUrls="previewUrls"
+-                        :openingSample="
+-                            openingSample?.id === post.id
+-                                ? openingSample.url
+-                                : undefined
+-                        "
+-                        :holdSample="
+-                            openingSample?.id === post.id && openingSample.held
+-                        "
++                        v-else-if="slot.data && !slot.data.isVideo"
++                        class="pager-neighbor-media"
++                        :media="slot.data.media"
++                        :previewUrls="slot.data.previewUrls"
+                         :hold-source="motionActive"
+-                        :width="content.width"
+-                        :height="content.height"
+-                        :alt="imageAlt"
++                        alt=""
+                     />
+-                </div>
+-            </div>
+-
+-            <div
+-                class="pager-slide pager-slide-next"
+-                :class="{ 'pager-slide-empty': !displayedNext }"
+-                aria-hidden="true"
+-                inert
+-            >
+-                <div
+-                    v-if="!displayedNext && canNext"
+-                    class="pager-loading"
+-                    aria-hidden="true"
+-                ></div>
+-                <img
+-                    v-else-if="displayedNext?.isVideo && displayedNext.poster"
+-                    class="pager-neighbor-media"
+-                    :src="displayedNext.poster"
+-                    alt=""
+-                />
+-                <ProgressiveImage
+-                    v-else-if="displayedNext && !displayedNext.isVideo"
+-                    class="pager-neighbor-media"
+-                    :media="displayedNext.media"
+-                    :previewUrls="displayedNext.previewUrls"
+-                    :hold-source="!!frozenNeighbors"
+-                    alt=""
+-                />
++                </template>
+             </div>
+         </div>
+     </div>
+@@ -586,11 +544,12 @@ img.fullscreen-content {
+ .pager-track {
+     position: absolute;
+     inset: 0;
++    /* Permanent layer (Astryx): toggling will-change at offset 0
++       demotes/re-rasters seven full-screen slides per swipe. */
++    will-change: transform;
+ }
+ 
+-.pager-slide-prev,
+-.pager-slide-next,
+-.pager-slide-extra {
++.pager-slide:not(.pager-slide-current) {
+     overflow: hidden;
+ }
+ 
+@@ -620,14 +579,7 @@ img.fullscreen-content {
+ .pager-slide {
+     position: absolute;
+     inset: 0;
+-}
+-
+-.pager-slide-prev {
+-    transform: translateX(calc(-100% - 40px));
+-}
+-
+-.pager-slide-next {
+-    transform: translateX(calc(100% + 40px));
++    will-change: transform;
+ }
+ 
+ .fullscreen-video-box {
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 92cc359..a01239d 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -150,7 +150,7 @@ describe("FullscreenView", () => {
+         const wrapper = mountView(0);
+         expect(store.tagsForPost).not.toHaveBeenCalled();
+         const back = wrapper.find('md-gb-icon-button[title="back"]');
+-        expect((back.element as unknown as { color: string }).color).toBe("tonal");
++        expect(back.attributes("color")).toBeUndefined();
+         // Phone tap focus: focusin without :focus-visible.
+         const btn = wrapper.find('button[title="view tags"]');
+         btn.element.dispatchEvent(
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 805cf55..1f7d116 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -515,7 +515,6 @@ onUnmounted(() => {
+             >
+                 <md-gb-icon-button
+                     class="chrome-btn chrome-back"
+-                    color="tonal"
+                     type="button"
+                     @click="close()"
+                     title="back"
+@@ -705,10 +704,9 @@ onUnmounted(() => {
+     /* Container colour on the tonal button itself (not a host
+        background), so container, ripple and bounds coincide.
+        Host keeps only the blur + circular clip. */
+-    /* 50% surface-container, on-surface-variant icon */
+     --container-color: color-mix(
+         in oklab,
+-        var(--md-sys-color-surface-container) 50%,
++        var(--md-sys-color-surface) 70%,
+         transparent
+     );
+     --icon-color: var(--md-sys-color-on-surface-variant);
+diff --git a/client/src/components/fullscreen-view/InfoTab.test.ts b/client/src/components/fullscreen-view/InfoTab.test.ts
+index c83603e..08663ad 100644
+--- a/client/src/components/fullscreen-view/InfoTab.test.ts
++++ b/client/src/components/fullscreen-view/InfoTab.test.ts
+@@ -43,7 +43,11 @@ describe("InfoTab", () => {
+     });
+ 
+     it("skeleton mirrors tag sections and chip groups", () => {
+-        globalThis.fetch = vi.fn().mockResolvedValue(okJson({ results: [] })) as unknown as typeof globalThis.fetch;
++        globalThis.fetch = vi
++            .fn()
++            .mockResolvedValue(
++                okJson({ results: [] }),
++            ) as unknown as typeof globalThis.fetch;
+         const w = mountInfoTab(makePost({ id: 1, tags: ["dog"] }));
+         expect(w.findAll(".skeleton-heading")).toHaveLength(5);
+         expect(w.findAll(".info-skeleton .tag-group")).toHaveLength(5);
+@@ -82,6 +86,23 @@ describe("InfoTab", () => {
+         expect(searchCache.cachedTags.get("dog")).toEqual(dog);
+     });
+ 
++    it("returns to skeleton on post change, never stale tags", async () => {
++        globalThis.fetch = vi
++            .fn()
++            .mockResolvedValue(
++                okJson({ results: [makeTag("dog")] }),
++            ) as unknown as typeof globalThis.fetch;
++
++        const w = mountInfoTab(makePost({ id: 1, tags: ["dog"] }));
++        await vi.advanceTimersByTimeAsync(TAG_FETCH_DEBOUNCE_MS);
++        expect(w.find(".info-skeleton").exists()).toBe(false);
++
++        await w.setProps({ post: makePost({ id: 2, tags: ["cat"] }) });
++        // Before the new fetch lands the skeleton is back
++        expect(w.find(".info-skeleton").exists()).toBe(true);
++        expect(w.find(".tag-list-stub").exists()).toBe(false);
++    });
++
+     it("refetches when the post changes", async () => {
+         const fetchMock = vi
+             .fn()
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index 750851d..15e78e9 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -4,6 +4,7 @@ import { useDownloadURL } from "@/composable";
+ import store from "@/store";
+ import TagList from "../TagList.vue";
+ import ViewSourceButton from "./ViewSourceButton.vue";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ const tags = ref<Tag[]>([]);
+ const loading = ref(true);
+@@ -18,27 +19,44 @@ const downloadUrl = useDownloadURL(() => post);
+ // list replaces the skeleton with minimal layout shift.
+ // Mirror TagList exactly: section headings (h3, 1rem margins)
+ // then .tag-group rows of 32px corner-sm chips, 0.3rem gap.
+-const pulseDelay = `${-(performance.now() % 1200)}ms`;
+ const skeletonSections = [
+     { heading: 52, chips: [96, 120] },
+     { heading: 84, chips: [88, 132, 72] },
+     { heading: 88, chips: [116] },
+-    { heading: 40, chips: [72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92, 108, 60, 124] },
++    {
++        heading: 40,
++        chips: [
++            72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92,
++            108, 60, 124,
++        ],
++    },
+     { heading: 72, chips: [104, 80, 128] },
+ ];
+ 
++let loadToken = 0;
+ watch(
+-    () => post.tags,
++    () => post.id,
+     () => {
+-        loading.value = tags.value.length === 0;
++        // Post change: back to skeleton at once, never stale
++        // tags from the previous post while the new ones load
++        const token = ++loadToken;
++        tags.value = [];
++        loading.value = true;
+         store
+             .tagsForPost(post)
+             .then((val) => {
++                if (token !== loadToken) {
++                    return;
++                }
+                 tags.value = val;
+                 loading.value = false;
+             })
+             // loadTags logs the lookup failure
+-            .catch(() => {});
++            .catch(() => {
++                if (token === loadToken) {
++                    loading.value = false;
++                }
++            });
+     },
+     { immediate: true },
+ );
+@@ -103,13 +121,24 @@ const styledTags = computed(() =>
+         </div>
+         <div v-if="loading" class="info-skeleton" aria-hidden="true">
+             <template v-for="(section, s) in skeletonSections" :key="s">
+-                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px`, animationDelay: pulseDelay }"></h3>
++                <h3
++                    class="skeleton-heading skeleton-surface"
++                    :style="{
++                        inlineSize: `${section.heading}px`,
++                        '--skeleton-delay': skeletonDelay(s * 160),
++                    }"
++                ></h3>
+                 <div class="tag-group">
+                     <div
+                         v-for="(w, n) in section.chips"
+                         :key="n"
+-                        class="skeleton-chip"
+-                        :style="{ inlineSize: `${w}px`, animationDelay: pulseDelay }"
++                        class="skeleton-chip skeleton-surface"
++                        :style="{
++                            inlineSize: `${w}px`,
++                            '--skeleton-delay': skeletonDelay(
++                                s * 160 + Math.floor(n / 3) * 37,
++                            ),
++                        }"
+                     ></div>
+                 </div>
+             </template>
+@@ -122,6 +151,7 @@ const styledTags = computed(() =>
+ @import "@/assets/breakpoints";
+ @import "@/assets/buttons";
+ @import "@/assets/mixin";
++@import "@/assets/skeleton";
+ 
+ .tag-list {
+     max-width: 800px;
+@@ -149,22 +179,13 @@ const styledTags = computed(() =>
+     gap: 0.3rem;
+ }
+ .skeleton-heading {
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: info-pulse 1.2s ease-in-out infinite;
+-    }
+     block-size: 1.2em;
+     border-radius: var(--md-sys-shape-corner-sm);
+-    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface));
+ }
+ .skeleton-chip {
+     block-size: 32px;
+     border-radius: var(--md-sys-shape-corner-sm);
+     outline: 1px solid var(--md-sys-color-outline-variant);
+     outline-offset: -1px;
+-    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
+-    @media (prefers-reduced-motion: no-preference) {
+-        animation: info-pulse 1.2s ease-in-out infinite;
+-    }
+ }
+-@keyframes info-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
+ </style>
+diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
+index 3d641f9..d33b2e4 100644
+--- a/client/src/components/fullscreen-view/shared-element.ts
++++ b/client/src/components/fullscreen-view/shared-element.ts
+@@ -59,7 +59,13 @@ function cleanupFlip(el: Element, leaving = false) {
+     }
+     state.registry.dispose();
+     if (state.tile) {
+-        state.tile.style.opacity = "";
++        // Tile img carries a 100ms load fade transition; restoring
++        // opacity through it dips for a frame after settle (blink).
++        // Swap instantly, restore transition next frame.
++        const tile = state.tile;
++        tile.style.transition = "none";
++        tile.style.opacity = "";
++        requestAnimationFrame(() => { tile.style.transition = ""; });
+     }
+     (el as HTMLElement).style.pointerEvents = "";
+     (el as HTMLElement).style.opacity = "";
+@@ -430,6 +436,7 @@ export function viewerEnter(el: Element, done: () => void) {
+         return;
+     }
+     state.tile = tile.img;
++    tile.img.style.transition = "none";
+     tile.img.style.opacity = "0";
+     state.destImg = img;
+     runFlight(
+@@ -485,6 +492,7 @@ export function viewerLeave(el: Element, done: () => void) {
+         return;
+     }
+     state.tile = tile.img;
++    tile.img.style.transition = "none";
+     tile.img.style.opacity = "0";
+     state.destImg = img;
+     runFlight(
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
+index 9f8b27a..61e4744 100644
+--- a/client/src/components/fullscreen-view/zoom-gestures.ts
++++ b/client/src/components/fullscreen-view/zoom-gestures.ts
+@@ -95,13 +95,16 @@ export type ZoomGesturesOptions = {
+     // included). Wheel/double-click still wait for enter to settle.
+     isEntering?: () => boolean;
+     // Grab during enter: returns the caught model, if any
+-    onGrab?: () => {
+-        x: number;
+-        y: number;
+-        s: number;
+-        clipX?: number;
+-        clipY?: number;
+-    } | null | undefined;
++    onGrab?: () =>
++        | {
++              x: number;
++              y: number;
++              s: number;
++              clipX?: number;
++              clipY?: number;
++          }
++        | null
++        | undefined;
+     // Stationary mouse tap on the background (arena recognizer)
+     onBackgroundTap?: () => void;
+     isBackgroundTarget?: (target: Element) => boolean;
+@@ -157,12 +160,14 @@ export type ZoomGestures = {
+     restoreChrome: () => void;
+     // Opening another post supersedes a dismiss flight: cancel
+     // it cleanly, no commit callback for the old post
+-    cancelDismissFlight: (originTile?: {
+-        left: number;
+-        top: number;
+-        width: number;
+-        height: number;
+-    } | null) => void;
++    cancelDismissFlight: (
++        originTile?: {
++            left: number;
++            top: number;
++            width: number;
++            height: number;
++        } | null,
++    ) => void;
+     zoomBy: (factor: number) => void;
+     resetZoom: () => void;
+     panBy: (dx: number, dy: number) => void;
+@@ -557,12 +562,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     // Every other function updates state and calls render().
+ 
+     type ChromeState =
+-        | "rest"
+-        | "drag"
+-        | "fading-rest"
+-        | "fading-gone"
+-        | "gone"
+-        | "hidden";
++        "rest" | "drag" | "fading-rest" | "fading-gone" | "gone" | "hidden";
+     // Null opacity means the rest state (CSS owns the value)
+     let chromeOpacity: { scrim: number | null; bar: number | null } = {
+         scrim: null,
+@@ -571,18 +571,38 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     // Persistent chrome visibility: only tap (and fine-pointer
+     // mouse move) changes it; zoom/pan/pager/dismiss never do.
+     let chromeHidden = false;
++    // Fade velocity for interruptible tap toggle (ReFra): a tap
++    // mid-fade reverses from current opacity AND velocity.
++    let chromeVelocity = { scrim: 0, bar: 0 };
+     let chromeState: ChromeState = "rest";
+     let tileHidden = false;
+ 
+-    function render() {
++    function render(trackOnly = false) {
++        if (trackOnly) {
++            const t = opts.page?.track;
++            if (t) {
++                t.style.willChange = "transform";
++                t.style.transform =
++                    pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
++            }
++            return;
++        }
+         if (geom) {
+             const g = geom;
+             el.style.transform = `translate(${g.fitX + model.x - g.fitX * model.s}px, ${g.fitY + model.y - g.fitY * model.s}px) scale(${model.s})`;
+-            el.style.clipPath = clipPathFor(clip, g.fitX, g.fitY, g.fitW, g.fitH, g.stageW, g.stageH);
++            el.style.clipPath = clipPathFor(
++                clip,
++                g.fitX,
++                g.fitY,
++                g.fitW,
++                g.fitH,
++                g.stageW,
++                g.stageH,
++            );
+         }
+         const track = opts.page?.track;
+         if (track) {
+-            track.style.willChange = pageOffset === 0 ? "" : "transform";
++            track.style.willChange = "transform";
+             track.style.transform =
+                 pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
+         }
+@@ -595,8 +615,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             // chromeHidden is the persistent source of truth:
+             // no gesture/render path may resurrect the bar by
+             // clearing opacity to the CSS rest value.
+-            const barOpacity =
+-                chromeOpacity.bar ?? (chromeHidden ? 0 : null);
++            const barOpacity = chromeOpacity.bar ?? (chromeHidden ? 0 : null);
+             // Children, never the ancestor: ancestor opacity
+             // creates a backdrop root and backdrop blur on the
+             // toolbar/back button disappears mid-fade. Blur is
+@@ -615,6 +634,9 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             chrome.bar.inert = !enabled;
+         }
+         if (heldTile) {
++            // No load-fade transition on tile hide/unhide: it
++            // dips opacity for a frame after dismissal settles.
++            heldTile.style.transition = "none";
+             heldTile.style.opacity = tileHidden ? "0" : "";
+         }
+     }
+@@ -669,9 +691,9 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             x: evaluateCurve(curves.x, now).value,
+             y: evaluateCurve(curves.y, now).value,
+             s: Math.max(
+-                    DISMISS_SCALE_FLOOR,
+-                    evaluateCurve(curves.s, now).value,
+-                ),
++                DISMISS_SCALE_FLOOR,
++                evaluateCurve(curves.s, now).value,
++            ),
+         };
+         if (clipCurves) {
+             clip = {
+@@ -734,9 +756,9 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                     x: evaluateCurve(curves.x, now).value,
+                     y: evaluateCurve(curves.y, now).value,
+                     s: Math.max(
+-                    DISMISS_SCALE_FLOOR,
+-                    evaluateCurve(curves.s, now).value,
+-                ),
++                        DISMISS_SCALE_FLOOR,
++                        evaluateCurve(curves.s, now).value,
++                    ),
+                 };
+                 if (clipCurves) {
+                     clip = {
+@@ -1088,7 +1110,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         if (!preserveHidden) {
+             chromeHidden = false;
+         }
+-        if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++        if (tapToggleTimer) {
++            clearTimeout(tapToggleTimer);
++            tapToggleTimer = null;
++        }
+         dismissGeneration += 1;
+         dismissCommitting = false;
+         registry.cancel("chrome");
+@@ -1096,6 +1121,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         dismissChromeStart = null;
+         chromeState = "rest";
+         chromeOpacity = { scrim: null, bar: null };
++        chromeVelocity = { scrim: 0, bar: 0 };
+         render();
+         dismissChrome = null;
+         restoreTile();
+@@ -1138,10 +1164,17 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             scrim: readOpacity("scrim", chrome.scrim, toScrim),
+             bar: readOpacity("bar", chrome.bar, toBar),
+         };
++        const vel = { ...chromeVelocity };
+         const durationMs =
+             Math.max(
+-                springSettleTime(from.scrim, 0, toScrim, spring.k, 0.001),
+-                springSettleTime(from.bar, 0, toBar, spring.k, 0.001),
++                springSettleTime(
++                    from.scrim,
++                    vel.scrim,
++                    toScrim,
++                    spring.k,
++                    0.001,
++                ),
++                springSettleTime(from.bar, vel.bar, toBar, spring.k, 0.001),
+             ) * 1000;
+         const fadeStart = performance.now();
+         // Apply interactivity change synchronously at fade start
+@@ -1152,8 +1185,30 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             (_progress, now) => {
+                 const t = Math.max(0, (now - fadeStart) / 1000);
+                 chromeOpacity = {
+-                    scrim: springValueAt(from.scrim, 0, toScrim, spring.k, t),
+-                    bar: springValueAt(from.bar, 0, toBar, spring.k, t),
++                    scrim: springValueAt(
++                        from.scrim,
++                        vel.scrim,
++                        toScrim,
++                        spring.k,
++                        t,
++                    ),
++                    bar: springValueAt(from.bar, vel.bar, toBar, spring.k, t),
++                };
++                chromeVelocity = {
++                    scrim: springVelocityAt(
++                        from.scrim,
++                        vel.scrim,
++                        toScrim,
++                        spring.k,
++                        t,
++                    ),
++                    bar: springVelocityAt(
++                        from.bar,
++                        vel.bar,
++                        toBar,
++                        spring.k,
++                        t,
++                    ),
+                 };
+                 render();
+             },
+@@ -1194,6 +1249,16 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         }
+     }
+     function scheduleTapToggle() {
++        // Mid-fade tap reverses immediately (interruptible);
++        // the 280ms wait only disambiguates double-tap at rest.
++        if (chromeState === "fading-rest" || chromeState === "fading-gone") {
++            if (tapToggleTimer) {
++                clearTimeout(tapToggleTimer);
++                tapToggleTimer = null;
++            }
++            toggleChrome();
++            return;
++        }
+         if (tapToggleTimer) clearTimeout(tapToggleTimer);
+         tapToggleTimer = setTimeout(() => {
+             tapToggleTimer = null;
+@@ -1334,7 +1399,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+ 
+     let pageOffset = 0;
+     let pageCurve: (PagingCurve & { t0: number }) | null = null;
++    let pageAnim: Animation | null = null;
++    let pageSettleGen = 0;
+     let pageCommitFired = false;
++    let lastCommitDir: -1 | 0 | 1 = 0;
+     let pendingReturnPage = false;
+     let pageActive = false;
+ 
+@@ -1351,14 +1419,26 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+ 
+     function renderPage(offset: number) {
+         pageOffset = offset;
+-        render();
++        // Pager frames write track transform only (Astryx
++        // SnapPaging): rewriting image clip-path + chrome
++        // children per frame is paint work that janks fast swipes.
++        render(true);
+     }
+ 
+     function cancelPageAnim() {
++        pageSettleGen += 1;
++        pageAnim?.cancel();
++        pageAnim = null;
+         registry.cancel("page");
+         pageCurve = null;
+     }
+ 
++    function currentPageOffset(): number {
++        return pageCurve
++            ? pageCurve.at(performance.now() - pageCurve.t0)
++            : pageOffset;
++    }
++
+     // Catch a settling track at its shown offset; a caught commit
+     // settle never fires its commit, and the freeze holds until
+     // the catch re-judges and settles.
+@@ -1391,14 +1471,36 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         const base =
+             vel === 0 && Math.abs(pageOffset - target) >= pageStride() - 1
+                 ? solveAnimatedPageScroll(pageOffset, target)
+-                : solvePaging(
+-                      pageOffset,
+-                      pagingSettleVelocity(vel),
+-                      target,
+-                  );
++                : solvePaging(pageOffset, pagingSettleVelocity(vel), target);
+         const curve = { ...base, t0: performance.now() };
+         pageCurve = curve;
+         const total = curve.durationMs;
++        const track = opts.page?.track;
++        if (track && typeof track.animate === "function") {
++            // Compositor settle (Astryx): the curve is baked
++            // into WAAPI keyframes; no per-frame JS writes.
++            // Catch/reset read the shown offset from the curve.
++            const gen = pageSettleGen;
++            const frames = Array.from({ length: 25 }, (_, i) => ({
++                transform: `translateX(${curve.at((total * i) / 24)}px)`,
++            }));
++            pageAnim = track.animate(frames, {
++                duration: total,
++                easing: "linear",
++                fill: "forwards",
++            });
++            pageAnim.finished
++                .then(() => {
++                    if (gen !== pageSettleGen || pageCurve !== curve) {
++                        return;
++                    }
++                    pageAnim?.cancel();
++                    pageAnim = null;
++                    finish();
++                })
++                .catch(() => {});
++            return;
++        }
+         registry.run(
+             "page",
+             Number.isFinite(total) ? total : 0,
+@@ -1444,10 +1546,36 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         // Across a page boundary the slide is empty: hold partway
+         // with the loading slide showing instead of settling blank
+         const target = (dir < 0 ? stride : -stride) * (hasNeighbor ? 1 : 0.55);
+-        settlePage(target, vel, () => {
++        let fired = false;
++        const fire = () => {
++            if (fired) {
++                return;
++            }
++            fired = true;
++            // Early commit already reported this page; a catch
++            // and re-judge in the same direction must not
++            // navigate twice. reset() clears this on identity
++            // landing, so the next swipe commits normally.
++            if (pageCommitFired && lastCommitDir === dir) {
++                return;
++            }
+             pageCommitFired = true;
++            lastCommitDir = dir;
+             opts.page?.onCommit(dir);
+-        });
++        };
++        settlePage(target, vel, fire);
++        // Early identity commit (Astryx): report the page two
++        // frames after the settle starts, once it is running on
++        // the compositor, not when it rests. A catch before then
++        // cancels the generation and the report never fires.
++        const gen = pageSettleGen;
++        requestAnimationFrame(() =>
++            requestAnimationFrame(() => {
++                if (gen === pageSettleGen && pageCurve) {
++                    fire();
++                }
++            }),
++        );
+     }
+ 
+     // A caught settle re-judges on release/idle: nearest of
+@@ -1469,6 +1597,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             settlePage(0, vel, () => {
+                 if (pageCommitFired) {
+                     pageCommitFired = false;
++                    lastCommitDir = 0;
+                     opts.page?.onCommitCancel?.();
+                 }
+             });
+@@ -1492,6 +1621,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             settlePage(0, ended ? vel : 0, () => {
+                 if (pageCommitFired) {
+                     pageCommitFired = false;
++                    lastCommitDir = 0;
+                     opts.page?.onCommitCancel?.();
+                 }
+             });
+@@ -1739,7 +1869,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         geom = measure();
+         if (caughtModel) {
+             model = { x: caughtModel.x, y: caughtModel.y, s: caughtModel.s };
+-            clip = { clipX: caughtModel.clipX ?? 0, clipY: caughtModel.clipY ?? 0 };
++            clip = {
++                clipX: caughtModel.clipX ?? 0,
++                clipY: caughtModel.clipY ?? 0,
++            };
+             beginPromotion();
+             render();
+         }
+@@ -1972,9 +2105,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                         // hasGive only governs drag overscroll,
+                         // gating momentum on it dead-stopped
+                         // pans released inside the bounds.
+-                        coast(
+-                            panTracker.scrollVelocity(eventTime(ae.event)),
+-                        );
++                        coast(panTracker.scrollVelocity(eventTime(ae.event)));
+                     },
+                     onCancel: () => {
+                         // Preempted by pinch: mode already moved on,
+@@ -2009,7 +2140,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                             !opts.isBusy()
+                         ) {
+                             lastTapUp = null;
+-                            if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++                            if (tapToggleTimer) {
++                                clearTimeout(tapToggleTimer);
++                                tapToggleTimer = null;
++                            }
+                             toggleZoomAt(stagePoint(e), e.pointerType, now);
+                         } else if (gesture.caught) {
+                             lastTapUp = {
+@@ -2284,7 +2418,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     }
+ 
+     function onDblClick(e: MouseEvent) {
+-        if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++        if (tapToggleTimer) {
++            clearTimeout(tapToggleTimer);
++            tapToggleTimer = null;
++        }
+         if (performance.now() - lastToggleAt < 400) {
+             return;
+         }
+@@ -2415,8 +2552,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         if (
+             !chromeHidden ||
+             e.pointerType !== "mouse" ||
+-            !window.matchMedia("(hover: hover) and (pointer: fine)")
+-                .matches
++            !window.matchMedia("(hover: hover) and (pointer: fine)").matches
+         ) {
+             return;
+         }
+@@ -2429,10 +2565,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+ 
+     return {
+         dispose() {
+-            window.removeEventListener(
+-                "pointermove",
+-                onMouseMoveShowChrome,
+-            );
++            window.removeEventListener("pointermove", onMouseMoveShowChrome);
+             arena?.dispose();
+             arena = null;
+             pointers.clear();
+@@ -2497,13 +2630,11 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             // identity back.
+             const compensated =
+                 commitDir !== 0 && pageCommitFired
+-                    ? pageOffset + commitDir * pageStride()
++                    ? currentPageOffset() + commitDir * pageStride()
+                     : 0;
+             if (compensated !== 0) {
+                 const curveVel = pageCurve
+-                    ? pageCurve.velocityAt(
+-                          performance.now() - pageCurve.t0,
+-                      )
++                    ? pageCurve.velocityAt(performance.now() - pageCurve.t0)
+                     : 0;
+                 cancelPageAnim();
+                 renderPage(compensated);
+@@ -2511,19 +2642,36 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                     gesture.pageBase += commitDir * pageStride();
+                 }
+                 pageCommitFired = false;
++                lastCommitDir = 0;
+                 if (pointers.size === 0) {
+-                    const backDir = (commitDir * -1) as -1 | 1;
+-                    settlePage(commitDir * pageStride(), curveVel, () => {
+-                        pageCommitFired = true;
+-                        opts.page?.onCommit(backDir);
+-                    });
++                    // Rebase the settle into the new identity's
++                    // coordinates: the old target is 0 now. Only
++                    // a reversal past the release rule settles
++                    // back onto the old post and commits back.
++                    const dir = pageDirectionForRelease(
++                        compensated,
++                        curveVel,
++                        pageStride(),
++                        opts.page?.canPrev() ?? false,
++                        opts.page?.canNext() ?? false,
++                    );
++                    if (dir !== 0 && dir === -commitDir) {
++                        settlePage(commitDir * pageStride(), curveVel, () => {
++                            pageCommitFired = true;
++                            opts.page?.onCommit(dir);
++                        });
++                    } else {
++                        settlePage(0, curveVel);
++                    }
+                 }
+             } else if (!inFlight) {
+                 cancelPageAnim();
+                 renderPage(0);
+                 pageCommitFired = false;
++                lastCommitDir = 0;
+             } else {
+                 pageCommitFired = false;
++                lastCommitDir = 0;
+             }
+             // Post change (pager commit) must not resurrect
+             // chrome the user hid.
+diff --git a/client/src/skeleton-wave.test.ts b/client/src/skeleton-wave.test.ts
+new file mode 100644
+index 0000000..8a5db0a
+--- /dev/null
++++ b/client/src/skeleton-wave.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { skeletonDelay } from "./skeleton-wave";
++
++describe("skeletonDelay", () => {
++    it("is a negative delay within one pulse cycle", () => {
++        const delay = Number.parseFloat(skeletonDelay(0, 1234));
++        expect(delay).toBeLessThanOrEqual(0);
++        expect(delay).toBeGreaterThan(-1000);
++    });
++
++    it("staggers lower tiles behind the wavefront", () => {
++        // Same clock: a tile 500px down is 300ms behind the top
++        const top = Number.parseFloat(skeletonDelay(0, 5000));
++        const lower = Number.parseFloat(skeletonDelay(500, 5000));
++        expect((-lower % 1000) - (-top % 1000)).toBe(700); // 300ms behind, modulo cycle
++    });
++
++    it("joins the same wave regardless of mount frame", () => {
++        // Mounting 250ms later at the same position advances the
++        // phase by exactly the elapsed time
++        const early = Number.parseFloat(skeletonDelay(200, 1000));
++        const late = Number.parseFloat(skeletonDelay(200, 1250));
++        expect(
++            ((((-late % 1000) - (-early % 1000)) % 1000) + 1000) % 1000,
++        ).toBe(250);
++    });
++});
+diff --git a/client/src/skeleton-wave.ts b/client/src/skeleton-wave.ts
+new file mode 100644
+index 0000000..ec50ffe
+--- /dev/null
++++ b/client/src/skeleton-wave.ts
+@@ -0,0 +1,20 @@
++// Skeleton pulse wave: Tailwind animate-pulse at 2x speed
++// (1s cycle, opacity 1 -> .5 -> 1), staggered top to bottom.
++// The delay is a negative offset against the shared clock, so
++// tiles mounting on different frames join the same wave; the
++// vertical position sets how far behind the wavefront a tile
++// sits. Recompute on layout/resize only, never per frame.
++export const SKELETON_PULSE_MS = 1000;
++// Wavefront speed: 0.6ms of phase per px of vertical travel
++const PHASE_PER_PX = 0.6;
++
++export function skeletonDelay(
++    offsetTopPx: number,
++    now: number = performance.now(),
++): string {
++    const phase =
++        (((now - offsetTopPx * PHASE_PER_PX) % SKELETON_PULSE_MS) +
++            SKELETON_PULSE_MS) %
++        SKELETON_PULSE_MS;
++    return `${-phase}ms`;
++}
+-- 
+2.43.0
+

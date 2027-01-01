@@ -1,10 +1,10 @@
-From 5a7951aece6ae4e05376aa4e49fc4b0d0d060064 Mon Sep 17 00:00:00 2001
+From 610a4beba17f05d9fca74076fa38230a0306c3e4 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
 
-Material Color Utilities ships always and schemes generate in
-the browser for presets and freeform hues alike. Generated
+Material Color Utilities loads lazily on first theme panel
+use and schemes generate in the browser for presets and freeform hues alike. Generated
 vars cache in localStorage for pre-paint, with the custom
 vars cache kept separate so preset selection cannot overwrite
 the freeform colour, and paper soft stays in the base CSS.
@@ -31,29 +31,29 @@ cancel, stale regeneration, and custom style gradients.
 Assisted-By: Meta
 ---
  client/index.html                             |   9 +-
- client/pnpm-lock.yaml                         | 266 ++++++++++-----
+ client/pnpm-lock.yaml                         | 266 +++++++++-----
  client/src/assets/_md-button.scss             |   5 +-
  client/src/assets/_md-theme.scss              |   4 -
- .../sidebar/footer/ThemeSettings.test.ts      |  57 ++++
- .../sidebar/footer/ThemeSettings.vue          |  36 +-
+ .../sidebar/footer/ThemeSettings.test.ts      |  57 +++
+ .../sidebar/footer/ThemeSettings.vue          |  83 +++--
  client/src/main.ts                            |   3 -
  client/src/theme/prepaint-entry.ts            |   3 +
- client/src/theme/prepaint.ts                  |  59 ++++
+ client/src/theme/prepaint.ts                  |  59 +++
  client/src/theme/presets.ts                   |  32 +-
  client/src/theme/schemes.ts                   |  24 +-
  client/src/theme/selection.ts                 |  29 ++
  client/src/theme/semantic-colors.ts           |   6 +-
- client/src/theme/storage.ts                   |  42 +++
- client/src/theme/store.test.ts                | 252 ++++++++++++++
- client/src/theme/store.ts                     | 314 ++++++++++++++----
- client/tools/generate-css.ts                  | 137 ++------
+ client/src/theme/storage.ts                   |  44 +++
+ client/src/theme/store.test.ts                | 252 +++++++++++++
+ client/src/theme/store.ts                     | 347 ++++++++++++++----
+ client/tools/generate-css.ts                  | 137 ++-----
  client/tools/prepaint-plugin.test.ts          |  27 ++
  client/tools/prepaint-plugin.ts               | 108 ++++++
  client/tools/theme-css-plugin.ts              |  15 +-
  client/tsconfig.node.json                     |   2 +
  client/vite.config.ts                         |   4 +-
  client/vitest.config.ts                       |   4 +-
- 23 files changed, 1103 insertions(+), 335 deletions(-)
+ 23 files changed, 1180 insertions(+), 340 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
  create mode 100644 client/src/theme/prepaint-entry.ts
  create mode 100644 client/src/theme/prepaint.ts
@@ -773,10 +773,10 @@ index 0000000..f57c2f5
 +    });
 +});
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index 8a8ccdf..5e02c8f 100644
+index 8a8ccdf..46366de 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -17,13 +17,13 @@ import {
+@@ -17,13 +17,14 @@ import {
  } from "@/theme/presets";
  import {
      applyCustomVars,
@@ -787,13 +787,14 @@ index 8a8ccdf..5e02c8f 100644
      loadCustomVars,
      loadFreeformHue,
 +    loadGeneratedVars,
++    loadSchemes,
      loadSelection,
 -    saveCustomVars,
 +    restoreThemeSnapshot,
      saveFreeformHue,
      selectCustom,
      selectSeed,
-@@ -31,6 +31,7 @@ import {
+@@ -31,6 +32,7 @@ import {
      selectTheme,
      type ThemeMode,
      type ThemeSelection,
@@ -801,7 +802,49 @@ index 8a8ccdf..5e02c8f 100644
  } from "@/theme/store";
  
  // The theme UI is new UI, so its controls are the real material-web
-@@ -208,8 +209,9 @@ async function onPresetClick(preset: Preset) {
+@@ -42,7 +44,6 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
+ import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import "@/material-web/labs/gb/components/slider/md-gb-slider";
+-import * as schemes from "@/theme/schemes";
+ 
+ // The slice of the md-dialog element API this component uses.
+ interface MdDialogElement extends HTMLElement {
+@@ -84,6 +85,14 @@ const FALLBACK_PREVIEW: [string, string, string, string] = [
+     "var(--md-sys-color-primary)",
+ ];
+ 
++// MCU-backed scheme generation loads on first panel use only
++type Schemes = typeof import("@/theme/schemes");
++let schemes: Schemes | null = null;
++async function ensureSchemes(): Promise<Schemes> {
++    schemes ??= await loadSchemes();
++    return schemes;
++}
++
+ const selection = ref<ThemeSelection>(loadSelection());
+ const freeformHue = ref<number | null>(loadFreeformHue());
+ const previews = ref<Record<string, [string, string, string, string]>>({});
+@@ -106,6 +115,7 @@ const showCustomOption = computed(
+ );
+ 
+ async function refreshPreviews() {
++    const schemes = await ensureSchemes();
+     const style = selection.value.style;
+     const dark = effectiveDark.value;
+ 
+@@ -151,7 +161,9 @@ async function refreshPreviews() {
+ 
+ function onSystemDarkChange(e: MediaQueryListEvent) {
+     systemDark.value = e.matches;
+-    void refreshPreviews();
++    if (schemes !== null) {
++        void refreshPreviews();
++    }
+ }
+ 
+ // Preset circles.
+@@ -208,8 +220,9 @@ async function onPresetClick(preset: Preset) {
          }
          return;
      }
@@ -812,7 +855,15 @@ index 8a8ccdf..5e02c8f 100644
      await centreSelectedSeedOption();
  }
  
-@@ -231,12 +233,12 @@ async function onCustomClick() {
+@@ -222,6 +235,7 @@ async function onCustomClick() {
+     if (cached !== null) {
+         selectCustom(cached);
+     } else if (freeformHue.value !== null) {
++        const schemes = await ensureSchemes();
+         selectCustom(
+             schemes.customVarsForHue(
+                 freeformHue.value,
+@@ -231,12 +245,12 @@ async function onCustomClick() {
          );
      }
      selection.value = loadSelection();
@@ -828,7 +879,7 @@ index 8a8ccdf..5e02c8f 100644
  // scrolls only far enough to bring the selected option fully into
  // view. On fine pointers the row is a wrapping grid instead (see
  // _md-theme.scss), with nothing to scroll, and none of this runs.
-@@ -330,6 +332,7 @@ const styleDialogTitle = computed(
+@@ -330,6 +344,7 @@ const styleDialogTitle = computed(
  );
  
  function openStyleDialog() {
@@ -836,7 +887,7 @@ index 8a8ccdf..5e02c8f 100644
      focusedStyle.value = undefined;
      void styleDialog.value?.show();
  }
-@@ -385,15 +388,13 @@ const hue = ref(180);
+@@ -385,15 +400,14 @@ const hue = ref(180);
  const spectrum = ref<string[]>([]);
  const rtl = ref(false);
  
@@ -847,6 +898,7 @@ index 8a8ccdf..5e02c8f 100644
 +let snapshot: ThemeSnapshot | null = null;
  
  async function openFreeform() {
++    const schemes = await ensureSchemes();
      snapshot = {
          selection: loadSelection(),
          customVars: loadCustomVars(),
@@ -854,7 +906,16 @@ index 8a8ccdf..5e02c8f 100644
      };
  
      spectrum.value = schemes.hueSpectrumStops();
-@@ -427,6 +428,9 @@ function applyPreview() {
+@@ -419,7 +433,7 @@ async function openFreeform() {
+ }
+ 
+ function applyPreview() {
+-    void Promise.resolve(schemes).then((schemes) => {
++    void ensureSchemes().then((schemes) => {
+         applyCustomVars(
+             schemes.customVarsForHue(
+                 hue.value,
+@@ -427,6 +441,9 @@ function applyPreview() {
                  effectiveDark.value,
              ),
          );
@@ -864,7 +925,15 @@ index 8a8ccdf..5e02c8f 100644
      });
  }
  
-@@ -459,12 +463,7 @@ async function onConfirmFreeform() {
+@@ -436,6 +453,7 @@ function onHueInput(e: Event) {
+ }
+ 
+ async function onConfirmFreeform() {
++    const schemes = await ensureSchemes();
+     const vars = schemes.customVarsForHue(
+         hue.value,
+         selection.value.style,
+@@ -459,12 +477,7 @@ async function onConfirmFreeform() {
  // itself).
  function restoreFreeformSnapshot() {
      if (snapshot !== null) {
@@ -878,7 +947,31 @@ index 8a8ccdf..5e02c8f 100644
          snapshot = null;
      }
  }
-@@ -502,8 +501,7 @@ onMounted(() => {
+@@ -496,23 +509,45 @@ const gradientImage = computed(() => {
+     return `linear-gradient(to right, ${parts.join(", ")})`;
+ });
+ 
+-onMounted(() => {
++const themeRoot = useTemplateRef<HTMLElement>("themeRoot");
++let panelObserver: IntersectionObserver | null = null;
++function onFirstPanelUse() {
++    panelObserver?.disconnect();
++    panelObserver = null;
+     void refreshPreviews();
++}
++
++onMounted(() => {
++    // First panel interaction loads MCU: visibility (panel
++    // opened) or pointer/focus inside it, whichever is first
++    if (themeRoot.value && typeof IntersectionObserver !== "undefined") {
++        panelObserver = new IntersectionObserver((entries) => {
++            if (entries.some((e) => e.isIntersecting)) {
++                onFirstPanelUse();
++            }
++        });
++        panelObserver.observe(themeRoot.value);
++    }
+ 
      darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
      darkQuery?.addEventListener("change", onSystemDarkChange);
  
@@ -888,6 +981,22 @@ index 8a8ccdf..5e02c8f 100644
  });
  
  onUnmounted(() => {
+     darkQuery?.removeEventListener("change", onSystemDarkChange);
++    panelObserver?.disconnect();
+ });
+ </script>
+ 
+ <template>
+-    <div class="theme-settings">
++    <div
++        class="theme-settings"
++        ref="themeRoot"
++        @pointerdown="onFirstPanelUse"
++        @focusin="onFirstPanelUse"
++    >
+         <div class="theme-header">
+             <span class="theme-header-title">Select a color</span>
+             <md-gb-icon-button
 diff --git a/client/src/main.ts b/client/src/main.ts
 index 7e17456..fe144da 100644
 --- a/client/src/main.ts
@@ -1127,10 +1236,10 @@ index 3253d99..f2cd2e0 100644
      { type: "artist", source: "#7b1414" },
 diff --git a/client/src/theme/storage.ts b/client/src/theme/storage.ts
 new file mode 100644
-index 0000000..e7f9c05
+index 0000000..b45f21a
 --- /dev/null
 +++ b/client/src/theme/storage.ts
-@@ -0,0 +1,42 @@
+@@ -0,0 +1,44 @@
 +// localStorage keys for the theme state, shared by the theme store
 +// and the pre-paint entry so the two cannot drift apart
 +
@@ -1142,6 +1251,8 @@ index 0000000..e7f9c05
 +// selection cannot overwrite the freeform colour
 +export const GENERATED_VARS_STORAGE_KEY = "mochi.generatedVars";
 +export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++// Viewer dark vars cache, so startup needs no MCU regeneration
++export const VIEWER_DARK_VARS_STORAGE_KEY = "mochi.viewerDarkVars";
 +
 +// Parses a cached vars record, rejecting anything that is not a
 +// plain object of string values
@@ -1432,10 +1543,10 @@ index 0000000..ea2e931
 +    });
 +});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..111b851 100644
+index b5528f1..665fa32 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
-@@ -1,35 +1,35 @@
+@@ -1,35 +1,44 @@
  import {
 +    ALL_PRESETS,
 +    CUSTOM_SEED,
@@ -1444,7 +1555,6 @@ index b5528f1..111b851 100644
      isSingleStyleSeed,
      type ThemeStyle,
  } from "./presets";
-+import { customVarsForHue, presetVars, seedHue } from "./schemes";
 +import {
 +    CUSTOM_VARS_STORAGE_KEY,
 +    FREEFORM_HUE_STORAGE_KEY,
@@ -1453,9 +1563,19 @@ index b5528f1..111b851 100644
 +    SEED_STORAGE_KEY,
 +    STYLE_STORAGE_KEY,
 +    THEME_STORAGE_KEY,
++    VIEWER_DARK_VARS_STORAGE_KEY,
 +} from "./storage";
 +
 +export { CUSTOM_SEED };
++
++// Material Color Utilities loads lazily: scheme generation is
++// only needed when the theme panel is first used or the cached
++// vars are missing, so it stays out of the startup bundle
++let schemesPromise: Promise<typeof import("./schemes")> | null = null;
++export function loadSchemes(): Promise<typeof import("./schemes")> {
++    schemesPromise ??= import("./schemes");
++    return schemesPromise;
++}
  
 -// Owns the theme state: which seed/style/mode is selected, persisted to
 -// local storage, and how that selection is reflected on <html> through
@@ -1491,7 +1611,7 @@ index b5528f1..111b851 100644
  export interface ThemeSelection {
      seed: string;
      style: ThemeStyle;
-@@ -70,15 +70,15 @@ export function applySelection(
+@@ -70,15 +79,15 @@ export function applySelection(
  }
  
  export function loadCustomVars(): Record<string, string> | null {
@@ -1516,7 +1636,7 @@ index b5528f1..111b851 100644
  }
  
  export function applyCustomVars(
-@@ -90,6 +90,71 @@ export function applyCustomVars(
+@@ -90,6 +99,85 @@ export function applyCustomVars(
      }
  }
  
@@ -1562,33 +1682,47 @@ index b5528f1..111b851 100644
 +    style.textContent = rule;
 +}
 +
-+function darkVarsForSelection(
++async function darkVarsForSelection(
 +    selection: ThemeSelection,
-+): Record<string, string> | null {
++): Promise<Record<string, string> | null> {
++    const schemes = await loadSchemes();
 +    if (selection.seed === CUSTOM_SEED) {
 +        const hue = loadFreeformHue();
 +        return hue === null
 +            ? null
-+            : customVarsForHue(hue, selection.style, true);
++            : schemes.customVarsForHue(hue, selection.style, true);
 +    }
 +    const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
-+    return preset ? presetVars(preset, selection.style, true) : null;
++    return preset ? schemes.presetVars(preset, selection.style, true) : null;
 +}
 +
 +function refreshViewerDarkVars(
 +    selection: ThemeSelection,
 +    root: HTMLElement,
 +): void {
-+    const dark = darkVarsForSelection(selection);
-+    if (dark) {
-+        applyViewerDarkVars(dark, root);
++    // Cached dark vars apply synchronously; regeneration (and
++    // the MCU load behind it) only happens on a cache miss or
++    // a selection change through regenerateVars
++    const cached = loadThemeVars(VIEWER_DARK_VARS_STORAGE_KEY);
++    if (cached !== null) {
++        applyViewerDarkVars(cached, root);
++        return;
 +    }
++    void darkVarsForSelection(selection).then((dark) => {
++        if (dark) {
++            localStorage.setItem(
++                VIEWER_DARK_VARS_STORAGE_KEY,
++                JSON.stringify(dark),
++            );
++            applyViewerDarkVars(dark, root);
++        }
++    });
 +}
 +
  export function saveCustomVars(vars: Record<string, string>): void {
      localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
  }
-@@ -110,12 +175,7 @@ export function saveFreeformHue(hue: number): void {
+@@ -110,12 +198,7 @@ export function saveFreeformHue(hue: number): void {
      localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
  }
  
@@ -1602,7 +1736,7 @@ index b5528f1..111b851 100644
      const names: string[] = [];
      for (let i = 0; i < root.style.length; i++) {
          const name = root.style.item(i);
-@@ -129,20 +189,79 @@ export function clearCustomVars(
+@@ -129,20 +212,87 @@ export function clearCustomVars(
      for (const name of names) {
          root.style.removeProperty(name);
      }
@@ -1626,6 +1760,7 @@ index b5528f1..111b851 100644
 +    selection: ThemeSelection,
 +    root: HTMLElement,
 +): Promise<void> {
++    const schemes = await loadSchemes();
 +    let vars: Record<string, string> | null = null;
 +    if (selection.seed === CUSTOM_SEED) {
 +        let hue = loadFreeformHue();
@@ -1633,12 +1768,12 @@ index b5528f1..111b851 100644
 +            // Custom vars cached before the hue was stored separately
 +            const primary = loadCustomVars()?.["--md-sys-color-primary"];
 +            if (primary !== undefined) {
-+                hue = Math.round(seedHue(primary));
++                hue = Math.round(schemes.seedHue(primary));
 +                saveFreeformHue(hue);
 +            }
 +        }
 +        if (hue !== null) {
-+            vars = customVarsForHue(
++            vars = schemes.customVarsForHue(
 +                hue,
 +                selection.style,
 +                resolvesDark(selection.theme),
@@ -1647,7 +1782,7 @@ index b5528f1..111b851 100644
 +    } else {
 +        const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
 +        if (preset) {
-+            vars = presetVars(
++            vars = schemes.presetVars(
 +                preset,
 +                selection.style,
 +                resolvesDark(selection.theme),
@@ -1668,7 +1803,14 @@ index b5528f1..111b851 100644
 +        saveCustomVars(vars);
 +    }
 +    applyCustomVars(vars, root);
-+    refreshViewerDarkVars(selection, root);
++    const dark = await darkVarsForSelection(selection);
++    if (dark) {
++        localStorage.setItem(
++            VIEWER_DARK_VARS_STORAGE_KEY,
++            JSON.stringify(dark),
++        );
++        applyViewerDarkVars(dark, root);
++    }
 +}
 +
 +export async function selectSeed(
@@ -1687,7 +1829,7 @@ index b5528f1..111b851 100644
  }
  
  export async function selectStyle(
-@@ -165,36 +284,17 @@ function resolvesDark(theme: ThemeMode): boolean {
+@@ -165,36 +315,17 @@ function resolvesDark(theme: ThemeMode): boolean {
      if (theme === "light") {
          return false;
      }
@@ -1729,7 +1871,7 @@ index b5528f1..111b851 100644
  }
  
  export async function selectTheme(
-@@ -217,16 +317,92 @@ export function selectCustom(
+@@ -217,16 +348,94 @@ export function selectCustom(
      saveSelection(selection);
      applySelection(selection, root);
      saveCustomVars(vars);
@@ -1737,6 +1879,7 @@ index b5528f1..111b851 100644
 +    // the custom vars while custom is the active seed
 +    saveGeneratedVars(vars);
      applyCustomVars(vars, root);
++    localStorage.removeItem(VIEWER_DARK_VARS_STORAGE_KEY);
 +    refreshViewerDarkVars(selection, root);
 +}
 +
@@ -1744,8 +1887,11 @@ index b5528f1..111b851 100644
 +    selection: ThemeSelection;
 +    customVars: Record<string, string> | null;
 +    generatedVars: Record<string, string> | null;
-+}
-+
+ }
+ 
+-// Applies the stored selection (and any cached freeform colors) to
+-// <html>. Runs once at startup; the pre-paint script in index.html has
+-// already applied the same state before first paint.
 +// Restores the state captured before the freeform picker previewed
 +// a hue inline. The custom cache is kept for reselection, but only
 +// applied when custom was the active seed
@@ -1772,6 +1918,7 @@ index b5528f1..111b851 100644
 +            : snapshot.generatedVars;
 +    if (vars !== null) {
 +        applyCustomVars(vars, root);
++        localStorage.removeItem(VIEWER_DARK_VARS_STORAGE_KEY);
 +        refreshViewerDarkVars(snapshot.selection, root);
 +    } else {
 +        void regenerateVars(snapshot.selection, root);
@@ -1797,11 +1944,8 @@ index b5528f1..111b851 100644
 +    if (selection.theme === "system") {
 +        void regenerateVars(selection, document.documentElement);
 +    }
- }
- 
--// Applies the stored selection (and any cached freeform colors) to
--// <html>. Runs once at startup; the pre-paint script in index.html has
--// already applied the same state before first paint.
++}
++
 +// Applies the stored selection (and its cached colors) to <html>.
 +// Runs once at startup; the pre-paint script in index.html has
 +// already applied the same state before first paint. While custom
