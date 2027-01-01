@@ -1,4 +1,4 @@
-From 4db28ec0696e8455bf9622c744317d068f9812f7 Mon Sep 17 00:00:00 2001
+From 79c18eea6a891b8d5fc8da0c0c472dd8c41d4c4b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -30,7 +30,7 @@ Assisted-By: Meta
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
  .../fullscreen-view/FullscreenView.vue        |  640 +++-
  .../fullscreen-view/InfoTab.test.ts           |    8 +
- .../components/fullscreen-view/InfoTab.vue    |  106 +-
+ .../components/fullscreen-view/InfoTab.vue    |  107 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
@@ -44,7 +44,7 @@ Assisted-By: Meta
  client/src/opening-sample.ts                  |    3 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 27 files changed, 6983 insertions(+), 429 deletions(-)
+ 27 files changed, 6984 insertions(+), 429 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -2527,10 +2527,10 @@ index af1e073..c83603e 100644
          // A 429 body has no results field, so loadTags throws and caches
          // nothing. The watcher must not refetch on its own afterwards.
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index 59d32c5..941b26f 100644
+index 59d32c5..750851d 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
-@@ -2,22 +2,39 @@
+@@ -2,22 +2,40 @@
  import { type CSSProperties, computed, ref, watch } from "vue";
  import { useDownloadURL } from "@/composable";
  import store from "@/store";
@@ -2552,6 +2552,7 @@ index 59d32c5..941b26f 100644
 +// list replaces the skeleton with minimal layout shift.
 +// Mirror TagList exactly: section headings (h3, 1rem margins)
 +// then .tag-group rows of 32px corner-sm chips, 0.3rem gap.
++const pulseDelay = `${-(performance.now() % 1200)}ms`;
 +const skeletonSections = [
 +    { heading: 52, chips: [96, 120] },
 +    { heading: 84, chips: [88, 132, 72] },
@@ -2572,7 +2573,7 @@ index 59d32c5..941b26f 100644
              })
              // loadTags logs the lookup failure
              .catch(() => {});
-@@ -25,32 +42,30 @@ watch(
+@@ -25,32 +43,30 @@ watch(
      { immediate: true },
  );
  
@@ -2619,7 +2620,7 @@ index 59d32c5..941b26f 100644
  
  const styledTags = computed(() =>
      tags.value.map((t) => {
-@@ -63,9 +78,7 @@ const styledTags = computed(() =>
+@@ -63,9 +79,7 @@ const styledTags = computed(() =>
              ret.style = "checkmark";
          } else if (store.query.isExcluded(t.name)) {
              ret.style = "strikethrough";
@@ -2630,7 +2631,7 @@ index 59d32c5..941b26f 100644
              ret.style = "blacklist";
          }
  
-@@ -77,14 +90,30 @@ const styledTags = computed(() =>
+@@ -77,14 +91,30 @@ const styledTags = computed(() =>
  <template>
      <div class="tag-list" :style="containerStyle">
          <div class="header-btns">
@@ -2649,13 +2650,13 @@ index 59d32c5..941b26f 100644
 -        <TagList :jiggle="false" :tags="styledTags" />
 +        <div v-if="loading" class="info-skeleton" aria-hidden="true">
 +            <template v-for="(section, s) in skeletonSections" :key="s">
-+                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px` }"></h3>
++                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px`, animationDelay: pulseDelay }"></h3>
 +                <div class="tag-group">
 +                    <div
 +                        v-for="(w, n) in section.chips"
 +                        :key="n"
 +                        class="skeleton-chip"
-+                        :style="{ inlineSize: `${w}px` }"
++                        :style="{ inlineSize: `${w}px`, animationDelay: pulseDelay }"
 +                    ></div>
 +                </div>
 +            </template>
@@ -2664,7 +2665,7 @@ index 59d32c5..941b26f 100644
      </div>
  </template>
  
-@@ -97,6 +126,8 @@ const styledTags = computed(() =>
+@@ -97,6 +127,8 @@ const styledTags = computed(() =>
      max-width: 800px;
      overflow-y: auto;
      max-height: 100%;
@@ -2673,7 +2674,7 @@ index 59d32c5..941b26f 100644
  
      @include hide-scrollbar;
  }
-@@ -108,4 +139,31 @@ const styledTags = computed(() =>
+@@ -108,4 +140,31 @@ const styledTags = computed(() =>
      gap: 10px;
      float: right;
  }
@@ -2686,6 +2687,9 @@ index 59d32c5..941b26f 100644
 +    gap: 0.3rem;
 +}
 +.skeleton-heading {
++    @media (prefers-reduced-motion: no-preference) {
++        animation: info-pulse 1.2s ease-in-out infinite;
++    }
 +    block-size: 1.2em;
 +    border-radius: var(--md-sys-shape-corner-sm);
 +    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface));
@@ -2697,13 +2701,10 @@ index 59d32c5..941b26f 100644
 +    outline-offset: -1px;
 +    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
 +    @media (prefers-reduced-motion: no-preference) {
-+        background-image: linear-gradient(45deg, transparent 40%, hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%, transparent 60%);
-+        background-size: 250% 250%;
-+        background-attachment: fixed;
-+        animation: info-shimmer 1.2s linear infinite;
++        animation: info-pulse 1.2s ease-in-out infinite;
 +    }
 +}
-+@keyframes info-shimmer { from { background-position: 100% 100%; } to { background-position: 0% 0%; } }
++@keyframes info-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
  </style>
 diff --git a/client/src/components/fullscreen-view/ViewSourceButton.vue b/client/src/components/fullscreen-view/ViewSourceButton.vue
 index 9f464b0..f10c05a 100644

@@ -1,4 +1,4 @@
-From 130005525640dd6f31a0263d30bc34fd2469e11a Mon Sep 17 00:00:00 2001
+From 1220292a56b68ba8ca9ecaeeb43967f75c63116c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -17,15 +17,15 @@ Assisted-By: Meta
  client/src/components/FallbackImage.vue     |  28 ++++-
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 129 ++++++++++++++++++-
- client/src/components/PostContent.vue       |  73 ++++++++++-
+ client/src/components/PostContainer.vue     | 118 +++++++++++++++++-
+ client/src/components/PostContent.vue       |  72 ++++++++++-
  client/src/router.ts                        |   7 +-
  client/src/searchable-route.ts              |   1 +
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 13 files changed, 370 insertions(+), 141 deletions(-)
+ 13 files changed, 358 insertions(+), 141 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -431,7 +431,7 @@ index a70d397..e24814c 100644
 +    });
  });
 diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
-index dc28d18..87d56dd 100644
+index dc28d18..9da30cb 100644
 --- a/client/src/components/PostContainer.vue
 +++ b/client/src/components/PostContainer.vue
 @@ -1,5 +1,12 @@
@@ -484,8 +484,8 @@ index dc28d18..87d56dd 100644
 +// the same columns and gaps as the post grid, so the layout does
 +// not shift when posts arrive. Aspect ratios cycle per tile and
 +// offset per column, like the masonry heights they stand in for.
-+// Global shimmer phase, shared with per-item tile shimmer
-+const shimmerDelay = `${-(performance.now() % 1200)}ms`;
++// Global pulse phase, shared with per-item tiles
++const pulseDelay = `${-(performance.now() % 1200)}ms`;
 +const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
 +const showSkeleton = computed(() => loading && posts.length === 0);
 +const skeletonColumns = computed<string[][]>(() => {
@@ -542,7 +542,7 @@ index dc28d18..87d56dd 100644
 +                class="skeleton-tile"
 +                v-for="(ratio, rowIndex) in col"
 +                :key="rowIndex"
-+                :style="{ aspectRatio: ratio, animationDelay: shimmerDelay }"
++                :style="{ aspectRatio: ratio, animationDelay: pulseDelay }"
 +            ></div>
 +        </div>
 +    </div>
@@ -550,7 +550,7 @@ index dc28d18..87d56dd 100644
          <div class="post-column" v-for="col in orderedPosts">
              <PostContent
                  v-for="post in col"
-@@ -158,6 +227,56 @@ onUnmounted(() => {
+@@ -158,6 +227,45 @@ onUnmounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -571,21 +571,9 @@ index dc28d18..87d56dd 100644
 +        var(--md-sys-color-surface)
 +    );
 +
-+    // 45 degree diagonal shimmer toward the bottom right, on a
-+    // 1.2s cycle. The band is on-surface at 16 percent, derived
-+    // from the token so it works in every theme. Shared fixed
-+    // attachment keeps every tile sweeping in sync. Under reduced
-+    // motion there is no shimmer: the tile stays a flat fill.
++    // Opacity pulse, globally synced; reduced motion flat
 +    @media (prefers-reduced-motion: no-preference) {
-+        background-image: linear-gradient(
-+            45deg,
-+            transparent 40%,
-+            hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%,
-+            transparent 60%
-+        );
-+        background-size: 250% 250%;
-+        background-attachment: fixed;
-+        animation: skeleton-shimmer 1.2s linear infinite;
++        animation: skeleton-pulse 1.2s ease-in-out infinite;
 +    }
 +
 +    @media (forced-colors: active) {
@@ -595,12 +583,13 @@ index dc28d18..87d56dd 100644
 +    }
 +}
 +
-+@keyframes skeleton-shimmer {
-+    from {
-+        background-position: 100% 100%;
++@keyframes skeleton-pulse {
++    0%,
++    100% {
++        opacity: 0.55;
 +    }
-+    to {
-+        background-position: 0% 0%;
++    50% {
++        opacity: 1;
 +    }
 +}
 +
@@ -608,7 +597,7 @@ index dc28d18..87d56dd 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..a172589 100644
+index 017ee31..c886963 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -39,6 +39,11 @@ const media = computed(() => [
@@ -616,10 +605,10 @@ index 017ee31..a172589 100644
  
  const showImage = ref(false);
 +const imageLoaded = ref(false);
-+// Global shimmer phase: negative delay from the shared clock
++// Global pulse phase: negative delay from the shared clock
 +// modulo the 1.2s cycle, so every tile sweeps in sync even
 +// when its image arrives on a different frame
-+const shimmerDelay = `${-(performance.now() % 1200)}ms`;
++const pulseDelay = `${-(performance.now() % 1200)}ms`;
  const containerRef = useTemplateRef("container");
  
  let downAt: { x: number; y: number; t: number } | null = null;
@@ -664,7 +653,7 @@ index 017ee31..a172589 100644
 +        :style="{
 +            maxHeight: maxHeight + 'px',
 +            height: renderHeight + 'px',
-+            animationDelay: shimmerDelay,
++            animationDelay: pulseDelay,
 +        }"
          @click="openPost"
          @pointerdown="onPointerDown"
@@ -681,7 +670,7 @@ index 017ee31..a172589 100644
  
          <span class="icons" v-if="favorited || isGif">
              <md-gb-icon
-@@ -159,7 +189,31 @@ onUnmounted(() => {
+@@ -159,7 +189,21 @@ onUnmounted(() => {
      width: 100%;
      padding: 0;
      border: 0;
@@ -691,20 +680,10 @@ index 017ee31..a172589 100644
 +        var(--md-sys-color-on-surface) 8%,
 +        var(--md-sys-color-surface)
 +    );
-+    // Per-item loading shimmer behind the image, same 45deg
-+    // band/cycle as the dummy masonry skeleton; the loaded
-+    // image covers it. Fixed attachment + global-phase delay
-+    // keep all tiles in sync
++    // Per-item loading pulse behind the image, synced
++    // globally; removed entirely once loaded
 +    @media (prefers-reduced-motion: no-preference) {
-+        background-image: linear-gradient(
-+            45deg,
-+            transparent 40%,
-+            hsl(from var(--md-sys-color-on-surface) h s l / 16%) 50%,
-+            transparent 60%
-+        );
-+        background-size: 250% 250%;
-+        background-attachment: fixed;
-+        animation: post-shimmer 1.2s linear infinite;
++        animation: post-pulse 1.2s ease-in-out infinite;
 +    }
 +    &.loaded {
 +        animation: none;
@@ -714,18 +693,27 @@ index 017ee31..a172589 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -220,3 +274,14 @@ onUnmounted(() => {
+@@ -220,3 +264,23 @@ onUnmounted(() => {
      opacity: 0.6;
  }
  </style>
 +
 +<style lang="scss" scoped>
-+@keyframes post-shimmer {
-+    from {
-+        background-position: 100% 100%;
++@keyframes post-pulse {
++    0%,
++    100% {
++        background-color: color-mix(
++            in oklab,
++            var(--md-sys-color-on-surface) 8%,
++            var(--md-sys-color-surface)
++        );
 +    }
-+    to {
-+        background-position: 0% 0%;
++    50% {
++        background-color: color-mix(
++            in oklab,
++            var(--md-sys-color-on-surface) 18%,
++            var(--md-sys-color-surface)
++        );
 +    }
 +}
 +</style>
