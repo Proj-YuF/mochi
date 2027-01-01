@@ -1,4 +1,4 @@
-From 87cabf34110548712be8e8d1728997c3b36bd961 Mon Sep 17 00:00:00 2001
+From 9a08bd2f6d7770af093cec770617dac6b6a3a817 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -10,9 +10,9 @@ semantics, modelled on Astryx's GestureHost.
 
 Assisted-By: Meta
 ---
- client/src/gesture-arena.test.ts | 261 ++++++++++++++++++
- client/src/gesture-arena.ts      | 460 +++++++++++++++++++++++++++++++
- 2 files changed, 721 insertions(+)
+ client/src/gesture-arena.test.ts | 261 +++++++++++++++++
+ client/src/gesture-arena.ts      | 485 +++++++++++++++++++++++++++++++
+ 2 files changed, 746 insertions(+)
  create mode 100644 client/src/gesture-arena.test.ts
  create mode 100644 client/src/gesture-arena.ts
 
@@ -285,10 +285,10 @@ index 0000000..20780fc
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..e228d44
+index 0000000..1e24a8a
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,460 @@
+@@ -0,0 +1,485 @@
 +// Application-wide gesture arena, modelled on Astryx's GestureHost:
 +// a surface registers recognizers, the arena owns pointer tracking
 +// and capture, and recognizers compete for each gesture. The first
@@ -405,14 +405,39 @@ index 0000000..e228d44
 +            return { x: 0, y: 0 };
 +        }
 +        const windowed = samples.filter((s2) => last.t - s2.t <= 100);
-+        const first = windowed[0];
-+        if (!first || last.t <= first.t) {
++        if (windowed.length < 2) {
 +            return { x: 0, y: 0 };
 +        }
-+        return {
-+            x: ((last.x - first.x) / (last.t - first.t)) * 1000,
-+            y: ((last.y - first.y) / (last.t - first.t)) * 1000,
-+        };
++        // Recency-weighted least squares (30ms half-life), like
++        // AOSP VelocityTracker: a plain first-to-last slope lets
++        // the start of a drag dilute a flick back the other way.
++        let sw = 0;
++        let st = 0;
++        let sx = 0;
++        let sy = 0;
++        for (const s2 of windowed) {
++            const w = Math.pow(0.5, (last.t - s2.t) / 30);
++            sw += w;
++            st += w * s2.t;
++            sx += w * s2.x;
++            sy += w * s2.y;
++        }
++        const mt = st / sw;
++        const mx = sx / sw;
++        const my = sy / sw;
++        let varT = 0;
++        let covX = 0;
++        let covY = 0;
++        for (const s2 of windowed) {
++            const w = Math.pow(0.5, (last.t - s2.t) / 30);
++            varT += w * (s2.t - mt) ** 2;
++            covX += w * (s2.t - mt) * (s2.x - mx);
++            covY += w * (s2.t - mt) * (s2.y - my);
++        }
++        if (varT === 0) {
++            return { x: 0, y: 0 };
++        }
++        return { x: (covX / varT) * 1000, y: (covY / varT) * 1000 };
 +    }
 +
 +    function addSample(x: number, y: number, t: number) {

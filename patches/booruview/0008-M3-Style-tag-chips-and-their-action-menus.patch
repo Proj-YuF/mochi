@@ -1,4 +1,4 @@
-From ef0c91b0e308aa2f38d3debac450150283661629 Mon Sep 17 00:00:00 2001
+From 23fc305d72036e212704a30ba2dd4ccb70cc4fe8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -12,18 +12,18 @@ fold:chips
 
 Assisted-By: Meta
 ---
- client/src/back-dismiss.test.ts               | 194 ++++++++++
- client/src/back-dismiss.ts                    | 284 ++++++++++++++
+ client/src/back-dismiss.test.ts               | 194 +++++++++
+ client/src/back-dismiss.ts                    | 284 +++++++++++++
  client/src/components/DropdownMenu.test.ts    |  27 ++
  client/src/components/DropdownMenu.vue        | 186 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
  client/src/components/tag-chip/Chip.test.ts   |  93 +++++
  client/src/components/tag-chip/Chip.vue       | 199 ++++++----
  client/src/components/tag-chip/ChipMenu.vue   |   6 +
- .../tag-chip/ChipMenuOptions.test.ts          | 135 +++++++
- .../components/tag-chip/ChipMenuOptions.vue   | 359 ++++++++++++------
+ .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
+ .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
  client/src/types.ts                           |   4 +
- 11 files changed, 1273 insertions(+), 216 deletions(-)
+ 11 files changed, 1294 insertions(+), 216 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -1211,10 +1211,10 @@ index 5e0d401..b0c5df3 100644
      >
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.test.ts b/client/src/components/tag-chip/ChipMenuOptions.test.ts
 new file mode 100644
-index 0000000..b955b5a
+index 0000000..13890fe
 --- /dev/null
 +++ b/client/src/components/tag-chip/ChipMenuOptions.test.ts
-@@ -0,0 +1,135 @@
+@@ -0,0 +1,142 @@
 +import { mount } from "@vue/test-utils";
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
@@ -1325,6 +1325,9 @@ index 0000000..b955b5a
 +    });
 +
 +    it("hide enqueues Hidden snackbar with Undo restoring query", async () => {
++        const refresh = vi
++            .spyOn(store, "searchAndUpdateResults")
++            .mockResolvedValue(undefined);
 +        store.query = new SearchQuery({ include: [makeTag("dog")] });
 +        const wrapper = mountMenu();
 +        const hide = wrapper
@@ -1348,10 +1351,14 @@ index 0000000..b955b5a
 +            ),
 +        );
 +        expect(store.query.isIncluded("dog")).toBe(true);
++        expect(refresh).toHaveBeenCalledWith(
++            expect.objectContaining({ force: true }),
++        );
++        refresh.mockRestore();
 +    });
 +});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..c35b456 100644
+index e863c18..3bfe51c 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
 @@ -1,16 +1,9 @@
@@ -1440,7 +1447,7 @@ index e863c18..c35b456 100644
  const openInNewTabUrl = computed(() => {
      const router = useRouter();
      const url = router.resolve({
-@@ -63,10 +112,52 @@ function onBlacklist() {
+@@ -63,10 +112,63 @@ function onBlacklist() {
      showBlacklistConfirm.value = true;
  }
  
@@ -1449,6 +1456,14 @@ index e863c18..c35b456 100644
 +        included: store.query.isIncluded(tag.name),
 +        excluded: store.query.isExcluded(tag.name),
 +    };
++}
++
++// Hiding filters the loaded results in place; undoing must
++// refetch or the grid stays empty until a manual reload.
++function refreshResults() {
++    void store
++        .searchAndUpdateResults({ query: store.query, force: true })
++        .catch(() => {});
 +}
 +
 +function restoreQuery(snapshot: { included: boolean; excluded: boolean }) {
@@ -1475,7 +1490,10 @@ index e863c18..c35b456 100644
 +        onAction: () => {
 +            void store
 +                .removeFromBlacklist([tag.name])
-+                .then(() => restoreQuery(snapshot))
++                .then(() => {
++                    restoreQuery(snapshot);
++                    refreshResults();
++                })
 +                .catch(() => {
 +                    store.showSnackbar({
 +                        label: "Could not unhide tag",
@@ -1494,7 +1512,7 @@ index e863c18..c35b456 100644
  }
  
  function onExclude() {
-@@ -95,101 +186,163 @@ function onUnfavorite() {
+@@ -95,101 +197,166 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
@@ -1510,7 +1528,10 @@ index e863c18..c35b456 100644
 +        onAction: () => {
 +            void store
 +                .addToBlacklist([tag])
-+                .then(() => restoreQuery(snapshot))
++                .then(() => {
++                    restoreQuery(snapshot);
++                    refreshResults();
++                })
 +                .catch(() => {
 +                    store.showSnackbar({
 +                        label: "Could not hide tag",
@@ -1746,7 +1767,7 @@ index e863c18..c35b456 100644
  </template>
  
  <style lang="scss" scoped>
-@@ -197,17 +350,7 @@ function onWhitelist() {
+@@ -197,17 +364,7 @@ function onWhitelist() {
  
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  

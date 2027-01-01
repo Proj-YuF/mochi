@@ -1,4 +1,4 @@
-From 62a1280613b74c26fd9b8aace8609ac6df5c2bb6 Mon Sep 17 00:00:00 2001
+From 52fd04b8139cde8cc255d2cae90c68f76b54ef0a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -31,12 +31,12 @@ Assisted-By: Meta
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../fullscreen-view/shared-element.test.ts    |  104 +
  .../fullscreen-view/shared-element.ts         |  441 +++
- .../fullscreen-view/zoom-gestures.test.ts     |  958 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2554 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     |  962 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2557 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 16 files changed, 5334 insertions(+), 369 deletions(-)
+ 16 files changed, 5341 insertions(+), 369 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
@@ -2811,10 +2811,10 @@ index 0000000..226db41
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..54f1faa
+index 0000000..aed4061
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,958 @@
+@@ -0,0 +1,962 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
@@ -2860,17 +2860,20 @@ index 0000000..54f1faa
 +    x: number,
 +    y: number,
 +    pointerType = "touch",
++    timeStamp?: number,
 +) {
-+    img.dispatchEvent(
-+        new PointerEvent(type, {
-+            pointerId: id,
-+            pointerType,
-+            clientX: x,
-+            clientY: y,
-+            bubbles: true,
-+            isPrimary: id === 1,
-+        }),
-+    );
++    const event = new PointerEvent(type, {
++        pointerId: id,
++        pointerType,
++        clientX: x,
++        clientY: y,
++        bubbles: true,
++        isPrimary: id === 1,
++    });
++    if (timeStamp !== undefined) {
++        Object.defineProperty(event, "timeStamp", { value: timeStamp });
++    }
++    img.dispatchEvent(event);
 +}
 +
 +function parseTranslate(value: string): [number, number] {
@@ -3568,14 +3571,15 @@ index 0000000..54f1faa
 +
 +    it("release direction follows the projection, not the final offset sign", async () => {
 +        const { track, onCommit } = withPager();
-+        fire("pointerdown", 1, 200, 400);
-+        fire("pointermove", 1, 260, 400);
-+        await sleep(16);
++        // Synthetic timestamps: real sleeps stretch under load and
++        // dilute the flick velocity this test is about.
++        const t0 = performance.now();
++        fire("pointerdown", 1, 200, 400, "touch", t0);
++        fire("pointermove", 1, 260, 400, "touch", t0 + 16);
 +        // Flick back left hard, ending still right of center.
-+        fire("pointermove", 1, 230, 400);
-+        await sleep(16);
-+        fire("pointermove", 1, 205, 400);
-+        fire("pointerup", 1, 205, 400);
++        fire("pointermove", 1, 230, 400, "touch", t0 + 32);
++        fire("pointermove", 1, 205, 400, "touch", t0 + 48);
++        fire("pointerup", 1, 205, 400, "touch", t0 + 48);
 +        await sleep(50);
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +        expect(trackX(track)).toBeCloseTo(-440, 0);
@@ -3775,10 +3779,10 @@ index 0000000..54f1faa
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..918af38
+index 0000000..22df51d
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2554 @@
+@@ -0,0 +1,2557 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -5307,7 +5311,10 @@ index 0000000..918af38
 +
 +    function releasePage(ended: boolean, now: number) {
 +        const stride = pageStride();
-+        const vel = ended ? panTracker.scrollVelocity(now).x : 0;
++        // Current smoothed velocity, not scrollVelocity: its
++        // previous-pan weighting lets the drag's start outvote a
++        // flick back the other way.
++        const vel = ended ? panTracker.velocity(now).x : 0;
 +        // Project at the 0.998/ms decay rate, as the coast does.
 +        const projected = pageOffset + vel / DECAY_LAMBDA;
 +        const dir = projected > 0 ? -1 : 1;
