@@ -1,4 +1,4 @@
-From bba640c02d2fc17e2aee3a28d7a1df3f1abc018e Mon Sep 17 00:00:00 2001
+From b04e5df2f404f244a53690a945e56e2a9bcc3634 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [Mochi] Add web app manifest for PWA install

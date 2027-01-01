@@ -1,4 +1,4 @@
-From ba3917095170183014f65f25d7ca5dff875e0ddd Mon Sep 17 00:00:00 2001
+From e6063e69eb075bd0d3a883b768b5145afe14a0c0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -3795,7 +3795,7 @@ index 0000000..a97f5e9
 +}
 diff --git a/client/src/components/fullscreen-view/viewer-physics.test.ts b/client/src/components/fullscreen-view/viewer-physics.test.ts
 new file mode 100644
-index 0000000..d29815c
+index 0000000..296e9ca
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.test.ts
 @@ -0,0 +1,87 @@
@@ -3829,8 +3829,8 @@ index 0000000..d29815c
 +        expect(pageDirectionForRelease(-26, -600, stride, true, false)).toBe(0);
 +        expect(pageDirectionForRelease(26, 600, stride, false, true)).toBe(0);
 +    });
-+    it("settle velocity floors below 225", () => {
-+        expect(pagingSettleVelocity(200)).toBe(0);
++    it("settle velocity carries release inertia", () => {
++        expect(pagingSettleVelocity(200)).toBe(200);
 +        expect(pagingSettleVelocity(-600)).toBe(-600);
 +    });
 +});
