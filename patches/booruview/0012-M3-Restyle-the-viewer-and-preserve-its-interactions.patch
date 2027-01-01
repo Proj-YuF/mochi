@@ -1,4 +1,4 @@
-From 324945e6c10621a696ca4fdd2d977e0b76058c07 Mon Sep 17 00:00:00 2001
+From 2945ea83810d5e0473ffadc50fc995bd7db1163a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -40,18 +40,18 @@ Assisted-By: Meta
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
  .../fullscreen-view/shared-element.test.ts    |  274 ++
- .../fullscreen-view/shared-element.ts         |  586 ++++
+ .../fullscreen-view/shared-element.ts         |  586 +++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1275 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 3096 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1327 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3136 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7706 insertions(+), 441 deletions(-)
+ 30 files changed, 7798 insertions(+), 441 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -4533,10 +4533,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..567d924
+index 0000000..953a116
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1275 @@
+@@ -0,0 +1,1327 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5293,6 +5293,58 @@ index 0000000..567d924
 +        expect(onCommit).toHaveBeenCalledWith(1);
 +    });
 +
++    async function flick(dir: -1 | 1) {
++        const start = dir > 0 ? 300 : 100;
++        fire("pointerdown", 1, start, 400);
++        for (const step of [30, 60, 90]) {
++            fire("pointermove", 1, start - dir * step, 400);
++            await sleep(16);
++        }
++        fire("pointerup", 1, start - dir * 90, 400);
++    }
++
++    it("rapid repeat flicks commit exactly one page per settle cycle", async () => {
++        const { onCommit } = withPager();
++        await flick(1);
++        await until(() => onCommit.mock.calls.length === 1);
++        // Catch the committing settle and flick again, identity
++        // lands mid-cycle, flick a third time: still one page
++        await flick(1);
++        gestures.reset(1);
++        // Long third flick drags past centre in the new
++        // identity's coordinates, enough to commit again
++        // if repeat speed could stack pages
++        fire("pointerdown", 1, 380, 400);
++        for (const x of [320, 260, 200, 140, 80]) {
++            fire("pointermove", 1, x, 400);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 80, 400);
++        await until(() => Math.abs(gestures.getPageOffset()) < 0.5, 10000);
++        await sleep(50);
++        expect(onCommit.mock.calls.map((c) => c[0])).toEqual([1]);
++        expect(gestures.getPageOffset()).toBeCloseTo(0, 0);
++        // Cap lifts at rest: the next flick pages normally
++        await flick(1);
++        await until(() => onCommit.mock.calls.length === 2);
++        expect(onCommit.mock.calls.map((c) => c[0])).toEqual([1, 1]);
++    }, 30000);
++
++    it("rapid alternating flicks land on the exact net index", async () => {
++        const { onCommit } = withPager();
++        await flick(1);
++        await until(() => onCommit.mock.calls.length === 1);
++        gestures.reset(1);
++        await flick(-1);
++        await until(() => onCommit.mock.calls.length === 2);
++        gestures.reset(-1);
++        await until(() => Math.abs(gestures.getPageOffset()) < 0.5, 10000);
++        await sleep(50);
++        // Net index change 0, no stacked extra commit
++        expect(onCommit.mock.calls.map((c) => c[0])).toEqual([1, -1]);
++        expect(gestures.getPageOffset()).toBeCloseTo(0, 0);
++    }, 30000);
++
 +    it("release settle animates through intermediate positions with inertia, final exact", async () => {
 +        const { track, onCommit } = withPager();
 +        fire("pointerdown", 1, 340, 400);
@@ -5814,10 +5866,10 @@ index 0000000..567d924
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..c50757e
+index 0000000..9dde74b
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3096 @@
+@@ -0,0 +1,3136 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -7333,6 +7385,11 @@ index 0000000..c50757e
 +    let pageSettleGen = 0;
 +    let pageCommitFired = false;
 +    let lastCommitDir: -1 | 0 | 1 = 0;
++    // One commit per settle cycle: repeat flicks that catch a
++    // committing settle cannot stack another page in the same
++    // direction until the track rests. A reverse flick may
++    // commit back once, then the cap follows it
++    let commitCycleDir: -1 | 0 | 1 = 0;
 +    let pendingReturnPage = false;
 +    let pageActive = false;
 +
@@ -7387,6 +7444,9 @@ index 0000000..c50757e
 +        const finish = () => {
 +            pageCurve = null;
 +            renderPage(target);
++            if (target === 0) {
++                commitCycleDir = 0;
++            }
 +            onDone?.();
 +            // A commit's onDone may start navigation; identity
 +            // commits in ContentTab when the post swap lands.
@@ -7475,6 +7535,9 @@ index 0000000..c50757e
 +        const finish = () => {
 +            pageCurve = null;
 +            renderPage(curve.to);
++            if (curve.to === 0) {
++                commitCycleDir = 0;
++            }
 +            onDone?.();
 +            if (!pageCurve) {
 +                setPageActive(false);
@@ -7528,6 +7591,17 @@ index 0000000..c50757e
 +
 +    function commitPage(dir: -1 | 1, vel: number) {
 +        const stride = pageStride();
++        if (commitCycleDir === dir) {
++            // Repeat flick inside the same settle cycle: carry
++            // its inertia to the cycle's rest target (neighbour
++            // slide before identity lands, 0 after), never a
++            // second page
++            settlePage(
++                pageCommitFired ? (dir < 0 ? stride : -stride) : 0,
++                vel,
++            );
++            return;
++        }
 +        const hasNeighbor = opts.page?.hasNeighbor?.(dir) ?? true;
 +        // Across a page boundary the slide is empty: hold partway
 +        // with the loading slide showing instead of settling blank
@@ -7547,6 +7621,7 @@ index 0000000..c50757e
 +            }
 +            pageCommitFired = true;
 +            lastCommitDir = dir;
++            commitCycleDir = dir;
 +            opts.page?.onCommit(dir);
 +        };
 +        settlePage(target, vel, fire);
@@ -7568,6 +7643,20 @@ index 0000000..c50757e
 +    // {-stride, 0, +stride} the user may page to
 +    function rejudgePage(vel = 0) {
 +        if (pageCurve || pageOffset === 0) {
++            return;
++        }
++        if (commitCycleDir !== 0) {
++            // Tap/idle catch of a committing settle stops on
++            // the reported page; compensated offset past half
++            // stride must not rejudge into a commit back
++            settlePage(
++                pageCommitFired
++                    ? commitCycleDir < 0
++                        ? pageStride()
++                        : -pageStride()
++                    : 0,
++                vel,
++            );
 +            return;
 +        }
 +        const dir = pageDirectionForRelease(
@@ -8661,6 +8750,7 @@ index 0000000..c50757e
 +                            dir !== 0 && dir === -commitDir
 +                                ? () => {
 +                                      pageCommitFired = true;
++                                      commitCycleDir = dir;
 +                                      opts.page?.onCommit(dir);
 +                                  }
 +                                : undefined,
@@ -8668,6 +8758,7 @@ index 0000000..c50757e
 +                    } else if (dir !== 0 && dir === -commitDir) {
 +                        settlePage(commitDir * pageStride(), curveVel, () => {
 +                            pageCommitFired = true;
++                            commitCycleDir = dir;
 +                            opts.page?.onCommit(dir);
 +                        });
 +                    } else {
@@ -8679,6 +8770,7 @@ index 0000000..c50757e
 +                renderPage(0);
 +                pageCommitFired = false;
 +                lastCommitDir = 0;
++                commitCycleDir = 0;
 +            } else {
 +                pageCommitFired = false;
 +                lastCommitDir = 0;
