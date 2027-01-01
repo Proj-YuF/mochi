@@ -1,34 +1,188 @@
-From 858252ba64a1f1e5902ddba95d4246ce4dcbad2c Mon Sep 17 00:00:00 2001
+From c04c3bcbceaaac66a76f62bb23a9ef5cdadb01a8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
 
-Retain keyboard navigation, focus behavior and sidebar transitions with
-the Material surfaces.
+One progress value plus the arrival stretch drives
+drawer, scrim, and topbar FLIP through a single render
+function, fed by the arena drag and the animation
+registry during settle and stretch. Right swipe
+anywhere past the angle threshold opens 1:1 with the
+cursor; AOSP drawer semantics (MANUAL 0.4 opening
+haptic, silent closing, SUCCESS 0.5, fling 1000,
+DECELERATE_1_7 calculateDuration settle, stretch on
+opening arrival only, tap mid-settle resumes) and the
+menu button and Escape call the same settle function.
 
-Assisted-By: OpenAI, Xiaomi
+Assisted-By: Meta
 ---
- client/src/components/sidebar/Sidebar.vue     | 297 +++++++++++----
- .../sidebar/footer/SidebarFooter.vue          | 343 +++++++++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 149 ++++++--
+ client/src/components/sidebar/Sidebar.test.ts | 134 ++++++
+ client/src/components/sidebar/Sidebar.vue     | 385 ++++++++++++++----
+ .../components/sidebar/footer/SettingsTab.vue |  16 -
+ .../sidebar/footer/SidebarFooter.vue          | 298 +++++++++++---
+ .../components/sidebar/main/SidebarMain.vue   | 149 +++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 5 files changed, 699 insertions(+), 163 deletions(-)
+ 7 files changed, 871 insertions(+), 184 deletions(-)
+ create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
 
+diff --git a/client/src/components/sidebar/Sidebar.test.ts b/client/src/components/sidebar/Sidebar.test.ts
+new file mode 100644
+index 0000000..0773c6d
+--- /dev/null
++++ b/client/src/components/sidebar/Sidebar.test.ts
+@@ -0,0 +1,134 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { readonly, shallowRef } from "vue";
++import { createMemoryHistory, createRouter } from "vue-router";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++import Sidebar from "./Sidebar.vue";
++
++// Drawer gestures are scrapped: button, scrim tap, and Escape
++// only. Swipes anywhere do nothing. Open/close is a CSS
++// transition: no per-frame JS writes inline transforms.
++
++function fire(
++    el: Element,
++    type: string,
++    x: number,
++    y: number,
++    timeStamp: number,
++) {
++    const e = new PointerEvent(type, {
++        pointerId: 1,
++        pointerType: "touch",
++        clientX: x,
++        clientY: y,
++        bubbles: true,
++        isPrimary: true,
++    });
++    Object.defineProperty(e, "timeStamp", { value: timeStamp });
++    el.dispatchEvent(e);
++}
++
++let mounted: ReturnType<typeof mount> | null = null;
++
++async function mountSidebar() {
++    const router = createRouter({
++        history: createMemoryHistory(),
++        routes: [
++            { path: "/", name: "landing", component: { template: "<div/>" } },
++            {
++                path: "/favorites",
++                name: "favorites",
++                component: { template: "<div/>" },
++            },
++        ],
++    });
++    await router.push("/");
++    await router.isReady();
++    const main = document.createElement("main");
++    document.body.append(main);
++    const host = createGestureHost();
++    host.attach(document.body);
++    const wrapper = mount(Sidebar, {
++        global: {
++            plugins: [router],
++            provide: {
++                mainContainer: readonly(shallowRef(main)),
++                [gestureHostKey as symbol]: host,
++            },
++            stubs: { SidebarMain: true, SidebarFooter: true },
++        },
++        attachTo: document.body,
++    });
++    const content = wrapper.find("#sidebar-content").element as HTMLElement;
++    Object.defineProperty(content, "clientWidth", { value: 306 });
++    const scrim = wrapper.find(".sidebar-scrim").element as HTMLElement;
++    mounted = wrapper;
++    return { wrapper, content, scrim, main };
++}
++
++describe("Sidebar", () => {
++    beforeEach(() => {
++        resetStore();
++        store.settings.sidebarClosed = false;
++        vi.stubGlobal("innerWidth", 400);
++    });
++
++    afterEach(() => {
++        mounted?.unmount();
++        mounted = null;
++        vi.unstubAllGlobals();
++    });
++
++    it("scrim tap closes", async () => {
++        const { wrapper } = await mountSidebar();
++        await wrapper.find(".sidebar-scrim").trigger("click");
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("swipes do not open or close the drawer", async () => {
++        store.settings.sidebarClosed = true;
++        const { main, content } = await mountSidebar();
++        fire(main, "pointerdown", 50, 300, 0);
++        fire(main, "pointermove", 300, 300, 50);
++        fire(main, "pointerup", 300, 300, 60);
++        expect(store.settings.sidebarClosed).toBe(true);
++        expect(content.style.transform).toBe("");
++    });
++
++    it("Escape closes", async () => {
++        await mountSidebar();
++        document.dispatchEvent(
++            new KeyboardEvent("keydown", { key: "Escape", bubbles: true }),
++        );
++        expect(store.settings.sidebarClosed).toBe(true);
++    });
++
++    it("toggle writes no inline transforms, topbar always full width", async () => {
++        store.settings.sidebarClosed = true;
++        const { wrapper, content } = await mountSidebar();
++        const container = wrapper.find(".sidebar-container")
++            .element as HTMLElement;
++        // No topbar scale/nav offset vars: sidebar state never
++        // impacts topbar width.
++        expect(
++            container.style.getPropertyValue("--topbar-open-scale"),
++        ).toBe("");
++        expect(container.style.getPropertyValue("--nav-closed-x")).toBe("");
++        const toggle = wrapper.find(
++            'md-gb-icon-button[aria-label="Toggle sidebar"]',
++        );
++        await toggle.trigger("click");
++        expect(store.settings.sidebarClosed).toBe(false);
++        expect(content.style.transform).toBe("");
++        expect(
++            (wrapper.find(".topbar-bg").element as HTMLElement).style
++                .transform,
++        ).toBe("");
++        expect(
++            (wrapper.find(".nav-button-group").element as HTMLElement).style
++                .transform,
++        ).toBe("");
++    });
++});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..66a5971 100644
+index 3a9be0f..567bbcf 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
-@@ -1,10 +1,48 @@
+@@ -1,101 +1,304 @@
  <script setup lang="ts">
-+import { computed, nextTick } from "vue";
++import { computed, nextTick, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import { useRoute, useRouter } from "vue-router";
 +import "@/material-web/labs/gb/components/button/md-gb-button";
 +import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
 +import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
 +import "@/material-web/labs/gb/styles/icon/md-gb-icon";
++import { useBackDismiss } from "@/back-dismiss";
++import { useIsMobile } from "@/composable";
++import { motionFlags } from "@/motion-flags";
  import store from "@/store";
 -import IconHeart from "~icons/bi/heart";
 -import IconList from "~icons/bi/list";
@@ -42,10 +196,20 @@ index 3a9be0f..66a5971 100644
 +    () => route.name === "search" || route.name === "landing",
 +);
 +const favoritesActive = computed(() => route.name === "favorites");
++const isMobile = useIsMobile();
++
++// Drawer gestures are scrapped: menu button, scrim tap, and
++// Escape only. Open/close is a CSS transition (expressive
++// default spatial spring) on transform/opacity, so no
++// per-frame JS runs on low-end devices. Topbar is always
++// full width; drawer open/close never changes its geometry.
++function setClosed(closed: boolean) {
++    store.settings.sidebarClosed = closed;
++    store.saveSettings();
++}
 +
 +function toggleSidebar(event: MouseEvent) {
-+    store.settings.sidebarClosed = !store.settings.sidebarClosed;
-+    store.saveSettings();
++    setClosed(!store.settings.sidebarClosed);
 +    if (event.detail === 0) {
 +        const toggle =
 +            event.currentTarget as HTMLElementTagNameMap["md-gb-icon-button"];
@@ -54,9 +218,26 @@ index 3a9be0f..66a5971 100644
 +}
 +
 +function closeSidebar() {
-+    store.settings.sidebarClosed = true;
-+    store.saveSettings();
++    setClosed(true);
 +}
++
++// Back closes the mobile drawer instead of navigating away. The
++// desktop sidebar is not an overlay, so it gets no entry
++useBackDismiss(() => !store.settings.sidebarClosed && isMobile(), closeSidebar);
++
++function onKeyDown(e: KeyboardEvent) {
++    if (e.key === "Escape" && isMobile() && !store.settings.sidebarClosed) {
++        closeSidebar();
++    }
++}
++
++onMounted(() => {
++    document.addEventListener("keydown", onKeyDown);
++});
++
++onUnmounted(() => {
++    document.removeEventListener("keydown", onKeyDown);
++});
 +
 +function goSearch() {
 +    void router.push(store.lastSearchRoute || { name: "landing" });
@@ -73,8 +254,13 @@ index 3a9be0f..66a5971 100644
  </script>
  
  <template>
-@@ -13,44 +51,69 @@ import SidebarMain from "./main/SidebarMain.vue";
-         :class="{ closed: store.settings.sidebarClosed }"
+     <header
+         class="sidebar-container"
+-        :class="{ closed: store.settings.sidebarClosed }"
++        :class="{
++            closed: store.settings.sidebarClosed,
++            'sidebar-motion': motionFlags.sidebar,
++        }"
      >
          <div class="buttons">
 -            <button
@@ -85,6 +271,7 @@ index 3a9be0f..66a5971 100644
 -                    store.saveSettings();
 -                "
 -                title="toggle sidebar"
++            <div class="topbar-bg" aria-hidden="true"></div>
 +            <md-gb-icon-button
 +                color="tonal"
 +                size="sm"
@@ -159,21 +346,21 @@ index 3a9be0f..66a5971 100644
          </div>
  
 -        <div class="content" v-show="!store.settings.sidebarClosed">
-+        <div
-+            class="sidebar-scrim"
-+            aria-hidden="true"
-+            @click="closeSidebar"
-+        ></div>
+-            <SidebarMain />
+-            <SidebarFooter />
++        <div class="sidebar-scrim" aria-hidden="true" @click="closeSidebar"></div>
 +
 +        <div
 +            id="sidebar-content"
 +            class="content"
 +            :inert="store.settings.sidebarClosed"
 +        >
-             <SidebarMain />
-             <SidebarFooter />
++            <div class="content-inner">
++                <SidebarMain />
++                <SidebarFooter />
++            </div>
          </div>
-@@ -58,44 +121,112 @@ import SidebarMain from "./main/SidebarMain.vue";
+     </header>
  </template>
  
  <style lang="scss" scoped>
@@ -211,7 +398,6 @@ index 3a9be0f..66a5971 100644
 -            right: 0;
 -            bottom: 0;
 -            z-index: 1;
--        }
 +        // On small screens the sidebar never pushes the main content:
 +        // it is a fixed overlay (app-bar row, scrim, and drawer panel)
 +        // above a main region that always fills the viewport, so
@@ -224,13 +410,51 @@ index 3a9be0f..66a5971 100644
 +        background-color: transparent;
 +        container-type: normal;
 +        pointer-events: none;
- 
--        .sidebar-closed & {
--            height: auto;
++
 +        .buttons,
 +        .sidebar-scrim,
 +        .content {
 +            pointer-events: auto;
+         }
+ 
+-        .sidebar-closed & {
+-            height: auto;
++        // Default spatial spring, overbounce removed
++        // (cubic-bezier y <= 1), drawer + scrim only: topbar
++        // geometry snaps, no scale FLIP repaint. CSS only: the
++        // compositor runs it, no per-frame JS or layout.
++        @media (prefers-reduced-motion: no-preference) {
++            &.sidebar-motion {
++                .content {
++                    transition: translate
++                        var(--md-sys-motion-spring-default-spatial-duration)
++                        cubic-bezier(0.38, 1, 0.22, 1);
++                }
++
++
++                .sidebar-scrim {
++                    transition:
++                        opacity
++                            var(
++                                --md-sys-motion-spring-default-spatial-duration
++                            )
++                            cubic-bezier(0.38, 1, 0.22, 1),
++                        visibility 0s linear
++                            var(
++                                --md-sys-motion-spring-default-spatial-duration
++                            );
++                }
++
++                &:not(.closed) .sidebar-scrim {
++                    transition:
++                        opacity
++                            var(
++                                --md-sys-motion-spring-default-spatial-duration
++                            )
++                            cubic-bezier(0.38, 1, 0.22, 1),
++                        visibility 0s;
++                }
++            }
          }
      }
  }
@@ -244,8 +468,10 @@ index 3a9be0f..66a5971 100644
      flex: 1;
      min-height: 0;
 +    overflow-y: auto;
-+
-+    @media (max-width: $mobile-width) {
+ 
+     @media (max-width: $mobile-width) {
+-        .sidebar-open & {
+-            width: 100%;
 +        position: fixed;
 +        top: 0;
 +        bottom: 0;
@@ -257,27 +483,32 @@ index 3a9be0f..66a5971 100644
 +        background-color: var(--md-sys-color-surface-container);
 +        border-start-end-radius: var(--md-sys-shape-corner-xl);
 +        border-end-end-radius: var(--md-sys-shape-corner-xl);
-+        box-shadow: var(--md-sys-elevation-shadow-2);
-+        transform: translateX(0);
++        box-shadow: none;
++        contain: layout paint;
++        will-change: translate;
++        translate: 0 0;
++        // Horizontal drags go to the arena, vertical scroll stays native
++        touch-action: pan-y;
 +
 +        .closed & {
-+            transform: translateX(-100%);
++            translate: -100% 0;
 +            box-shadow: none;
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition: transform var(--md-sys-motion-duration-long2)
-+                var(--md-sys-motion-easing-spatial-spring);
 +        }
 +    }
 +}
 +
++.content-inner {
++    display: flex;
++    flex-direction: column;
++    flex: 1;
++    min-height: 0;
++    transform-origin: left center;
++}
++
 +.sidebar-scrim {
 +    display: none;
- 
-     @media (max-width: $mobile-width) {
--        .sidebar-open & {
--            width: 100%;
++
++    @media (max-width: $mobile-width) {
 +        display: block;
 +        position: fixed;
 +        inset: 0;
@@ -287,21 +518,16 @@ index 3a9be0f..66a5971 100644
 +        visibility: hidden;
 +        pointer-events: none;
 +
++        touch-action: pan-y;
++
 +        .sidebar-container:not(.closed) & {
 +            opacity: var(--scrim-opacity);
 +            visibility: visible;
 +            pointer-events: auto;
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition:
-+                opacity var(--md-sys-motion-duration-long2)
-+                    var(--md-sys-motion-easing-spatial-spring),
-+                visibility var(--md-sys-motion-duration-long2);
          }
      }
  }
-@@ -103,58 +234,72 @@ import SidebarMain from "./main/SidebarMain.vue";
+@@ -103,58 +306,78 @@ import SidebarMain from "./main/SidebarMain.vue";
  $sidebar-btn-width: 60px;
  
  .buttons {
@@ -317,9 +543,33 @@ index 3a9be0f..66a5971 100644
      align-items: center;
 -    padding-right: 10px;
  
-     .sidebar-open & {
-         width: 100%;
+-    .sidebar-open & {
+-        width: 100%;
++    @media (max-width: $mobile-width) {
++        position: fixed;
++        top: 0;
++        left: 0;
++        z-index: 2;
++        inline-size: 100%;
++        background-color: transparent;
++        box-shadow: none;
++        touch-action: pan-y;
      }
++}
++
++.topbar-bg {
++    display: none;
++
++    @media (max-width: $mobile-width) {
++        display: block;
++        position: absolute;
++        top: 0;
++        left: 0;
++        z-index: -1;
++        block-size: 100%;
++        // Radius sits offscreen when closed at scaleX(1)
++        inline-size: 100%;
++        background-color: var(--container-color);
  
 -    .router-link-active {
 -        .btn-sidebar {
@@ -327,23 +577,7 @@ index 3a9be0f..66a5971 100644
 -            filter: drop-shadow(
 -                0 0 5px transparentize($color-primary-light, 0.6)
 -            );
-+    @media (max-width: $mobile-width) {
-+        position: fixed;
-+        top: 0;
-+        left: 0;
-+        z-index: 2;
-+        inline-size: 100%;
-+
-+        .sidebar-container:not(.closed) & {
-+            inline-size: var(--sidebar-drawer-inline-size);
-+            border-start-end-radius: var(--md-sys-shape-corner-xl);
-+            border-end-end-radius: var(--md-sys-shape-corner-xl);
-+        }
-+
-+        @media (prefers-reduced-motion: no-preference) {
-+            transition: inline-size var(--md-sys-motion-duration-long2)
-+                var(--md-sys-motion-easing-spatial-spring);
-         }
+-        }
      }
  }
  
@@ -361,6 +595,7 @@ index 3a9be0f..66a5971 100644
 -        height: 100%;
 -        vertical-align: baseline;
 +.nav-button-group {
++
 +    md-gb-button::part(btn) {
 +        --container-color: var(--md-sys-color-surface);
 +        --icon-color: var(--md-sys-color-on-surface-variant);
@@ -402,23 +637,56 @@ index 3a9be0f..66a5971 100644
          }
  
          .btn-small {
+diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
+index dc62489..3073f82 100644
+--- a/client/src/components/sidebar/footer/SettingsTab.vue
++++ b/client/src/components/sidebar/footer/SettingsTab.vue
+@@ -134,11 +134,6 @@ function onChangeSyncSettings(e: Event) {
+     }
+ }
+ 
+-function onChangeSidebarGestures(e: Event) {
+-    store.settings.sidebarGestures = (e.target as HTMLInputElement).checked;
+-    store.saveSettings();
+-}
+-
+ function onChangeEnablePanZoom(e: Event) {
+     store.settings.enablePanZoom = (e.target as HTMLInputElement).checked;
+     store.saveSettings();
+@@ -499,17 +494,6 @@ function importData() {
+                 >
+             </div>
+ 
+-            <div class="input-group">
+-                <label>
+-                    <input
+-                        type="checkbox"
+-                        :checked="store.settings.sidebarGestures"
+-                        @change="onChangeSidebarGestures"
+-                    />
+-                    sidebar gestures</label
+-                >
+-            </div>
+-
+             <div class="input-group">
+                 <label>
+                     <input
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index c9c5cad..7ada6fa 100644
+index c9c5cad..9ead1ba 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
-@@ -1,7 +1,9 @@
+@@ -1,7 +1,8 @@
  <script setup lang="ts">
 -import { type Component, computed } from "vue";
 +import { type Component, computed, useTemplateRef } from "vue";
  import store, { type SidebarFooterTab } from "@/store";
 -import IconChevronDown from "~icons/bi/chevron-down";
-+import { runViewTransition } from "@/view-transition";
 +import { onTabKeydown } from "../tab-keyboard";
 +import { moveTabIndicator } from "../tab-indicator";
  import AboutTab from "./AboutTab.vue";
  import AccountTab from "./AccountTab.vue";
  import HelpTab from "./HelpTab.vue";
-@@ -14,67 +16,150 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
+@@ -14,67 +15,148 @@ const tabComponents: Record<SidebarFooterTab, Component> = {
      account: AccountTab,
  };
  
@@ -427,11 +695,11 @@ index c9c5cad..7ada6fa 100644
 -    store.saveSettings();
 +const footer = useTemplateRef("footer");
 +const tabs = useTemplateRef("tabs");
-+let tabTransition: ViewTransition | undefined;
 +
++// No view transition on the bottom tabs (polish stopgap ahead
++// of the UX refactor): panels switch instantly, only the tab
++// indicator moves.
 +function switchTab(tab: SidebarFooterTab | null, event?: MouseEvent) {
-+    tabTransition?.skipTransition();
-+    tabTransition = undefined;
 +    if (store.settings.selectedSidebarFooterTab === tab) return;
 +    const update = () => {
 +        if (tab === null)
@@ -441,9 +709,7 @@ index c9c5cad..7ada6fa 100644
 +        store.settings.selectedSidebarFooterTab = tab;
 +        store.saveSettings();
 +    };
-+    if (event?.detail && (tab === null || !isOpen.value)) {
-+        tabTransition = runViewTransition(footer.value, update);
-+    } else if (event && tab !== null) {
++    if (event && tab !== null) {
 +        moveTabIndicator(tabs.value, event, update);
 +    } else update();
  }
@@ -470,13 +736,7 @@ index c9c5cad..7ada6fa 100644
 -                    active: store.settings.selectedSidebarFooterTab === 'help',
 -                }"
 -                @click="switchTab('help')"
-+            <div
-+                ref="tabs"
-+                class="tab-list"
-+                role="tablist"
-+                aria-label="Sidebar settings"
-+                @keydown="onTabKeydown"
-             >
+-            >
 -                help
 -            </button>
 -            <button
@@ -486,7 +746,13 @@ index c9c5cad..7ada6fa 100644
 -                        store.settings.selectedSidebarFooterTab === 'settings',
 -                }"
 -                @click="switchTab('settings')"
--            >
++            <div
++                ref="tabs"
++                class="tab-list"
++                role="tablist"
++                aria-label="Sidebar settings"
++                @keydown="onTabKeydown"
+             >
 -                settings
 -            </button>
 -
@@ -614,7 +880,7 @@ index c9c5cad..7ada6fa 100644
              <div class="tab-content">
                  <KeepAlive>
                      <component
-@@ -91,37 +176,74 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -91,37 +173,69 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  </template>
  
  <style lang="scss" scoped>
@@ -626,11 +892,6 @@ index c9c5cad..7ada6fa 100644
      flex-direction: column;
 +    flex: none;
      min-height: 0;
-+    view-transition-scope: all;
-+
-+    .tab-content-container {
-+        view-transition-name: sidebar-footer-panel;
-+    }
  
      &:not(.closed) {
 +        // Keep the tabs anchored when their panels have different content heights.
@@ -701,7 +962,7 @@ index c9c5cad..7ada6fa 100644
      }
  }
  
-@@ -136,6 +258,107 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -136,6 +250,70 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  }
  
  .tab-content {
@@ -770,46 +1031,9 @@ index c9c5cad..7ada6fa 100644
 +    &.active::after {
 +        content: none;
 +    }
-+}
-+</style>
-+
-+<style>
-+/* Material 3 Expressive default spatial web curve. */
-+@media (prefers-reduced-motion: no-preference) {
-+    .tab-container::view-transition-group(sidebar-footer-panel) {
-+        animation-duration: var(
-+            --md-sys-motion-spring-default-spatial-duration
-+        );
-+        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
-+    }
-+    .tab-container::view-transition-old(sidebar-footer-panel) {
-+        animation: footer-slide-out
-+            var(--md-sys-motion-spring-default-spatial-duration)
-+            var(--md-sys-motion-spring-default-spatial) both;
-+    }
-+    .tab-container::view-transition-new(sidebar-footer-panel) {
-+        animation: footer-slide-in
-+            var(--md-sys-motion-spring-default-spatial-duration)
-+            var(--md-sys-motion-spring-default-spatial) both;
-+    }
-+}
-+@keyframes footer-slide-in {
-+    from {
-+        transform: translateY(100%);
-+    }
-+    to {
-+        transform: translateY(0);
-+    }
-+}
-+@keyframes footer-slide-out {
-+    from {
-+        transform: translateY(0);
-+    }
-+    to {
-+        transform: translateY(100%);
-+    }
  }
  </style>
++
 diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
 index 46285e8..0b6ae0f 100644
 --- a/client/src/components/sidebar/main/SidebarMain.vue

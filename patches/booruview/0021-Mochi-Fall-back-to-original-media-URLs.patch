@@ -1,4 +1,4 @@
-From 82d70f8164145489f4588e21eae517f717b1b6e1 Mon Sep 17 00:00:00 2001
+From c0a6a5e7732ed1023e7db534becf569617828068 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 13:28:55 -0600
 Subject: [PATCH] [Mochi] Fall back to original media URLs
@@ -15,7 +15,7 @@ Assisted-By: Meta
  2 files changed, 13 insertions(+)
 
 diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
-index 83d6406..684bb5e 100644
+index 5c18304..59c3fc0 100644
 --- a/client/src/components/PostContent.test.ts
 +++ b/client/src/components/PostContent.test.ts
 @@ -108,6 +108,8 @@ describe("PostContent", () => {
@@ -36,10 +36,10 @@ index 83d6406..684bb5e 100644
          },
      );
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index cd39bb2..242d901 100644
+index 0ee9cd7..9f0928f 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -36,6 +36,16 @@ const media = computed(() => [
+@@ -45,6 +45,16 @@ const media = computed(() => [
          width: post.width,
          height: post.height,
      },

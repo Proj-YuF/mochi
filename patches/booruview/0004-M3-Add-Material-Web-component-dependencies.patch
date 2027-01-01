@@ -1,4 +1,4 @@
-From 00d03dc7a861be8e1a5dbcc9caf77d7fe507d4cf Mon Sep 17 00:00:00 2001
+From 4d4a73d9a26efb4dfdcfd75cc5c8532e5cf01ace Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:27:17 -0500
 Subject: [PATCH] [M3] Add Material Web component dependencies
@@ -30,6 +30,7 @@ Assisted-By: OpenAI
  .../labs/behaviors/form-associated.ts         |  302 +++++
  .../labs/behaviors/form-submitter.ts          |  141 +++
  .../src/material-web/labs/behaviors/mixin.ts  |   64 +
+ .../material-web/labs/gb/components/README.md |   15 +
  .../gb/components/button/button-element.ts    |  250 ++++
  .../gb/components/button/button.cssresult.ts  |  209 ++++
  .../labs/gb/components/button/button.ts       |  173 +++
@@ -61,12 +62,18 @@ Assisted-By: OpenAI
  .../gb/components/slider/slider-element.ts    | 1070 +++++++++++++++++
  .../gb/components/slider/slider.cssresult.ts  |  528 ++++++++
  .../labs/gb/components/slider/slider.ts       |  659 ++++++++++
+ .../gb/components/snackbar/md-gb-snackbar.ts  |   17 +
+ .../components/snackbar/snackbar-element.ts   |  470 ++++++++
+ .../components/snackbar/snackbar.cssresult.ts |  275 +++++
+ .../labs/gb/components/snackbar/snackbar.ts   |  109 ++
  .../labs/gb/styles/adopt-styles.ts            |   85 ++
  .../labs/gb/styles/icon/icon-element.ts       |   28 +
  .../labs/gb/styles/icon/md-gb-icon.ts         |   17 +
  .../labs/gb/styles/icon/md-icon.cssresult.ts  |   63 +
  client/src/material-web/tsconfig.json         |    6 +
- 58 files changed, 9177 insertions(+)
+ client/tools/generate-cssresult.mjs           |   32 +
+ client/vitest.config.ts                       |   12 +-
+ 65 files changed, 10106 insertions(+), 1 deletion(-)
  create mode 100644 client/patches/@material__material-color-utilities@0.4.0.patch
  create mode 100644 client/src/material-web/LICENSE
  create mode 100644 client/src/material-web/dialog/dialog.ts
@@ -89,6 +96,7 @@ Assisted-By: OpenAI
  create mode 100644 client/src/material-web/labs/behaviors/form-associated.ts
  create mode 100644 client/src/material-web/labs/behaviors/form-submitter.ts
  create mode 100644 client/src/material-web/labs/behaviors/mixin.ts
+ create mode 100644 client/src/material-web/labs/gb/components/README.md
  create mode 100644 client/src/material-web/labs/gb/components/button/button-element.ts
  create mode 100644 client/src/material-web/labs/gb/components/button/button.cssresult.ts
  create mode 100644 client/src/material-web/labs/gb/components/button/button.ts
@@ -120,11 +128,16 @@ Assisted-By: OpenAI
  create mode 100644 client/src/material-web/labs/gb/components/slider/slider-element.ts
  create mode 100644 client/src/material-web/labs/gb/components/slider/slider.cssresult.ts
  create mode 100644 client/src/material-web/labs/gb/components/slider/slider.ts
+ create mode 100644 client/src/material-web/labs/gb/components/snackbar/md-gb-snackbar.ts
+ create mode 100644 client/src/material-web/labs/gb/components/snackbar/snackbar-element.ts
+ create mode 100644 client/src/material-web/labs/gb/components/snackbar/snackbar.cssresult.ts
+ create mode 100644 client/src/material-web/labs/gb/components/snackbar/snackbar.ts
  create mode 100644 client/src/material-web/labs/gb/styles/adopt-styles.ts
  create mode 100644 client/src/material-web/labs/gb/styles/icon/icon-element.ts
  create mode 100644 client/src/material-web/labs/gb/styles/icon/md-gb-icon.ts
  create mode 100644 client/src/material-web/labs/gb/styles/icon/md-icon.cssresult.ts
  create mode 100644 client/src/material-web/tsconfig.json
+ create mode 100644 client/tools/generate-cssresult.mjs
 
 diff --git a/client/patches/@material__material-color-utilities@0.4.0.patch b/client/patches/@material__material-color-utilities@0.4.0.patch
 new file mode 100644
@@ -3399,6 +3412,27 @@ index 0000000..17b2262
 +  // Mixins must have a constructor with `...args: any[]`
 +  // tslint:disable-next-line:no-any
 +  (abstract new (...args: any[]) => MixinClass) & MixinBase;
+diff --git a/client/src/material-web/labs/gb/components/README.md b/client/src/material-web/labs/gb/components/README.md
+new file mode 100644
+index 0000000..5eb061e
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/README.md
+@@ -0,0 +1,15 @@
++# Vendored Material Web labs/gb components
++
++Copied from material-components/material-web at the pin in the
++repo Justfile (46a045119726ee955824676abef18d1d7f355c4a).
++Components stay stock: customise only via attributes and CSS
++variables. The only edits are the `// @ts-nocheck` header and
++rewriting `.css` imports to the generated `.cssresult.js`.
++
++Regenerate a cssresult file from the pinned checkout with:
++
++    node client/tools/generate-cssresult.mjs <material-web-checkout> <component>
++
++for example `... ~/material-web snackbar`, which compiles
++`labs/gb/components/snackbar/snackbar.scss` with sass-embedded
++and writes `snackbar.cssresult.ts` beside the element.
 diff --git a/client/src/material-web/labs/gb/components/button/button-element.ts b/client/src/material-web/labs/gb/components/button/button-element.ts
 new file mode 100644
 index 0000000..0348f8c
@@ -9422,6 +9456,901 @@ index 0000000..55b54c8
 +  }
 +  return Number(value.toFixed(0)).toString();
 +}
+diff --git a/client/src/material-web/labs/gb/components/snackbar/md-gb-snackbar.ts b/client/src/material-web/labs/gb/components/snackbar/md-gb-snackbar.ts
+new file mode 100644
+index 0000000..fbe334b
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/snackbar/md-gb-snackbar.ts
+@@ -0,0 +1,17 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {SnackbarElement} from './snackbar-element.js';
++
++declare global {
++  interface HTMLElementTagNameMap {
++    /** A Material Design snackbar component. */
++    'md-gb-snackbar': SnackbarElement;
++  }
++}
++
++customElements.define('md-gb-snackbar', SnackbarElement);
+diff --git a/client/src/material-web/labs/gb/components/snackbar/snackbar-element.ts b/client/src/material-web/labs/gb/components/snackbar/snackbar-element.ts
+new file mode 100644
+index 0000000..ca3a773
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/snackbar/snackbar-element.ts
+@@ -0,0 +1,470 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {css, type CSSResultOrNative, html, LitElement, nothing} from 'lit';
++import {property, state} from 'lit/decorators.js';
++import {classMap} from 'lit/directives/class-map.js';
++import {button} from '../button/button.js';
++import {iconButton} from '../iconbutton/icon-button.js';
++import {hasSlotted} from '../shared/has-slotted.js';
++import {CLOSE_REASONS, snackbarClasses} from './snackbar.js';
++
++import buttonStyles from '../button/button.cssresult.js'; // github-only
++import focusRingStyles from '../focus/focus-ring.cssresult.js'; // github-only
++import iconButtonStyles from '../iconbutton/icon-button.cssresult.js'; // github-only
++import rippleStyles from '../ripple/ripple.cssresult.js'; // github-only
++import snackbarStyles from './snackbar.cssresult.js'; // github-only
++
++/**
++ * Animation duration for snackbar appearance in milliseconds.
++ */
++export const OPEN_DURATION_MS = 150;
++
++/**
++ * Animation duration for snackbar disappearance in milliseconds.
++ */
++export const CLOSE_DURATION_MS = 75;
++
++/**
++ * A Material Design snackbar component.
++ *
++ * @fires {Event} open - Fired when the snackbar begins opening.
++ * @fires {Event} opened - Fired when the snackbar has opened and animations finished.
++ * @fires {CustomEvent<{reason: string}>} close - Fired when the snackbar begins closing.
++ * @fires {CustomEvent<{reason: string}>} closed - Fired when the snackbar has closed.
++ * @slot - Default slot for rich content (rendered after `label-text`). If both `label-text` and slotted content are provided, both render.
++ * @slot action - Slot for a custom action button; replaces the built-in action rendered from `action-label`. Prefer the `action-label` attribute, which renders a text button matching the spec. A slotted plain `<button>` is styled by the snackbar, with hover, focus and pressed states. A slotted text `<md-gb-button>` gets the `--action-label-text*` colors and typography, but keeps its own 16px padding and pressed shape, because its component tokens can't be set from outside its shadow root.
++ * @slot dismiss - Slot for dismiss button (falls back to close icon button when `has-close-button` is set).
++ * @csspart surface - The surface container of the snackbar.
++ * @csspart label - The container wrapping the label content.
++ * @csspart actions - The container wrapping action and dismiss slots.
++ * @csspart action - The built-in action button rendered when `action-label` is set.
++ * @csspart dismiss - The built-in dismiss button rendered when `has-close-button` is set.
++ * @cssprop --action-label-text-color - Action button label text color.
++ * @cssprop --action-label-text - Action button label typography.
++ * @cssprop --action-label-text-axes - Action button label typography font variation settings.
++ * @cssprop --action-label-text-tracking - Action button label letter spacing.
++ * @cssprop --container-color - Container background color.
++ * @cssprop --container-elevation - Container box shadow elevation.
++ * @cssprop --container-shape - Container border radius.
++ * @cssprop --icon-color - Close icon color.
++ * @cssprop --icon-size - Close icon size.
++ * @cssprop --supporting-text - Supporting label typography.
++ * @cssprop --supporting-text-axes - Supporting label typography font variation settings.
++ * @cssprop --supporting-text-color - Supporting label text color.
++ * @cssprop --supporting-text-tracking - Supporting label letter spacing.
++ * @cssprop --min-width - Minimum surface width in wide layout.
++ * @cssprop --max-width - Maximum surface width in wide layout.
++ * @cssprop --min-height - Minimum surface height.
++ * @cssprop --bottom-offset - Inset block end distance from container bottom.
++ * @cssprop --position - CSS position property (`absolute` by default).
++ * @cssprop --z-index - Z-index of the snackbar.
++ */
++export class SnackbarElement extends LitElement {
++  // Layer order is pinned by the `@layer` statement at the top of
++  // snackbar.scss, so `md.comp.snackbar` outranks the shared layers.
++  /** @nocollapse */
++  static override styles: CSSResultOrNative[] = [
++    focusRingStyles,
++    rippleStyles,
++    iconButtonStyles,
++    buttonStyles,
++    snackbarStyles,
++    css`
++      :host {
++        display: block;
++      }
++
++      :host([hidden]) {
++        display: none;
++      }
++
++      :host([quick]) .snackbar-surface {
++        transition: none;
++      }
++    `,
++  ];
++
++  private isOpenInternal = false;
++
++  /**
++   * Whether the snackbar is currently open.
++   */
++  @property({type: Boolean, reflect: true})
++  get open(): boolean {
++    return this.isOpenInternal;
++  }
++  set open(value: boolean) {
++    if (value === this.isOpenInternal) {
++      return;
++    }
++    if (value) {
++      this.show();
++    } else {
++      this.close(CLOSE_REASONS.DISMISS);
++    }
++  }
++
++  /**
++   * Time in milliseconds before the snackbar automatically dismisses.
++   * Set to 0 or a negative value (e.g. -1) to disable auto-dismiss. Read when
++   * the snackbar opens; changing it while open takes effect on the next open.
++   */
++  @property({type: Number, attribute: 'timeout-ms'}) timeoutMs = 5000;
++
++  /**
++   * Whether the snackbar should be positioned relative to the viewport (fixed).
++   */
++  @property({type: Boolean, reflect: true}) fixed = false;
++
++  /**
++   * Accessible label for the built-in dismiss button.
++   */
++  @property({attribute: 'close-label'}) closeLabel = 'Close';
++
++  /**
++   * Supporting message text to display. Rendered before default slot content.
++   */
++  @property({attribute: 'label-text'}) labelText = '';
++
++  /**
++   * Visible text of the built-in action button. Rendered only when non-empty
++   * and nothing is slotted into `action`.
++   */
++  @property({attribute: 'action-label'}) actionLabel = '';
++
++  /**
++   * Whether to display a close icon button.
++   */
++  @property({type: Boolean, attribute: 'has-close-button'})
++  hasCloseButton = false;
++
++  /**
++   * Whether to skip opening and closing transition delays.
++   */
++  @property({type: Boolean, reflect: true}) quick = false;
++
++  @state() private isOpening = false;
++  @state() private isClosing = false;
++
++  private isHovered = false;
++  private isFocused = false;
++  private isPaused = false;
++  private autoDismissTimerId: number | null = null;
++  private remainingTimeMs = 0;
++  private timerStartTime = 0;
++  private transitionCounter = 0;
++
++  override connectedCallback() {
++    super.connectedCallback();
++    this.addEventListener('mouseenter', this.handleMouseEnter);
++    this.addEventListener('mouseleave', this.handleMouseLeave);
++    this.addEventListener('focusin', this.handleFocusIn);
++    this.addEventListener('focusout', this.handleFocusOut);
++    this.addEventListener('keydown', this.handleKeyDown);
++    this.addEventListener('click', this.handleClick);
++    if (this.open && !this.isOpening && !this.isClosing) {
++      this.startAutoDismissTimer();
++    }
++  }
++
++  override disconnectedCallback() {
++    super.disconnectedCallback();
++    this.removeEventListener('mouseenter', this.handleMouseEnter);
++    this.removeEventListener('mouseleave', this.handleMouseLeave);
++    this.removeEventListener('focusin', this.handleFocusIn);
++    this.removeEventListener('focusout', this.handleFocusOut);
++    this.removeEventListener('keydown', this.handleKeyDown);
++    this.removeEventListener('click', this.handleClick);
++    this.clearAutoDismissTimer();
++  }
++
++  /**
++   * Opens the snackbar.
++   */
++  async show(): Promise<void> {
++    if (this.isOpenInternal && !this.isClosing) {
++      return;
++    }
++
++    const preventOpen = !this.dispatchEvent(
++      new Event('open', {bubbles: true, cancelable: true}),
++    );
++    if (preventOpen) {
++      return;
++    }
++
++    const token = ++this.transitionCounter;
++    this.clearAutoDismissTimer();
++    this.isHovered = false;
++    this.isFocused = false;
++    this.isPaused = false;
++    const prev = this.isOpenInternal;
++    this.isOpenInternal = true;
++    this.requestUpdate('open', prev);
++    this.isClosing = false;
++    this.isOpening = true;
++    this.requestUpdate();
++    await this.updateComplete;
++    if (token !== this.transitionCounter) {
++      return;
++    }
++
++    await this.waitForAnimation(OPEN_DURATION_MS);
++    if (token !== this.transitionCounter) {
++      return;
++    }
++
++    this.isOpening = false;
++    this.requestUpdate();
++    this.dispatchEvent(new Event('opened', {bubbles: true}));
++
++    if (!this.isConnected) {
++      return;
++    }
++    this.startAutoDismissTimer();
++  }
++
++  /**
++   * Closes the snackbar.
++   *
++   * @param reason The reason for closing (e.g. 'action', 'dismiss', 'timeout').
++   */
++  async close(reason: string = CLOSE_REASONS.DISMISS): Promise<void> {
++    if (!this.isOpenInternal && !this.isOpening) {
++      return;
++    }
++
++    const preventClose = !this.dispatchEvent(
++      new CustomEvent('close', {
++        bubbles: true,
++        cancelable: true,
++        detail: {reason},
++      }),
++    );
++    if (preventClose) {
++      return;
++    }
++
++    const token = ++this.transitionCounter;
++    this.clearAutoDismissTimer();
++    this.isHovered = false;
++    this.isFocused = false;
++    this.isPaused = false;
++    const prev = this.isOpenInternal;
++    this.isOpenInternal = false;
++    this.requestUpdate('open', prev);
++    this.isOpening = false;
++    this.isClosing = true;
++    this.requestUpdate();
++    await this.updateComplete;
++    if (token !== this.transitionCounter) {
++      return;
++    }
++
++    await this.waitForAnimation(CLOSE_DURATION_MS);
++    if (token !== this.transitionCounter) {
++      return;
++    }
++
++    this.isClosing = false;
++    this.requestUpdate();
++    this.dispatchEvent(
++      new CustomEvent('closed', {
++        bubbles: true,
++        detail: {reason},
++      }),
++    );
++  }
++
++  private async waitForAnimation(durationMs: number): Promise<void> {
++    const prefersReducedMotion =
++      typeof window !== 'undefined' &&
++      window.matchMedia?.('(prefers-reduced-motion: reduce)')?.matches;
++    if (this.quick || durationMs <= 0 || prefersReducedMotion) {
++      return;
++    }
++    await new Promise<void>((resolve) => {
++      globalThis.setTimeout(resolve, durationMs);
++    });
++  }
++
++  private startAutoDismissTimer() {
++    this.clearAutoDismissTimer();
++    if (this.timeoutMs <= 0) {
++      return;
++    }
++    this.remainingTimeMs = this.timeoutMs;
++    if (this.isHovered || this.isFocused) {
++      this.isPaused = true;
++      return;
++    }
++    this.isPaused = false;
++    this.timerStartTime = Date.now();
++    this.scheduleAutoDismiss(this.remainingTimeMs);
++  }
++
++  private scheduleAutoDismiss(ms: number) {
++    this.autoDismissTimerId = globalThis.setTimeout(() => {
++      this.close(CLOSE_REASONS.TIMEOUT);
++    }, ms);
++  }
++
++  private clearAutoDismissTimer() {
++    if (this.autoDismissTimerId !== null) {
++      globalThis.clearTimeout(this.autoDismissTimerId);
++      this.autoDismissTimerId = null;
++    }
++  }
++
++  private pauseAutoDismissTimer() {
++    if (this.autoDismissTimerId !== null) {
++      this.clearAutoDismissTimer();
++      const elapsed = Date.now() - this.timerStartTime;
++      this.remainingTimeMs = Math.max(0, this.remainingTimeMs - elapsed);
++      this.isPaused = true;
++    }
++  }
++
++  private resumeAutoDismissTimer() {
++    if (
++      !this.isHovered &&
++      !this.isFocused &&
++      this.isPaused &&
++      this.isOpenInternal
++    ) {
++      this.isPaused = false;
++      if (this.remainingTimeMs <= 0) {
++        this.close(CLOSE_REASONS.TIMEOUT);
++        return;
++      }
++      this.timerStartTime = Date.now();
++      this.scheduleAutoDismiss(this.remainingTimeMs);
++    }
++  }
++
++  private readonly handleMouseEnter = () => {
++    this.isHovered = true;
++    this.pauseAutoDismissTimer();
++  };
++
++  private readonly handleMouseLeave = () => {
++    this.isHovered = false;
++    if (!this.isFocused) {
++      this.resumeAutoDismissTimer();
++    }
++  };
++
++  private readonly handleFocusIn = () => {
++    this.isFocused = true;
++    this.pauseAutoDismissTimer();
++  };
++
++  private readonly handleFocusOut = () => {
++    this.isFocused = false;
++    if (!this.isHovered) {
++      this.resumeAutoDismissTimer();
++    }
++  };
++
++  private readonly handleKeyDown = (event: KeyboardEvent) => {
++    if (event.key === 'Escape' && this.isOpenInternal) {
++      event.preventDefault();
++      this.close(CLOSE_REASONS.DISMISS);
++    }
++  };
++
++  private readonly handleClick = (event: MouseEvent) => {
++    const path = event.composedPath();
++    for (const target of path) {
++      if (!(target instanceof HTMLElement)) continue;
++      if (
++        target.getAttribute('slot') === 'action' ||
++        target.classList.contains('snackbar-action')
++      ) {
++        this.close(CLOSE_REASONS.ACTION);
++        return;
++      }
++      if (
++        target.getAttribute('slot') === 'dismiss' ||
++        target.classList.contains('snackbar-dismiss')
++      ) {
++        this.close(CLOSE_REASONS.DISMISS);
++        return;
++      }
++    }
++  };
++
++  private readonly handleDismissClick = (event: MouseEvent) => {
++    event.stopPropagation();
++    this.close(CLOSE_REASONS.DISMISS);
++  };
++
++  override render() {
++    const classes = snackbarClasses({
++      open: this.isOpenInternal,
++      opening: this.isOpening,
++      closing: this.isClosing,
++      fixed: this.fixed,
++    });
++
++    return html`
++      <div
++        class="${classMap(classes)}"
++        role="status"
++        aria-live="polite"
++        aria-atomic="true">
++        <div class="snackbar-surface" part="surface">
++          <div class="snackbar-content">
++            <div class="snackbar-label" part="label">
++              ${this.labelText}<slot></slot>
++            </div>
++            <div class="snackbar-actions" part="actions">
++              <slot name="action" ${hasSlotted()}>
++                ${this.actionLabel?.trim()
++                  ? html`
++                      <button
++                        type="button"
++                        part="action"
++                        class="${button({
++                          color: 'text',
++                          size: 'sm',
++                          classes: {'snackbar-action': true},
++                        })}">
++                        ${this.actionLabel}
++                      </button>
++                    `
++                  : nothing}
++              </slot>
++              <slot name="dismiss" ${hasSlotted()}>
++                ${this.hasCloseButton
++                  ? html`
++                      <button
++                        type="button"
++                        part="dismiss"
++                        class="${iconButton({
++                          color: 'standard',
++                          size: 'sm',
++                          classes: {'snackbar-dismiss': true},
++                        })}"
++                        aria-label="${this.closeLabel}"
++                        @click="${this.handleDismissClick}">
++                        <svg viewBox="0 0 24 24" aria-hidden="true">
++                          <path
++                            d="M19 6.41L17.59 5 12 10.59 6.41 5 5 6.41 10.59 12 5 17.59 6.41 19 12 13.41 17.59 19 19 17.59 13.41 12z" />
++                        </svg>
++                      </button>
++                    `
++                  : nothing}
++              </slot>
++            </div>
++          </div>
++        </div>
++      </div>
++    `;
++  }
++}
+diff --git a/client/src/material-web/labs/gb/components/snackbar/snackbar.cssresult.ts b/client/src/material-web/labs/gb/components/snackbar/snackbar.cssresult.ts
+new file mode 100644
+index 0000000..b54a5c7
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/snackbar/snackbar.cssresult.ts
+@@ -0,0 +1,275 @@
++// Generated from labs/gb/components/snackbar/snackbar.scss in material-web@46a045119726ee955824676abef18d1d7f355c4a.
++// See the README in this directory; do not edit by hand.
++import {css} from 'lit';
++
++const styles = css`/*!
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++@layer md.sys, md.comp.ripple, md.comp.focus-ring, md.comp.icon-btn,
++  md.comp.button;
++@layer md.comp.snackbar {
++  :host,
++  .snackbar {
++    --action-label-text-color: var(--md-sys-color-inverse-primary);
++    --action-label-text: var(--md-sys-typescale-label-lg);
++    --action-label-text-axes: var(--md-sys-typescale-label-lg-axes);
++    --action-label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
++    --container-color: var(--md-sys-color-inverse-surface);
++    --container-elevation: var(--md-sys-elevation-shadow-3);
++    --container-shape: var(--md-sys-shape-corner-xs);
++    --icon-color: var(--md-sys-color-inverse-on-surface);
++    --icon-size: 24px;
++    --supporting-text: var(--md-sys-typescale-body-md);
++    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
++    --supporting-text-color: var(--md-sys-color-inverse-on-surface);
++    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
++    --min-width: 344px;
++    --max-width: 672px;
++    --min-height: 48px;
++    --bottom-offset: 16px;
++    --position: absolute;
++    --z-index: 1000;
++    --_close-icon-color: var(--icon-color);
++    --_close-icon-size: var(--icon-size);
++    position: var(--position);
++    inset-block-end: var(--bottom-offset);
++    inset-inline: 0;
++    inline-size: 100%;
++    box-sizing: border-box;
++    pointer-events: none;
++    z-index: var(--z-index);
++  }
++  :host([fixed]),
++  .snackbar.snackbar-fixed {
++    position: fixed;
++  }
++  .snackbar {
++    container: snackbar/inline-size;
++    display: none;
++    align-items: center;
++    justify-content: center;
++  }
++  :host > .snackbar {
++    --action-label-text-color: inherit;
++    --action-label-text: inherit;
++    --action-label-text-axes: inherit;
++    --action-label-text-tracking: inherit;
++    --container-color: inherit;
++    --container-elevation: inherit;
++    --container-shape: inherit;
++    --icon-color: inherit;
++    --icon-size: inherit;
++    --supporting-text: inherit;
++    --supporting-text-axes: inherit;
++    --supporting-text-color: inherit;
++    --supporting-text-tracking: inherit;
++    --min-width: inherit;
++    --max-width: inherit;
++    --min-height: inherit;
++    --bottom-offset: inherit;
++    --position: inherit;
++    --z-index: inherit;
++    position: static;
++    z-index: auto;
++  }
++  .snackbar.snackbar-opening,
++  .snackbar.snackbar-open,
++  .snackbar.snackbar-closing {
++    display: flex;
++  }
++  .snackbar-surface {
++    position: relative;
++    background-color: var(--container-color);
++    box-shadow: var(--container-elevation);
++    border-radius: var(--container-shape);
++    min-block-size: var(--min-height);
++    box-sizing: border-box;
++    display: flex;
++    align-items: center;
++    justify-content: space-between;
++    opacity: 0;
++    transform: scaleY(0);
++    transform-origin: center bottom;
++    pointer-events: none;
++    transition: opacity 75ms cubic-bezier(0.4, 0, 1, 1), transform 75ms cubic-bezier(0.4, 0, 1, 1);
++  }
++  .snackbar.snackbar-open .snackbar-surface {
++    opacity: 1;
++    transform: none;
++    pointer-events: auto;
++    transition: opacity 150ms cubic-bezier(0, 0, 0.2, 1), transform 150ms cubic-bezier(0, 0, 0.2, 1);
++  }
++  @starting-style {
++    .snackbar.snackbar-open .snackbar-surface {
++      opacity: 0;
++      transform: scaleY(0);
++    }
++  }
++  .snackbar.snackbar-closing .snackbar-surface {
++    opacity: 0;
++    transform: none;
++    pointer-events: none;
++    transition: opacity 75ms cubic-bezier(0.4, 0, 1, 1);
++  }
++  @media (prefers-reduced-motion: reduce) {
++    .snackbar-surface {
++      transition-duration: 0.001ms;
++    }
++  }
++  .snackbar-content {
++    --_actions-chrome: 0px;
++    flex: 1 1 auto;
++    display: flex;
++    flex-wrap: wrap;
++    align-items: center;
++    row-gap: 0;
++    padding-inline: 16px;
++    padding-block: 0 4px;
++    inline-size: 100%;
++    box-sizing: border-box;
++  }
++  .snackbar-content:is(:has(slot[name=action].has-slotted), :has(.snackbar-action)):not(:has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    --_actions-chrome: 4px;
++    padding-inline-end: 8px;
++  }
++  .snackbar-content:is(:has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    padding-inline-end: 0;
++  }
++  .snackbar-content:is(:has(slot[name=action].has-slotted), :has(.snackbar-action)):is(:has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    --_actions-chrome: 48px;
++  }
++  .snackbar-label {
++    color: var(--supporting-text-color);
++    font: var(--supporting-text);
++    letter-spacing: var(--supporting-text-tracking);
++    font-variation-settings: var(--supporting-text-axes);
++    box-sizing: border-box;
++    padding-block: 14px;
++    margin: 0;
++    margin-block-end: -4px;
++    overflow-wrap: anywhere;
++  }
++  .snackbar-actions {
++    flex: none;
++    display: flex;
++    align-items: center;
++    gap: 0;
++    margin-inline-start: auto;
++    box-sizing: border-box;
++  }
++  .snackbar-actions:is(:has(slot[name=action].has-slotted), :has(.snackbar-action)):not(:has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    margin-block-start: 4px;
++  }
++  .snackbar-actions:is(:has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    margin-block-end: -4px;
++    margin-inline-end: -4px;
++  }
++  .snackbar-actions:not(:has(slot[name=action].has-slotted), :has(.snackbar-action), :has(slot[name=dismiss].has-slotted), :has(.snackbar-dismiss)) {
++    display: none;
++  }
++  @container snackbar (inline-size < 600px) {
++    .snackbar-surface {
++      inline-size: calc(100% - 32px);
++      margin-inline: 16px;
++    }
++    .snackbar-label {
++      flex: 1 1 0;
++      min-inline-size: calc(70% - var(--_actions-chrome));
++    }
++  }
++  @container snackbar (inline-size >= 600px) {
++    .snackbar-surface {
++      inline-size: fit-content;
++      min-inline-size: var(--min-width);
++      max-inline-size: min(var(--max-width), 100% - 32px);
++      margin-inline: auto;
++    }
++    .snackbar-label {
++      flex: 1 1 calc(0.7 * (min(var(--max-width), 100cqi - 32px) - 32px) - var(--_actions-chrome));
++      max-inline-size: max-content;
++      min-inline-size: 0;
++    }
++  }
++  .snackbar-actions ::slotted([slot=action]) {
++    margin-inline-start: 4px;
++  }
++  .snackbar-action {
++    --leading-space: 12px;
++    --trailing-space: 12px;
++    --outline-width: 0;
++    --label-text-color: var(--action-label-text-color);
++    --icon-color: var(--action-label-text-color);
++    --label-text: var(--action-label-text);
++    --label-text-axes: var(--action-label-text-axes);
++    --label-text-tracking: var(--action-label-text-tracking);
++    margin-inline-start: 4px;
++    white-space: nowrap;
++    -webkit-tap-highlight-color: transparent;
++  }
++  .snackbar-action:is(:active, .active),
++  .snackbar-dismiss:is(:active, .active) {
++    --container-shape: calc(var(--container-height) / 2);
++  }
++  .snackbar-actions ::slotted(md-gb-button[slot=action]) {
++    --md-sys-color-primary: var(--action-label-text-color);
++    --md-sys-typescale-label-lg: var(--action-label-text);
++    --md-sys-typescale-label-lg-axes: var(--action-label-text-axes);
++    --md-sys-typescale-label-lg-tracking: var(--action-label-text-tracking);
++  }
++  .snackbar-actions ::slotted([slot=action]:not(md-gb-button)) {
++    color: var(--action-label-text-color);
++    background: transparent;
++    border: none;
++    font: var(--action-label-text);
++    letter-spacing: var(--action-label-text-tracking);
++    font-variation-settings: var(--action-label-text-axes);
++    cursor: pointer;
++    padding-inline: 12px;
++    block-size: 40px;
++    border-radius: 100px;
++    display: inline-flex;
++    align-items: center;
++    justify-content: center;
++    box-sizing: border-box;
++    text-transform: none;
++    outline: none;
++    white-space: nowrap;
++  }
++  .snackbar-actions ::slotted([slot=action]:not(md-gb-button):disabled) {
++    cursor: default;
++  }
++  .snackbar-actions ::slotted([slot=action]:not(md-gb-button):not(:disabled):hover) {
++    background-color: hsl(from var(--action-label-text-color) h s l/8%);
++  }
++  .snackbar-actions ::slotted([slot=action]:not(md-gb-button):focus-visible) {
++    outline: 3px solid var(--md-sys-color-secondary);
++    outline-offset: 2px;
++  }
++  .snackbar-actions ::slotted([slot=action]:not(md-gb-button):not(:disabled):active) {
++    background-color: hsl(from var(--action-label-text-color) h s l/10%);
++  }
++  .snackbar-dismiss {
++    --icon-color: var(--_close-icon-color);
++    --icon-size: var(--_close-icon-size);
++    --outline-width: 0;
++    position: relative;
++    flex-shrink: 0;
++    box-sizing: border-box;
++    margin: 4px;
++    padding: 0;
++    -webkit-tap-highlight-color: transparent;
++  }
++  .snackbar-dismiss::after {
++    content: "";
++    position: absolute;
++    inset: -4px;
++  }
++  .snackbar-dismiss svg {
++    inline-size: var(--icon-size);
++    block-size: var(--icon-size);
++    fill: currentColor;
++  }
++}`;
++
++export default styles;
+diff --git a/client/src/material-web/labs/gb/components/snackbar/snackbar.ts b/client/src/material-web/labs/gb/components/snackbar/snackbar.ts
+new file mode 100644
+index 0000000..9743368
+--- /dev/null
++++ b/client/src/material-web/labs/gb/components/snackbar/snackbar.ts
+@@ -0,0 +1,109 @@
++// @ts-nocheck -- vendored from material-web; see README.md in this directory.
++/**
++ * @license
++ * Copyright 2026 Google LLC
++ * SPDX-License-Identifier: Apache-2.0
++ */
++
++import {type ClassInfo} from 'lit/directives/class-map.js';
++import {createClassMapDirective} from '../shared/directives.js';
++
++/**
++ * Standard reasons for closing a snackbar.
++ */
++export const CLOSE_REASONS = {
++  ACTION: 'action',
++  DISMISS: 'dismiss',
++  TIMEOUT: 'timeout',
++} as const;
++
++/**
++ * Close reason type.
++ */
++export type CloseReason =
++  | (typeof CLOSE_REASONS)[keyof typeof CLOSE_REASONS]
++  | string;
++
++/**
++ * Snackbar CSS classes.
++ */
++export const SNACKBAR_CLASSES = {
++  snackbar: 'snackbar',
++  open: 'snackbar-open',
++  opening: 'snackbar-opening',
++  closing: 'snackbar-closing',
++  fixed: 'snackbar-fixed',
++} as const;
++
++/**
++ * State provided to `snackbarClasses()`.
++ */
++export interface SnackbarClassesState {
++  open?: boolean;
++  opening?: boolean;
++  closing?: boolean;
++  fixed?: boolean;
++}
++
++/**
++ * Returns the class map object for the snackbar based on given state.
++ */
++export function snackbarClasses({
++  open = false,
++  opening = false,
++  closing = false,
++  fixed = false,
++}: SnackbarClassesState = {}): ClassInfo {
++  return {
++    [SNACKBAR_CLASSES.snackbar]: true,
++    [SNACKBAR_CLASSES.open]: open,
++    [SNACKBAR_CLASSES.opening]: opening,
++    [SNACKBAR_CLASSES.closing]: closing,
++    [SNACKBAR_CLASSES.fixed]: fixed,
++  };
++}
++
++/**
++ * Sets up snackbar accessibility and keydown behavior on an element.
++ *
++ * @param snackbar The snackbar root element.
++ * @param opts Options, supports AbortSignal for cleanup.
++ */
++export function setupSnackbar(
++  snackbar: HTMLElement,
++  opts?: {signal?: AbortSignal},
++): void {
++  const handleKeyDown = (event: KeyboardEvent) => {
++    if (event.key === 'Escape') {
++      const el = snackbar as HTMLElement & {
++        open?: boolean;
++        close?: (reason?: string) => void;
++      };
++      if (el.open === false) {
++        return;
++      }
++      event.preventDefault();
++      if (typeof el.close === 'function') {
++        el.close(CLOSE_REASONS.DISMISS);
++      } else {
++        snackbar.dispatchEvent(
++          new CustomEvent('close', {
++            bubbles: true,
++            cancelable: true,
++            detail: {reason: CLOSE_REASONS.DISMISS},
++          }),
++        );
++      }
++    }
++  };
++
++  snackbar.addEventListener('keydown', handleKeyDown, opts);
++}
++
++/**
++ * A Lit directive that adds snackbar classes and setup logic to an element.
++ */
++export const snackbar = createClassMapDirective({
++  getClasses: snackbarClasses,
++  setupElement: setupSnackbar,
++});
 diff --git a/client/src/material-web/labs/gb/styles/adopt-styles.ts b/client/src/material-web/labs/gb/styles/adopt-styles.ts
 new file mode 100644
 index 0000000..cf36ae2
@@ -9651,6 +10580,67 @@ index 0000000..f5b81c2
 +        "useDefineForClassFields": false
 +    }
 +}
+diff --git a/client/tools/generate-cssresult.mjs b/client/tools/generate-cssresult.mjs
+new file mode 100644
+index 0000000..78e71f5
+--- /dev/null
++++ b/client/tools/generate-cssresult.mjs
+@@ -0,0 +1,32 @@
++// Regenerate a vendored labs/gb cssresult file from a pinned
++// material-web checkout: node tools/generate-cssresult.mjs <checkout> <component>
++import * as sass from "sass-embedded";
++import fs from "node:fs";
++import path from "node:path";
++import { fileURLToPath } from "node:url";
++
++const [checkout, component] = process.argv.slice(2);
++if (!checkout || !component) {
++    console.error("usage: generate-cssresult.mjs <material-web-checkout> <component>");
++    process.exit(1);
++}
++const src = path.join(checkout, "labs/gb/components", component, `${component}.scss`);
++const here = path.dirname(fileURLToPath(import.meta.url));
++const dest = path.join(
++    here,
++    "../src/material-web/labs/gb/components",
++    component,
++    `${component}.cssresult.ts`,
++);
++const result = sass.compile(src, { style: "expanded" });
++const css = result.css
++    .replace(/\\/g, "\\\\")
++    .replace(/`/g, "\\`")
++    .replace(/\$\{/g, "\\${");
++fs.writeFileSync(
++    dest,
++    `// Generated from labs/gb/components/${component}/${component}.scss in material-web@46a045119726ee955824676abef18d1d7f355c4a.\n` +
++        `// See the README in this directory; do not edit by hand.\n` +
++        `import {css} from 'lit';\n\nconst styles = css\`${css}\`;\n\nexport default styles;\n`,
++);
++console.log(`wrote ${dest}`);
+diff --git a/client/vitest.config.ts b/client/vitest.config.ts
+index bc62ee9..4dcdc71 100644
+--- a/client/vitest.config.ts
++++ b/client/vitest.config.ts
+@@ -5,7 +5,17 @@ import Icons from "unplugin-icons/vite";
+ import { fileURLToPath, URL } from "node:url";
+ 
+ export default defineConfig({
+-    plugins: [vue(), vueJsx(), Icons({ compiler: "vue3" })],
++    plugins: [
++        vue({
++            template: {
++                compilerOptions: {
++                    isCustomElement: (tag) => tag.startsWith("md-"),
++                },
++            },
++        }),
++        vueJsx(),
++        Icons({ compiler: "vue3" }),
++    ],
+     resolve: {
+         alias: {
+             "@": fileURLToPath(new URL("./src", import.meta.url)),
 -- 
 2.43.0
 

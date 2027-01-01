@@ -1,4 +1,4 @@
-From fcd13a9fda22d3dde9bd104081d0793bdf45f546 Mon Sep 17 00:00:00 2001
+From 29af2844dba1bd90928aa4267f382eba9701442c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -8,20 +8,560 @@ animation.
 
 Assisted-By: OpenAI, Meta, Xiaomi
 ---
- client/src/components/DropdownMenu.vue        | 177 +++++++++--
- client/src/components/tag-chip/Chip.vue       | 181 ++++++-----
- client/src/components/tag-chip/ChipMenu.vue   |   1 +
- .../components/tag-chip/ChipMenuOptions.vue   | 283 +++++++++++-------
- 4 files changed, 433 insertions(+), 209 deletions(-)
+ client/src/back-dismiss.test.ts               | 194 +++++++++
+ client/src/back-dismiss.ts                    | 284 +++++++++++++
+ client/src/components/DropdownMenu.test.ts    |  27 ++
+ client/src/components/DropdownMenu.vue        | 196 +++++++--
+ .../src/components/sidebar/main/SearchTab.vue |   2 +-
+ client/src/components/tag-chip/Chip.test.ts   | 104 +++++
+ client/src/components/tag-chip/Chip.vue       | 220 +++++++----
+ client/src/components/tag-chip/ChipMenu.vue   |   6 +
+ .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
+ .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
+ client/src/types.ts                           |   4 +
+ 11 files changed, 1335 insertions(+), 217 deletions(-)
+ create mode 100644 client/src/back-dismiss.test.ts
+ create mode 100644 client/src/back-dismiss.ts
+ create mode 100644 client/src/components/tag-chip/Chip.test.ts
+ create mode 100644 client/src/components/tag-chip/ChipMenuOptions.test.ts
 
+diff --git a/client/src/back-dismiss.test.ts b/client/src/back-dismiss.test.ts
+new file mode 100644
+index 0000000..cbfba86
+--- /dev/null
++++ b/client/src/back-dismiss.test.ts
+@@ -0,0 +1,194 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++
++// Each test gets a fresh module: the dismissal stack is module
++// state mirroring the history entries this page pushed.
++const handlers: EventListener[] = [];
++async function freshModule() {
++    vi.resetModules();
++    const add = vi.spyOn(window, "addEventListener");
++    const mod = await import("./back-dismiss");
++    mod.initBackDismiss();
++    for (const [type, handler] of add.mock.calls) {
++        if (type === "popstate") {
++            handlers.push(handler as EventListener);
++        }
++    }
++    add.mockRestore();
++    return mod;
++}
++
++afterEach(() => {
++    for (const handler of handlers.splice(0)) {
++        window.removeEventListener("popstate", handler);
++    }
++    vi.restoreAllMocks();
++    vi.useRealTimers();
++});
++
++function popState(state: unknown) {
++    const event = new PopStateEvent("popstate", { state });
++    window.dispatchEvent(event);
++    return event;
++}
++
++describe("registerBackDismiss", () => {
++    let back: ReturnType<typeof vi.spyOn>;
++    let forward: ReturnType<typeof vi.spyOn>;
++
++    beforeEach(() => {
++        vi.useFakeTimers();
++        window.history.replaceState(null, "", "/");
++        back = vi.spyOn(window.history, "back").mockImplementation(() => {});
++        forward = vi
++            .spyOn(window.history, "forward")
++            .mockImplementation(() => {});
++    });
++
++    it("pushes one entry and back closes the surface", async () => {
++        const { registerBackDismiss, isBackDismissPopState } =
++            await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        expect(window.history.state?.mochiBackDismiss).toBeDefined();
++
++        const event = popState(null);
++        expect(close).toHaveBeenCalledTimes(1);
++        expect(isBackDismissPopState(event)).toBe(true);
++        expect(back).not.toHaveBeenCalled();
++    });
++
++    it("closing from the UI removes the entry, no dead press", async () => {
++        const { registerBackDismiss, isBackDismissPopState } =
++            await freshModule();
++        const close = vi.fn();
++        const handle = registerBackDismiss(close);
++        handle.release();
++        vi.runAllTimers();
++        expect(back).toHaveBeenCalledTimes(1);
++        expect(close).not.toHaveBeenCalled();
++
++        // The popstate from removing our own entry closes nothing
++        // and is consumed, so handlers underneath ignore it.
++        const event = popState(null);
++        expect(isBackDismissPopState(event)).toBe(true);
++        expect(close).not.toHaveBeenCalled();
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("back closes only the topmost of two stacked surfaces", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const closeDrawer = vi.fn();
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeDrawer);
++        const drawerState = window.history.state;
++        registerBackDismiss(closeMenu);
++
++        popState(drawerState);
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        expect(closeDrawer).not.toHaveBeenCalled();
++
++        popState(null);
++        expect(closeDrawer).toHaveBeenCalledTimes(1);
++    });
++
++    it("skips a dismissed entry below in the same back press", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const drawer = registerBackDismiss(vi.fn());
++        const drawerState = window.history.state;
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeMenu);
++        // Drawer closed from the UI while the menu was open: its
++        // entry is dead underneath the menu's.
++        drawer.release();
++        vi.runAllTimers();
++        expect(back).not.toHaveBeenCalled();
++
++        popState(drawerState);
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        // Landed on the dead drawer entry: keep going back.
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("does not undo a navigation made from inside the surface", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const handle = registerBackDismiss(vi.fn());
++        const menuState = window.history.state;
++        // Choosing a menu item navigates, then the menu closes.
++        window.history.pushState({ router: true }, "", "/search/1/x");
++        handle.release();
++        vi.runAllTimers();
++        expect(back).not.toHaveBeenCalled();
++
++        // Back onto the dead menu entry skips it in the same press.
++        popState(menuState);
++        expect(back).toHaveBeenCalledTimes(1);
++    });
++
++    it("forward into a dismissed entry skips over it", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        const menuState = window.history.state;
++        popState(null);
++        expect(close).toHaveBeenCalledTimes(1);
++
++        popState(menuState);
++        expect(close).toHaveBeenCalledTimes(1);
++        expect(forward).toHaveBeenCalledTimes(1);
++        expect(back).not.toHaveBeenCalled();
++    });
++
++    it("reopening before the removal traversal keeps the new surface", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const first = registerBackDismiss(vi.fn());
++        first.release();
++        const closeSecond = vi.fn();
++        registerBackDismiss(closeSecond);
++        vi.runAllTimers();
++        // Removal was cancelled by the new registration.
++        expect(back).not.toHaveBeenCalled();
++        popState(null);
++        expect(closeSecond).toHaveBeenCalledTimes(1);
++    });
++
++    it("back over a router entry keeps the drawer below live", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const closeDrawer = vi.fn();
++        registerBackDismiss(closeDrawer);
++        const drawerState = window.history.state;
++        // Viewer pushes its route entry over the drawer entry,
++        // then a menu opens in the viewer.
++        window.history.pushState({ router: true }, "", "/search/1/x");
++        const closeMenu = vi.fn();
++        registerBackDismiss(closeMenu);
++
++        popState({ router: true });
++        expect(closeMenu).toHaveBeenCalledTimes(1);
++        expect(closeDrawer).not.toHaveBeenCalled();
++
++        // Back out of the viewer lands on the drawer entry; the
++        // drawer stays open for the next press.
++        popState(drawerState);
++        expect(closeDrawer).not.toHaveBeenCalled();
++        popState(null);
++        expect(closeDrawer).toHaveBeenCalledTimes(1);
++    });
++
++    it("a stale marker from a previous load does not eat the press", async () => {
++        const { registerBackDismiss } = await freshModule();
++        const close = vi.fn();
++        registerBackDismiss(close);
++        popState({
++            mochiBackDismiss: { id: 1, depth: 0, session: "old" },
++        });
++        expect(close).toHaveBeenCalledTimes(1);
++    });
++
++    it("a back press with nothing open is not consumed", async () => {
++        const { initBackDismiss, isBackDismissPopState } = await freshModule();
++        initBackDismiss();
++        const event = popState(null);
++        expect(isBackDismissPopState(event)).toBe(false);
++        expect(back).not.toHaveBeenCalled();
++    });
++});
+diff --git a/client/src/back-dismiss.ts b/client/src/back-dismiss.ts
+new file mode 100644
+index 0000000..8a0055a
+--- /dev/null
++++ b/client/src/back-dismiss.ts
+@@ -0,0 +1,284 @@
++import { onUnmounted, ref, watch } from "vue";
++
++// Browser/Android back dismisses the topmost open menu, dialog, or
++// drawer instead of navigating away. Each open surface pushes one
++// history entry for the current URL; back pops it and closes that
++// surface. Closing from the UI removes the entry again, so no dead
++// entries accumulate in the normal flow. Entries left behind by a
++// navigation from inside a surface are skipped in both directions.
++//
++// Native modal dialogs already dismiss on back where the browser
++// supports close watchers; useDialogBackDismiss only adds an entry
++// where it does not, so the two mechanisms never stack.
++
++type Entry = {
++    id: number;
++    close: () => void;
++    alive: boolean;
++    releaseTimer: ReturnType<typeof setTimeout> | null;
++};
++
++const entries: Entry[] = [];
++let current = -1;
++let nextId = 1;
++let consumed: PopStateEvent | null = null;
++let listening = false;
++// Traversals we started ourselves (removing an entry, skipping a
++// dead one). Their popstates are consumed, never a user back press
++// out of whatever is underneath, such as the viewer.
++let synthetic = 0;
++// Surfaces opened while a synthetic traversal is still queued.
++// Registering immediately would push over the entry being removed
++// and the queued traversal would then close the new surface.
++const queued: Entry[] = [];
++
++// Markers from a previous page load share depths with ours; the
++// session id tells them apart so back onto one still closes the
++// surface opened this load.
++const session = Math.random().toString(36).slice(2);
++
++type Marker = { id: number; depth: number; session: string };
++
++function markerOf(state: unknown): Marker | null {
++    if (typeof state !== "object" || state === null) {
++        return null;
++    }
++    const marker = (state as { mochiBackDismiss?: unknown }).mochiBackDismiss;
++    if (typeof marker !== "object" || marker === null) {
++        return null;
++    }
++    const { id, depth, session: markerSession } = marker as Partial<Marker>;
++    return typeof id === "number" &&
++        typeof depth === "number" &&
++        markerSession === session
++        ? { id, depth, session }
++        : null;
++}
++
++function traverse(direction: "back" | "forward") {
++    synthetic++;
++    window.history[direction]();
++}
++
++function flushQueued() {
++    while (queued.length > 0 && synthetic === 0) {
++        const entry = queued.shift()!;
++        if (entry.alive) {
++            pushEntry(entry);
++        }
++    }
++}
++
++function onPopState(event: PopStateEvent) {
++    consumed = null;
++    const depth = markerOf(event.state)?.depth ?? null;
++
++    if (synthetic > 0) {
++        synthetic--;
++        consumed = event;
++        if (depth !== null) {
++            current = depth;
++            if (entries[current] && !entries[current].alive) {
++                traverse("back");
++            }
++        } else if (current >= 0 && !entries[current]?.alive) {
++            current--;
++        }
++        flushQueued();
++        return;
++    }
++
++    if (depth !== null && depth > current) {
++        // Forward into a dismissed entry: skip over it so the
++        // route beyond stays reachable.
++        current = depth;
++        consumed = event;
++        traverse("forward");
++        return;
++    }
++
++    if (depth !== null && depth === current) {
++        // Back from an entry pushed over ours (a navigation from
++        // inside the surface) onto our entry. A dismissed surface
++        // is skipped; a live one stays open.
++        if (entries[current] && !entries[current].alive) {
++            consumed = event;
++            traverse("back");
++        }
++        return;
++    }
++
++    // Backwards. The destination may be a router entry between our
++    // entries (the viewer over the drawer), which has no marker;
++    // entries below it stay live for the next press.
++    const destination = depth ?? current - 1;
++    const leaving = entries.slice(destination + 1, current + 1);
++    current = destination;
++    const live = leaving.filter((entry) => entry.alive);
++    if (live.length > 0) {
++        consumed = event;
++    }
++    try {
++        // Multi-step jumps close every surface passed, topmost
++        // first.
++        for (const entry of live.reverse()) {
++            entry.alive = false;
++            entry.close();
++        }
++    } finally {
++        if (entries[current] && !entries[current].alive) {
++            // Landed on an entry dismissed earlier; keep going
++            // back in the same press.
++            consumed = event;
++            traverse("back");
++        }
++    }
++}
++
++// Register the popstate listener before any surface mounts, so a
++// consumed back press is marked before the viewer's own listener
++// runs. Safe to call more than once.
++export function initBackDismiss() {
++    if (listening) {
++        return;
++    }
++    listening = true;
++    window.addEventListener("popstate", onPopState);
++}
++
++// True when this popstate was a back press that dismissed a menu
++// or drawer, or a traversal we started to remove an entry. Other
++// back handlers (the viewer) must ignore it.
++export function isBackDismissPopState(event: PopStateEvent): boolean {
++    return consumed === event;
++}
++
++function pushEntry(entry: Entry) {
++    // A new entry truncates any forward entries in history; mirror
++    // that in the stack.
++    entries.length = current + 1;
++    entries.push(entry);
++    current = entries.length - 1;
++    try {
++        window.history.pushState(
++            {
++                ...(window.history.state as object | null),
++                mochiBackDismiss: {
++                    id: entry.id,
++                    depth: current,
++                    session,
++                },
++            },
++            "",
++            window.location.href,
++        );
++    } catch {
++        entries.pop();
++        current--;
++        entry.alive = false;
++    }
++}
++
++export function registerBackDismiss(close: () => void): {
++    release: () => void;
++} {
++    initBackDismiss();
++    // A pending removal is cancelled by a new surface opening over
++    // the dead entry; back will skip the dead entry instead. This
++    // also covers close-then-reopen in the same task.
++    for (const other of entries) {
++        if (other.releaseTimer !== null) {
++            clearTimeout(other.releaseTimer);
++            other.releaseTimer = null;
++        }
++    }
++    const entry: Entry = {
++        id: nextId++,
++        close,
++        alive: true,
++        releaseTimer: null,
++    };
++    if (synthetic > 0) {
++        queued.push(entry);
++    } else {
++        pushEntry(entry);
++    }
++    return {
++        release() {
++            if (!entry.alive) {
++                return;
++            }
++            entry.alive = false;
++            const queuedAt = queued.indexOf(entry);
++            if (queuedAt !== -1) {
++                queued.splice(queuedAt, 1);
++                return;
++            }
++            // Remove our entry on the next task, and only while it
++            // is still current: a navigation from inside the
++            // surface in the meantime must not be undone. The dead
++            // entry is then skipped on the way back instead.
++            entry.releaseTimer = setTimeout(() => {
++                entry.releaseTimer = null;
++                if (markerOf(window.history.state)?.id === entry.id) {
++                    traverse("back");
++                }
++            }, 0);
++        },
++    };
++}
++
++// While `open` is true, back dismisses via `close` instead of
++// navigating. Closing any other way removes the history entry.
++// A surface already open at mount gets no entry: it was not opened
++// this session, and pushing on load would truncate restored
++// forward history. Pass `immediate` for surfaces that mount open.
++export function useBackDismiss(
++    open: () => boolean,
++    close: () => void,
++    immediate = false,
++) {
++    let handle: { release: () => void } | null = null;
++    watch(
++        open,
++        (isOpen) => {
++            if (isOpen && !handle) {
++                handle = registerBackDismiss(close);
++            } else if (!isOpen && handle) {
++                handle.release();
++                handle = null;
++            }
++        },
++        { immediate, flush: "sync" },
++    );
++    onUnmounted(() => handle?.release());
++}
++
++// Back dismissal for a modal dialog. Where close watchers exist
++// the browser already dismisses native modal dialogs on back, so
++// no entry is added; elsewhere an entry makes back close the
++// dialog before anything underneath it.
++export function useDialogBackDismiss(
++    open: () => boolean,
++    close: () => void,
++    immediate = false,
++) {
++    if ("CloseWatcher" in window) {
++        return;
++    }
++    useBackDismiss(open, close, immediate);
++}
++
++// Open-state tracking for an md-dialog, for useDialogBackDismiss.
++export function useDialogOpenState() {
++    const open = ref(false);
++    return {
++        open,
++        onOpen: () => {
++            open.value = true;
++        },
++        onClosed: () => {
++            open.value = false;
++        },
++    };
++}
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index 9d932ba..ac85958 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -210,6 +210,33 @@ describe("DropdownMenu", () => {
+             expect(dropdown()).not.toBeNull();
+         });
+ 
++
++        it("menuitem click closes, data-keep-open item does not", async () => {
++            document.body.appendChild(anchorEl!);
++            wrapper = mount(DropdownMenu, {
++                props: {
++                    el: () => anchorEl,
++                    show: true,
++                    menuLabel: "Actions",
++                    "onUpdate:show": (v: boolean) => {
++                        wrapper!.setProps({ show: v });
++                    },
++                },
++                slots: {
++                    default:
++                        '<button role="menuitem" data-keep-open>Hide tag</button>' +
++                        '<button role="menuitem">Confirm hide tag</button>',
++                },
++            });
++            await nextTick();
++            const [hide, confirm] = dropdown()!.querySelectorAll("button");
++            await click(hide);
++            expect(dropdown()).not.toBeNull();
++            await click(confirm);
++            await nextTick();
++            expect(dropdown()).toBeNull();
++        });
++
+         it("closes when clicking elsewhere", async () => {
+             await opened();
+ 
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 1224ed8..2b2294b 100644
+index 488ac47..d6d34d4 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
-@@ -1,10 +1,14 @@
+@@ -1,13 +1,33 @@
  <script setup lang="ts">
 -import { computed, toValue, useTemplateRef } from "vue";
 +import { computed, nextTick, toValue, useTemplateRef, watch } from "vue";
++import { useBackDismiss } from "@/back-dismiss";
  import { useDismiss, useViewportSize } from "@/composable";
  import type { RefOrGetter } from "@/types";
  
@@ -35,7 +575,25 @@ index 1224ed8..2b2294b 100644
  const show = defineModel("show", { required: true });
  
  const viewport = useViewportSize();
-@@ -15,6 +19,80 @@ useDismiss(
++// A menu anchored inside the modal viewer dialog must
++// render inside it: teleported to body it sits under the
++// top layer and inert
++const teleportTarget = computed(() =>
++    toValue(props.el)?.closest(".fullscreen-viewer")
++        ? ".fullscreen-viewer"
++        : "body",
++);
++// Back dismisses the menu instead of navigating away
++useBackDismiss(
++    () => show.value === true,
++    () => {
++        show.value = false;
++    },
++);
+ useDismiss(
+     () => [container, props.el],
+     () => {
+@@ -15,6 +35,81 @@ useDismiss(
      },
  );
  
@@ -103,7 +661,8 @@ index 1224ed8..2b2294b 100644
 +    if (
 +        !props.menuLabel ||
 +        !(event.target instanceof Element) ||
-+        !event.target.closest('[role="menuitem"]')
++        !event.target.closest('[role="menuitem"]') ||
++        event.target.closest("[data-keep-open]")
 +    )
 +        return;
 +    const trigger = toValue(props.el);
@@ -116,11 +675,13 @@ index 1224ed8..2b2294b 100644
  const menuPosition = computed(() => {
      const el = toValue(props.el);
  
-@@ -54,7 +132,17 @@ const menuPosition = computed(() => {
+@@ -53,8 +148,18 @@ const menuPosition = computed(() => {
+ </script>
  
  <template>
-     <Teleport to="body">
+-    <Teleport to="body">
 -        <div v-if="show" ref="container" class="dropdown" :style="menuPosition">
++    <Teleport :to="teleportTarget">
 +        <div
 +            v-if="show"
 +            ref="container"
@@ -135,7 +696,7 @@ index 1224ed8..2b2294b 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,43 +151,86 @@ const menuPosition = computed(() => {
+@@ -63,45 +168,88 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -150,8 +711,10 @@ index 1224ed8..2b2294b 100644
      width: max-content;
 -    box-shadow: 0 0 0.8rem black;
 -    padding: 4px 0;
-+}
-+
+     max-height: calc(100dvh - var(--md-sys-space-200));
+     overflow-y: auto;
+ }
+ 
 +// Ungrouped content keeps the single container treatment.
 +.dropdown:not(:has(> .menu-group)) {
 +    @include md-menu-base;
@@ -179,8 +742,8 @@ index 1224ed8..2b2294b 100644
 +
 +.dropdown :deep(.menu-group:only-child) {
 +    @include md-menu-group-only;
- }
- 
++}
++
  .dropdown :deep(.dropdown-option) {
 -    .bi {
 -        margin-right: 0.4rem;
@@ -242,8 +805,131 @@ index 1224ed8..2b2294b 100644
 +    @include md-menu-item-last-child;
  }
  </style>
+diff --git a/client/src/components/sidebar/main/SearchTab.vue b/client/src/components/sidebar/main/SearchTab.vue
+index 39a08d3..52cda8e 100644
+--- a/client/src/components/sidebar/main/SearchTab.vue
++++ b/client/src/components/sidebar/main/SearchTab.vue
+@@ -66,7 +66,7 @@ const styledTags = computed(() => {
+             <TagList
+                 :jiggle="true"
+                 :tags="styledTags"
+-                :actions="{ edit: true }"
++                :actions="{ edit: true, hideCheck: true }"
+             />
+ 
+             <SearchFooterButtons />
+diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
+new file mode 100644
+index 0000000..3acbf0d
+--- /dev/null
++++ b/client/src/components/tag-chip/Chip.test.ts
+@@ -0,0 +1,104 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import { nextTick } from "vue";
++import Chip from "@/components/tag-chip/Chip.vue";
++import { SearchQuery } from "@/search";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("vue-router", async (importOriginal) => {
++    const actual = await importOriginal<typeof import("vue-router")>();
++    return {
++        ...actual,
++        useRouter: () => ({
++            resolve: () => ({ path: "/search/1/dog" }),
++        }),
++    };
++});
++
++function mountChip(style: ChipStyle, actions?: ChipActions) {
++    return mount(Chip, {
++        props: { tag: { tag: makeTag("dog"), style }, actions },
++    });
++}
++
++function checkIcon(wrapper: ReturnType<typeof mountChip>) {
++    return wrapper
++        .findAll("md-gb-icon")
++        .some((icon) => icon.text() === "check");
++}
++
++describe("Chip check indicator", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    it("shows the check when the chip's tag is in the query", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default");
++
++        expect(checkIcon(wrapper)).toBe(true);
++        expect(wrapper.find(".chip").classes()).toContain("selected");
++    });
++
++    it("ignores a parent-passed checkmark style outside the query", () => {
++        store.query = new SearchQuery();
++
++        const wrapper = mountChip("checkmark");
++
++        expect(checkIcon(wrapper)).toBe(false);
++        expect(wrapper.find(".chip").classes()).not.toContain("selected");
++    });
++
++    it("tracks the query as it changes", async () => {
++        store.query = new SearchQuery();
++        const wrapper = mountChip("default");
++        expect(checkIcon(wrapper)).toBe(false);
++
++        store.query.includeTag(makeTag("dog"));
++        await nextTick();
++        expect(checkIcon(wrapper)).toBe(true);
++
++        store.query.removeTag(makeTag("dog"));
++        await nextTick();
++        expect(checkIcon(wrapper)).toBe(false);
++    });
++
++    it("suppresses the check in the search query list", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default", { edit: true, hideCheck: true });
++
++        expect(checkIcon(wrapper)).toBe(false);
++        expect(wrapper.find(".chip").classes()).not.toContain("selected");
++    });
++
++    it("suppresses the check on static illustration chips", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        const wrapper = mountChip("default", { static: true });
++
++        expect(checkIcon(wrapper)).toBe(false);
++    });
++
++    it("activates on Enter and Space, toggling the menu", async () => {
++        const wrapper = mountChip("default");
++        const link = wrapper.find("a");
++        await link.trigger("keydown", { key: "Enter" });
++        expect(store.chipMenu?.tag.name).toBe("dog");
++        await link.trigger("keydown", { key: " " });
++        expect(store.chipMenu).toBeNull();
++        await link.trigger("keydown", { key: " " });
++        expect(store.chipMenu?.tag.name).toBe("dog");
++    });
++
++    it("shows visibility_off for a hidden tag", () => {
++        const wrapper = mountChip("blacklist");
++
++        const icons = wrapper.findAll("md-gb-icon").map((i) => i.text());
++        expect(icons).toContain("visibility_off");
++        expect(icons).not.toContain("block");
++    });
++});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..b371720 100644
+index 5929345..9be09f2 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,16 +1,14 @@
@@ -274,20 +960,61 @@ index 5929345..b371720 100644
  const chipRef = useTemplateRef("chip");
  
  const favTags = store.favoriteTags();
-@@ -29,8 +26,8 @@ const isFavorited = computed(
+@@ -27,10 +24,29 @@ const isFavorited = computed(
+     () => favTags.value.findIndex((t) => t.name === tag.tag.name) !== -1,
+ );
  
++// The chip checks the current query itself; parents do not pass
++// inclusion state. Static illustrations and the search query list
++// (where the check is redundant) never show it
++const blacklist = store.blacklist();
++const isHidden = computed(
++    () =>
++        !actions.static && blacklist.value.some((t) => t.name === tag.tag.name),
++);
++
++const showCheck = computed(
++    () =>
++        !actions.static &&
++        !actions.hideCheck &&
++        store.query.isIncluded(tag.tag.name),
++);
++
  const cls = computed(() => ({
      [`tag-${tag.tag.type}`]: true,
-+    selected: tag.style === "checkmark",
-     strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
+-    strikethrough: tag.style === "strikethrough" || tag.style === "blacklist",
 -    jiggle: jiggle && !hasJiggled.value,
++    selected: showCheck.value,
++    strikethrough:
++        tag.style === "strikethrough" ||
++        tag.style === "blacklist" ||
++        isHidden.value,
  }));
  
  const router = useRouter();
-@@ -76,29 +73,40 @@ function onClickLink(e: MouseEvent) {
+@@ -63,6 +79,17 @@ function onClick() {
      }
  }
  
++// The chip is a link wrapping a clickable div: Enter fires
++// click on the link (prevented below) and Space scrolls, so
++// neither reached the div handler. Activate explicitly
++function onKeydown(e: KeyboardEvent) {
++    if (actions.static || (e.key !== "Enter" && e.key !== " ")) {
++        return;
++    }
++    e.preventDefault();
++    onClick();
++}
++
+ function onClickLink(e: MouseEvent) {
+     if (actions.static) {
+         e.preventDefault();
+@@ -75,30 +102,38 @@ function onClickLink(e: MouseEvent) {
+         e.preventDefault();
+     }
+ }
+-
 -onMounted(() => {
 -    if (jiggle) {
 -        // Prevents the jiggle animation from playing when the sidebar
@@ -308,6 +1035,7 @@ index 5929345..b371720 100644
 +        :href="actions.static ? undefined : openInNewTabLink"
 +        target="_blank"
 +        @click="onClickLink"
++        @keydown="onKeydown"
 +    >
 +        <div
 +            class="chip"
@@ -322,16 +1050,13 @@ index 5929345..b371720 100644
 -                    class="bi"
 -                    v-if="tag.style === 'blacklist'" /><IconHeartFill
 -                    class="fav-heart bi"
-+                ><md-gb-icon
-+                    class="ui-icon"
-+                    v-if="tag.style === 'checkmark'"
-+                    aria-hidden="true"
++                ><md-gb-icon class="ui-icon" v-if="showCheck" aria-hidden="true"
 +                    >check</md-gb-icon
 +                ><md-gb-icon
 +                    class="ui-icon"
-+                    v-if="tag.style === 'blacklist'"
++                    v-if="tag.style === 'blacklist' || isHidden"
 +                    aria-hidden="true"
-+                    >block</md-gb-icon
++                    >visibility_off</md-gb-icon
 +                ><md-gb-icon
 +                    class="icon-filled fav-heart ui-icon"
                      v-if="showHeart && isFavorited"
@@ -343,34 +1068,33 @@ index 5929345..b371720 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +116,96 @@ onMounted(() => {
+@@ -108,87 +143,104 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
 -@import "@/assets/colors";
 +@import "@/assets/md-chip";
  
- .chip {
+-.chip {
 -    padding: 0.5rem 0.6rem;
 -    border: none;
 -    border-radius: 0.5rem;
 -    display: inline-block;
-+    @include md-chip-root;
-+    @include md-chip-base;
-     word-break: break-all;
-     cursor: pointer;
+-    word-break: break-all;
+-    cursor: pointer;
 -    color: #fff;
 -    text-shadow: 0 0 2px black;
 -    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
++a:focus-visible {
++    outline: none;
  
 -    .warning {
 -        color: #f44;
--    }
--}
-+    // A collapsed icons span takes no gap before the label; the
-+    // deprecated warning keeps its spacing from the margin.
-+    &:has(> .icons:empty) {
-+        --gap-horizontal: 0px;
++    .chip {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
+     }
+ }
  
 -.icons:not(:empty) {
 -    display: inline-flex;
@@ -380,25 +1104,37 @@ index 5929345..b371720 100644
 -    position: relative;
 -    vertical-align: middle;
 -}
--
++.chip {
++    @include md-chip-root;
++    @include md-chip-base;
++    word-break: break-all;
++    cursor: pointer;
+ 
 -.strikethrough {
 -    filter: brightness(0.85);
 -    text-decoration: line-through;
 -}
-+        .warning {
-+            margin-inline-start: var(--md-sys-space-100);
-+        }
-+    }
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
  
 -@keyframes jiggle-anim {
 -    0% {
 -        transform: scale(0.9);
-+    &.selected {
-+        @include md-chip-selected;
++        .warning {
++            margin-inline-start: var(--md-sys-space-100);
++        }
      }
  
 -    33% {
 -        transform: scale(1.1);
++    &.selected {
++        @include md-chip-selected;
+     }
+ 
+-    66% {
+-        transform: scale(0.95);
 +    // Semantic tag types carry their harmonized type color on
 +    // the label and outline until selected, when the type's
 +    // container pair takes over. Excluded semantic chips dim
@@ -417,44 +1153,45 @@ index 5929345..b371720 100644
 +        }
      }
  
--    66% {
--        transform: scale(0.95);
-+    &:active {
-+        @include md-chip-pressed;
-     }
- 
 -    100% {
 -        transform: scale(1);
-+    &:has(> .icons:not(:empty)) {
-+        @include md-chip-with-leading-icon;
++    &:active {
++        @include md-chip-pressed;
      }
 -}
  
 -.jiggle {
 -    animation: 300ms linear 0s jiggle-anim;
 -}
-+    &:is(:disabled, .disabled, [aria-disabled="true"]) {
-+        @include md-chip-disabled;
++    &:has(> .icons:not(:empty)) {
++        @include md-chip-with-leading-icon;
++    }
  
 -.fav-heart {
 -    font-size: 0.8em;
+-}
++    &:is(:disabled, .disabled, [aria-disabled="true"]) {
++        @include md-chip-disabled;
+ 
+-.tag-deprecated,
+-.tag-tag {
+-    background-color: #303030;
+-    color: hsl(208, 56%, 75%);
 -}
 +        &.selected {
 +            @include md-chip-disabled-selected;
 +        }
 +    }
  
--.tag-deprecated,
--.tag-tag {
--    background-color: #303030;
--    color: hsl(208, 56%, 75%);
+-.tag-artist {
+-    background-color: #7b1414;
 +    .warning {
 +        color: var(--md-sys-color-error);
 +    }
  }
  
--.tag-artist {
--    background-color: #7b1414;
+-.tag-copyright {
+-    background-color: #721d72;
 -}
 +.icons {
 +    color: var(--leading-icon-color);
@@ -468,16 +1205,13 @@ index 5929345..b371720 100644
 +    flex: none;
 +    overflow: hidden;
  
--.tag-copyright {
--    background-color: #721d72;
--}
+-.tag-character {
+-    background-color: #126112;
 +    // With no icon the span holds only v-if comments: collapse
 +    // it, or as a flex item it still takes the chip's gap and
 +    // pushes the label off-centre.
 +    width: 0;
- 
--.tag-character {
--    background-color: #126112;
++
 +    &:not(:empty) {
 +        width: auto;
 +    }
@@ -491,26 +1225,185 @@ index 5929345..b371720 100644
  
 -.tag-unknown {
 -    background-color: #44527d;
-+
 +.fav-heart {
 +    font-size: 0.8em;
 +    color: var(--md-sys-color-tertiary);
  }
  </style>
 diff --git a/client/src/components/tag-chip/ChipMenu.vue b/client/src/components/tag-chip/ChipMenu.vue
-index 5e0d401..680f63e 100644
+index 5e0d401..b0c5df3 100644
 --- a/client/src/components/tag-chip/ChipMenu.vue
 +++ b/client/src/components/tag-chip/ChipMenu.vue
-@@ -16,6 +16,7 @@ const show = computed({
+@@ -4,6 +4,10 @@ import store from "@/store";
+ import DropdownMenu from "../DropdownMenu.vue";
+ import ChipMenuOptions from "./ChipMenuOptions.vue";
+ 
++const inViewer = computed(() => {
++    const anchor = toValue(store.chipMenu?.anchor);
++    return !!anchor?.closest(".fullscreen-viewer");
++});
+ const show = computed({
+     get: () => store.chipMenu !== null,
+     set: (v: boolean) => {
+@@ -16,6 +20,8 @@ const show = computed({
  
  <template>
      <DropdownMenu
 +        menu-label="Tag actions"
++        :popup-class="inViewer ? 'mochi-viewer-dark' : undefined"
          :el="() => toValue(store.chipMenu?.anchor) ?? null"
          v-model:show="show"
      >
+diff --git a/client/src/components/tag-chip/ChipMenuOptions.test.ts b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+new file mode 100644
+index 0000000..13890fe
+--- /dev/null
++++ b/client/src/components/tag-chip/ChipMenuOptions.test.ts
+@@ -0,0 +1,142 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
++import { SearchQuery } from "@/search";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++import type { ChipActions } from "@/types";
++
++vi.mock("vue-router", async (importOriginal) => {
++    const actual = await importOriginal<typeof import("vue-router")>();
++    return {
++        ...actual,
++        useRouter: () => ({
++            resolve: () => ({ path: "/search/1/dog" }),
++        }),
++    };
++});
++
++function mountMenu(actions?: ChipActions) {
++    return mount(ChipMenuOptions, {
++        props: { onClick: vi.fn(), tag: makeTag("dog"), actions },
++    });
++}
++
++// Visible menu items as "icon label", grouped as rendered.
++function groups(wrapper: ReturnType<typeof mountMenu>) {
++    return wrapper.findAll(".menu-group").map((group) =>
++        group
++            .findAll(".dropdown-option")
++            .filter(
++                (item) =>
++                    (item.element as HTMLElement).style.display !== "none",
++            )
++            .map((item) => item.text().replace(/\s+/g, " ").trim()),
++    );
++}
++
++describe("ChipMenuOptions vocabulary and order", () => {
++    beforeEach(() => {
++        resetStore();
++    });
++
++    it("groups Remove and Include/Exclude, then Open, Favorite, Hide", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        expect(groups(mountMenu())).toEqual([
++            ["close Remove", "remove Exclude"],
++            [
++                "open_in_new Open in new tab",
++                "favorite Favorite",
++                "visibility_off Hide tag",
++            ],
++        ]);
++    });
++
++    it("offers Include and Exclude for a tag outside the query", () => {
++        store.query = new SearchQuery();
++
++        expect(groups(mountMenu())).toEqual([
++            ["add Include", "remove Exclude"],
++            [
++                "open_in_new Open in new tab",
++                "favorite Favorite",
++                "visibility_off Hide tag",
++            ],
++        ]);
++    });
++
++    it("keeps Edit first where offered, before Remove", () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++
++        expect(groups(mountMenu({ edit: true }))[0]).toEqual([
++            "edit Edit",
++            "close Remove",
++            "remove Exclude",
++        ]);
++    });
++
++    it("never says blacklist and hides with normal colour", () => {
++        store.query = new SearchQuery();
++        const wrapper = mountMenu();
++
++        expect(wrapper.text().toLowerCase()).not.toContain("blacklist");
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        expect(hide?.classes()).not.toContain("blacklist");
++    });
++
++    it("confirms hiding, then offers Unhide tag", async () => {
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++        const wrapper = mountMenu();
++
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        await hide?.trigger("click");
++        expect(groups(wrapper)[1]).toContain("visibility_off Confirm hide tag");
++
++        const confirm = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Confirm hide tag"));
++        await confirm?.trigger("click");
++
++        expect(store.blacklist().value.map((t) => t.name)).toContain("dog");
++        expect(store.query.isIncluded("dog")).toBe(false);
++        expect(groups(mountMenu())).toEqual([["visibility Unhide tag"]]);
++    });
++
++    it("hide enqueues Hidden snackbar with Undo restoring query", async () => {
++        const refresh = vi
++            .spyOn(store, "searchAndUpdateResults")
++            .mockResolvedValue(undefined);
++        store.query = new SearchQuery({ include: [makeTag("dog")] });
++        const wrapper = mountMenu();
++        const hide = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Hide tag"));
++        await hide?.trigger("click");
++        const confirm = wrapper
++            .findAll(".dropdown-option")
++            .find((item) => item.text().includes("Confirm hide tag"));
++        await confirm?.trigger("click");
++
++        const snackbar = store.snackbars.at(-1);
++        expect(snackbar?.label).toBe("Hidden, see Settings > Hidden Tags");
++        expect(snackbar?.actionLabel).toBe("Undo");
++        expect(store.query.isIncluded("dog")).toBe(false);
++
++        store.dismissSnackbar(snackbar!.id, "action");
++        await vi.waitFor(() =>
++            expect(store.blacklist().value.map((t) => t.name)).not.toContain(
++                "dog",
++            ),
++        );
++        expect(store.query.isIncluded("dog")).toBe(true);
++        expect(refresh).toHaveBeenCalledWith(
++            expect.objectContaining({ force: true }),
++        );
++        refresh.mockRestore();
++    });
++});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..5090df7 100644
+index e863c18..3bfe51c 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
 @@ -1,16 +1,9 @@
@@ -531,7 +1424,7 @@ index e863c18..5090df7 100644
  
  const showBlacklistConfirm = ref(false);
  const {
-@@ -40,11 +33,64 @@ const blacklistIndex = computed(() =>
+@@ -40,11 +33,67 @@ const blacklistIndex = computed(() =>
      blacklist.value.findIndex((t) => tag.name === t.name),
  );
  const isBlacklisted = computed(() => blacklistIndex.value !== -1);
@@ -577,40 +1470,127 @@ index e863c18..5090df7 100644
 +    () => actions.value.favorite && !isBlacklisted.value,
 +);
 +
-+// The item groups, in order: edit and the include/exclude
-+// toggle (include takes the exclude slot when it renders
-+// instead), open in new tab and favorite, then remove and
-+// the blacklist actions. A group renders when any of its
-+// items does; the blacklist group also renders for the
-+// blacklist actions, whose items key off the action alone.
++// The item groups, in order: remove and the include/exclude
++// actions (edit first where offered), then open in new tab,
++// favorite, and hide tag. A group renders when any of its items
++// does; the second group also renders for the hide actions,
++// whose items key off the action alone.
 +const showQueryGroup = computed(
-+    () => showEdit.value || showInclude.value || showExclude.value,
++    () =>
++        showEdit.value ||
++        showRemove.value ||
++        showInclude.value ||
++        showExclude.value,
 +);
 +const showOpenGroup = computed(
-+    () => showOpenInNewTab.value || showFavorite.value,
-+);
-+const showRemoveGroup = computed(
-+    () => showRemove.value || (actions.value.blacklist && !policyManaged.value),
++    () =>
++        showOpenInNewTab.value ||
++        showFavorite.value ||
++        (actions.value.blacklist && !policyManaged.value),
 +);
 +
  const openInNewTabUrl = computed(() => {
      const router = useRouter();
      const url = router.resolve({
-@@ -64,6 +110,7 @@ function onBlacklist() {
+@@ -63,10 +112,63 @@ function onBlacklist() {
+     showBlacklistConfirm.value = true;
  }
  
++function querySnapshot() {
++    return {
++        included: store.query.isIncluded(tag.name),
++        excluded: store.query.isExcluded(tag.name),
++    };
++}
++
++// Hiding filters the loaded results in place; undoing must
++// refetch or the grid stays empty until a manual reload.
++function refreshResults() {
++    void store
++        .searchAndUpdateResults({ query: store.query, force: true })
++        .catch(() => {});
++}
++
++function restoreQuery(snapshot: { included: boolean; excluded: boolean }) {
++    if (snapshot.included) {
++        store.query.includeTag(tag);
++    } else if (snapshot.excluded) {
++        store.query.excludeTag(tag);
++    } else {
++        store.query.removeTag(tag);
++    }
++}
++
  function onConfirmBlacklist() {
+-    store.addToBlacklist([tag]);
 +    if (policyManaged.value) return;
-     store.addToBlacklist([tag]);
++    const snapshot = querySnapshot();
++    const request = store.addToBlacklist([tag]);
      store.query.removeTag(tag);
      onClick();
-@@ -95,101 +142,135 @@ function onUnfavorite() {
++    store.showSnackbar({
++        label: "Hidden, see Settings > Hidden Tags",
++        actionLabel: "Undo",
++        timeoutMs: 8000,
++        onAction: () => {
++            void store
++                .removeFromBlacklist([tag.name])
++                .then(() => {
++                    restoreQuery(snapshot);
++                    refreshResults();
++                })
++                .catch(() => {
++                    store.showSnackbar({
++                        label: "Could not unhide tag",
++                        kind: "error",
++                    });
++                });
++        },
++    });
++    void request.catch(() => {
++        restoreQuery(snapshot);
++        store.showSnackbar({
++            label: "Could not hide tag",
++            kind: "error",
++        });
++    });
+ }
+ 
+ function onExclude() {
+@@ -95,101 +197,166 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
+-    store.removeFromBlacklist([blacklist.value[blacklistIndex.value].name]);
 +    if (policyManaged.value) return;
-     store.removeFromBlacklist([blacklist.value[blacklistIndex.value].name]);
++    const snapshot = querySnapshot();
++    const request = store.removeFromBlacklist([tag.name]);
      onClick();
++    store.showSnackbar({
++        label: "Unhidden",
++        actionLabel: "Undo",
++        timeoutMs: 8000,
++        onAction: () => {
++            void store
++                .addToBlacklist([tag])
++                .then(() => {
++                    restoreQuery(snapshot);
++                    refreshResults();
++                })
++                .catch(() => {
++                    store.showSnackbar({
++                        label: "Could not hide tag",
++                        kind: "error",
++                    });
++                });
++        },
++    });
++    void request.catch(() => {
++        store.showSnackbar({
++            label: "Could not unhide tag",
++            kind: "error",
++        });
++    });
  }
  </script>
  
@@ -670,7 +1650,74 @@ index e863c18..5090df7 100644
 +            @click="onEdit"
 +        >
 +            <md-gb-icon class="ui-icon" aria-hidden="true">edit</md-gb-icon>
-+            edit
++            Edit
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showRemove"
++            @click="onRemove"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++            Remove
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showInclude"
++            @click="onAdd"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">add</md-gb-icon>
++            Include
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showExclude"
++            @click="onExclude"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">remove</md-gb-icon>
++            Exclude
++        </button>
++    </div>
++    <div class="menu-group" role="presentation" v-if="showOpenGroup">
++        <a
++            :href="openInNewTabUrl"
++            target="_blank"
++            v-if="showOpenInNewTab"
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >open_in_new</md-gb-icon
++            >
++            Open in new tab
++        </a>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showFavorite && !isFavorited"
++            @click="onFavorite"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">favorite</md-gb-icon>
++            Favorite
++        </button>
++        <button
++            class="dropdown-option btn-primary"
++            role="menuitem"
++            tabindex="-1"
++            v-if="showFavorite && isFavorited"
++            @click="onUnfavorite"
++        >
++            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
++                >favorite</md-gb-icon
++            >
++            Unfavorite
          </button>
 -    </a>
 -    <button
@@ -692,7 +1739,12 @@ index e863c18..5090df7 100644
 -        NOTE: Important to use v-show here to avoid the menu being hidden.
 -        If the button element is removed from the page the click event won't
 -        appear to have come from within the container
--        -->
++
++        <!--
++            NOTE: Important to use v-show here to avoid the menu being hidden.
++            If the button element is removed from the page the click event won't
++            appear to have come from within the container
+         -->
 -    <button
 -        class="dropdown-option btn-primary blacklist"
 -        v-show="actions.blacklist && !isBlacklisted && !showBlacklistConfirm"
@@ -718,101 +1770,31 @@ index e863c18..5090df7 100644
 +            class="dropdown-option btn-primary"
 +            role="menuitem"
 +            tabindex="-1"
-+            v-if="showInclude"
-+            @click="onAdd"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">add</md-gb-icon>
-+            include
-+        </button>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="showExclude"
-+            @click="onExclude"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">remove</md-gb-icon>
-+            exclude
-+        </button>
-+    </div>
-+    <div class="menu-group" role="presentation" v-if="showOpenGroup">
-+        <a
-+            :href="openInNewTabUrl"
-+            target="_blank"
-+            v-if="showOpenInNewTab"
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true"
-+                >open_in_new</md-gb-icon
-+            >
-+            open in new tab
-+        </a>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="actions.favorite && !isBlacklisted && !isFavorited"
-+            @click="onFavorite"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">favorite</md-gb-icon>
-+            favorite
-+        </button>
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="actions.favorite && !isBlacklisted && isFavorited"
-+            @click="onUnfavorite"
-+        >
-+            <md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
-+                >favorite</md-gb-icon
-+            >
-+            unfavorite
-+        </button>
-+    </div>
-+    <div class="menu-group" role="presentation" v-if="showRemoveGroup">
-+        <button
-+            class="dropdown-option btn-primary"
-+            role="menuitem"
-+            tabindex="-1"
-+            v-if="showRemove"
-+            @click="onRemove"
-+        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
-+            remove
-+        </button>
-+
-+        <!--
-+            NOTE: Important to use v-show here to avoid the menu being hidden.
-+            If the button element is removed from the page the click event won't
-+            appear to have come from within the container
-+            -->
-+        <button
-+            class="dropdown-option btn-primary blacklist"
-+            role="menuitem"
-+            tabindex="-1"
 +            v-show="
 +                actions.blacklist &&
 +                !policyManaged &&
 +                !isBlacklisted &&
 +                !showBlacklistConfirm
 +            "
++            data-keep-open
 +            @click="onBlacklist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">block</md-gb-icon>
-+            exclude
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            Hide tag
 +        </button>
 +        <button
-+            class="dropdown-option btn-primary blacklist"
++            class="dropdown-option btn-primary"
 +            role="menuitem"
 +            tabindex="-1"
 +            v-if="!policyManaged && !isBlacklisted && showBlacklistConfirm"
 +            @click="onConfirmBlacklist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">block</md-gb-icon>
-+            confirm exclude
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility_off</md-gb-icon
++            >
++            Confirm hide tag
 +        </button>
 +        <button
 +            class="dropdown-option btn-primary rounded"
@@ -821,21 +1803,23 @@ index e863c18..5090df7 100644
 +            v-if="actions.blacklist && isBlacklisted && !policyManaged"
 +            @click="onWhitelist"
 +        >
-+            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
-+            remove from exclusions
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >visibility</md-gb-icon
++            >
++            Unhide tag
 +        </button>
 +    </div>
  </template>
  
  <style lang="scss" scoped>
-@@ -198,16 +279,10 @@ function onWhitelist() {
+@@ -197,17 +364,7 @@ function onWhitelist() {
+ 
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  
- .blacklist {
+-.blacklist {
 -    color: #ff5d5d;
-+    color: var(--md-sys-color-error);
- }
- 
+-}
+-
  .rounded {
 -    border-radius: 4px;
 -}
@@ -847,6 +1831,21 @@ index e863c18..5090df7 100644
 +    border-radius: var(--md-sys-shape-corner-xs);
  }
  </style>
+diff --git a/client/src/types.ts b/client/src/types.ts
+index db7b49e..98ab85b 100644
+--- a/client/src/types.ts
++++ b/client/src/types.ts
+@@ -10,6 +10,10 @@ export interface ChipActions {
+ 
+     // if true, clicking the chip doesn't open a menu
+     static?: boolean;
++
++    // The search query list is the query, so a check there is
++    // redundant; the chip suppresses its own check indicator.
++    hideCheck?: boolean;
+ }
+ 
+ export type RefOrGetter<T> = Exclude<MaybeRefOrGetter<T>, T>;
 -- 
 2.43.0
 

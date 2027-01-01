@@ -1,0 +1,1151 @@
+From 759bdcecafb851ed1ec513fd5c1cbc2aa6fa7c22 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 10 Dec 2026 13:31:12 -0500
+Subject: [PATCH] [M3] Style disclosures and feedback surfaces
+
+Preserve disclosure and feedback transitions with Material dialog and
+snackbar styles.
+
+Assisted-By: OpenAI, Meta
+---
+ client/src/components/Banner.test.ts          |  52 ----
+ client/src/components/Banner.vue              |  27 ---
+ client/src/components/Collapsable.vue         | 153 ++++++++++--
+ client/src/components/FeedbackModal.vue       | 225 ++++++++++--------
+ .../components/NightlyMaintenanceBanner.vue   |  33 ++-
+ client/src/components/SnackbarHost.test.ts    |  49 ++++
+ client/src/components/SnackbarHost.vue        |  76 ++++++
+ client/src/components/StaticBanner.vue        |  44 ----
+ client/src/components/Toast.test.ts           |  36 ---
+ client/src/components/Toast.vue               |  66 -----
+ .../components/sidebar/footer/AboutTab.vue    |   2 +-
+ client/src/main.test.ts                       |  25 +-
+ client/src/main.ts                            |  14 +-
+ client/src/views/LandingView.vue              |   1 +
+ 14 files changed, 434 insertions(+), 369 deletions(-)
+ delete mode 100644 client/src/components/Banner.test.ts
+ delete mode 100644 client/src/components/Banner.vue
+ create mode 100644 client/src/components/SnackbarHost.test.ts
+ create mode 100644 client/src/components/SnackbarHost.vue
+ delete mode 100644 client/src/components/StaticBanner.vue
+ delete mode 100644 client/src/components/Toast.test.ts
+ delete mode 100644 client/src/components/Toast.vue
+
+diff --git a/client/src/components/Banner.test.ts b/client/src/components/Banner.test.ts
+deleted file mode 100644
+index e380a74..0000000
+--- a/client/src/components/Banner.test.ts
++++ /dev/null
+@@ -1,52 +0,0 @@
+-import { mount } from "@vue/test-utils";
+-import { describe, expect, it, vi } from "vitest";
+-import { ref } from "vue";
+-import Banner from "@/components/Banner.vue";
+-
+-describe("Banner", () => {
+-    const makeIndicator = () => ({
+-        show: ref(true),
+-        onHide: vi.fn(),
+-    });
+-
+-    it("renders slot content", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "warning" },
+-            slots: { default: "This is a warning" },
+-        });
+-        expect(wrapper.text()).toContain("This is a warning");
+-    });
+-
+-    it("does not render when indicator.show is false", () => {
+-        const indicator = makeIndicator();
+-        indicator.show.value = false;
+-        const wrapper = mount(Banner, {
+-            props: { indicator, type: "warning" },
+-            slots: { default: "This is a warning" },
+-        });
+-        expect(wrapper.text()).not.toContain("This is a warning");
+-    });
+-
+-    it("applies banner-warning class for type warning", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "warning" },
+-        });
+-        expect(wrapper.classes()).toContain("banner-warning");
+-    });
+-
+-    it("applies banner-info class for type info", () => {
+-        const wrapper = mount(Banner, {
+-            props: { indicator: makeIndicator(), type: "info" },
+-        });
+-        expect(wrapper.classes()).toContain("banner-info");
+-    });
+-
+-    it("calls onHide when the close button is clicked", async () => {
+-        const indicator = makeIndicator();
+-        const wrapper = mount(Banner, {
+-            props: { indicator, type: "warning" },
+-        });
+-        await wrapper.find(".banner-close").trigger("click");
+-        expect(indicator.onHide).toHaveBeenCalledTimes(1);
+-    });
+-});
+diff --git a/client/src/components/Banner.vue b/client/src/components/Banner.vue
+deleted file mode 100644
+index 0fe5785..0000000
+--- a/client/src/components/Banner.vue
++++ /dev/null
+@@ -1,27 +0,0 @@
+-<script setup lang="ts">
+-import type { Ref } from "vue";
+-import IconXLg from "~icons/bi/x-lg";
+-import StaticBanner from "./StaticBanner.vue";
+-
+-const props = defineProps<{
+-    indicator: { show: Ref<boolean>; onHide: () => void };
+-    type: "info" | "warning";
+-}>();
+-</script>
+-
+-<template>
+-    <StaticBanner v-if="indicator.show.value" :type="props.type">
+-        <div class="banner-content"><slot></slot></div>
+-        <a href="#" class="banner-close" @click.prevent="indicator.onHide()"
+-            ><IconXLg class="bi"
+-        /></a>
+-    </StaticBanner>
+-</template>
+-
+-<style lang="scss" scoped>
+-.banner-close {
+-    padding: 1rem;
+-    color: inherit;
+-    font-size: 1.7em;
+-}
+-</style>
+diff --git a/client/src/components/Collapsable.vue b/client/src/components/Collapsable.vue
+index d4dbf21..b1fa42b 100644
+--- a/client/src/components/Collapsable.vue
++++ b/client/src/components/Collapsable.vue
+@@ -1,8 +1,6 @@
+ <script setup lang="ts">
+-import { ref } from "vue";
+-import IconCaretDownFill from "~icons/bi/caret-down-fill";
+-import IconCaretRightFill from "~icons/bi/caret-right-fill";
+-import IconCaretUpFill from "~icons/bi/caret-up-fill";
++import { ref, useId } from "vue";
++import { runViewTransition } from "@/view-transition";
+ 
+ const {
+     text,
+@@ -14,27 +12,122 @@ const {
+     defaultOpen?: boolean;
+ }>();
+ const show = ref(defaultOpen);
++const root = ref<HTMLElement | null>(null);
++const content = ref<HTMLElement | null>(null);
++const toggleButton = ref<HTMLButtonElement | null>(null);
++const contentId = useId();
++
++function toggle() {
++    const scope = root.value?.parentElement;
++    const update = () => {
++        if (show.value && content.value?.contains(document.activeElement)) {
++            toggleButton.value?.focus();
++        }
++        show.value = !show.value;
++    };
++
++    if (
++        !scope ||
++        !("startViewTransition" in scope) ||
++        typeof scope.startViewTransition !== "function" ||
++        window.matchMedia?.("(prefers-reduced-motion: reduce)").matches
++    ) {
++        update();
++        return;
++    }
++
++    const sequence = String(
++        Number(scope.dataset.disclosureTransition || 0) + 1,
++    );
++    scope.dataset.disclosureTransition = sequence;
++    const disclosure = root.value;
++    disclosure?.classList.add("disclosure-transition-active");
++    if (disclosure) disclosure.dataset.disclosureSequence = sequence;
++    const transition = runViewTransition(
++        scope as HTMLElement & {
++            startViewTransition: Document["startViewTransition"];
++        },
++        update,
++    );
++    void transition?.finished
++        .finally(() => {
++            if (disclosure?.dataset.disclosureSequence === sequence) {
++                disclosure.classList.remove("disclosure-transition-active");
++                delete disclosure.dataset.disclosureSequence;
++            }
++            if (scope.dataset.disclosureTransition === sequence) {
++                delete scope.dataset.disclosureTransition;
++            }
++        })
++        .catch(() => {});
++}
+ </script>
+ 
+ <template>
+-    <button v-if="button" class="btn-primary btn-rounded" @click="show = !show">
+-        <IconCaretUpFill v-if="show" class="bi" />
+-        <IconCaretDownFill v-else class="bi" />
+-
+-        {{ text }}
+-    </button>
+-    <button v-else class="btn-unstyled" @click="show = !show">
+-        <IconCaretDownFill v-if="show" class="bi" />
+-        <IconCaretRightFill v-else class="bi" />
+-
+-        {{ text }}
+-    </button>
+-    <slot v-if="show"></slot>
++    <div ref="root" class="disclosure">
++        <button
++            ref="toggleButton"
++            v-if="button"
++            class="btn-primary btn-rounded"
++            :aria-expanded="show"
++            :aria-controls="contentId"
++            @click="toggle"
++        >
++            <md-gb-icon
++                v-if="show"
++                class="icon-filled ui-icon"
++                aria-hidden="true"
++                >arrow_drop_up</md-gb-icon
++            >
++            <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++                >arrow_drop_down</md-gb-icon
++            >
++
++            {{ text }}
++        </button>
++        <button
++            ref="toggleButton"
++            v-else
++            class="btn-unstyled"
++            :aria-expanded="show"
++            :aria-controls="contentId"
++            @click="toggle"
++        >
++            <md-gb-icon
++                v-if="show"
++                class="icon-filled ui-icon"
++                aria-hidden="true"
++                >arrow_drop_down</md-gb-icon
++            >
++            <md-gb-icon v-else class="icon-filled ui-icon" aria-hidden="true"
++                >arrow_right</md-gb-icon
++            >
++
++            {{ text }}
++        </button>
++        <div
++            :id="contentId"
++            ref="content"
++            v-show="show"
++            class="disclosure-content"
++        >
++            <slot v-if="show"></slot>
++        </div>
++    </div>
+ </template>
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/buttons";
+ 
++// Material 3 outlined button, from labs/gb's button tokens (the
++// same treatment .btn-gray gets in @/assets/md-button).
++.btn-primary {
++    --container-color: transparent;
++    --icon-color: var(--md-sys-color-on-surface-variant);
++    --label-text-color: var(--md-sys-color-on-surface-variant);
++    --outline-color: var(--md-sys-color-outline-variant);
++}
++
+ .btn-unstyled {
+     display: block;
+     border: none;
+@@ -45,3 +138,29 @@ const show = ref(defaultOpen);
+     margin: 1em 0;
+ }
+ </style>
++
++<style lang="scss">
++@media (prefers-reduced-motion: no-preference) {
++    [data-disclosure-transition] > * {
++        view-transition-name: match-element;
++        view-transition-class: disclosure-item;
++    }
++    [data-disclosure-transition]
++        > .disclosure-transition-active
++        .disclosure-content {
++        view-transition-name: disclosure-content;
++    }
++    [data-disclosure-transition]::view-transition-group(root),
++    [data-disclosure-transition]::view-transition-group(.disclosure-item) {
++        animation-duration: var(
++            --md-sys-motion-spring-default-spatial-duration
++        );
++        animation-timing-function: var(--md-sys-motion-spring-default-spatial);
++    }
++    [data-disclosure-transition]::view-transition-old(disclosure-content),
++    [data-disclosure-transition]::view-transition-new(disclosure-content) {
++        animation-duration: var(--md-sys-motion-duration-short4);
++        animation-timing-function: cubic-bezier(0.34, 0.8, 0.34, 1);
++    }
++}
++</style>
+diff --git a/client/src/components/FeedbackModal.vue b/client/src/components/FeedbackModal.vue
+index 9f48d7d..6ddf474 100644
+--- a/client/src/components/FeedbackModal.vue
++++ b/client/src/components/FeedbackModal.vue
+@@ -1,17 +1,25 @@
+ <script setup lang="ts">
+-import { ref } from "vue";
++import { nextTick, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import { useDialogBackDismiss } from "@/back-dismiss";
+ import { DISCORD_LINK } from "@/config";
+ import store from "@/store";
+-import IconEmojiFrown from "~icons/bi/emoji-frown";
+-import IconEmojiFrownFill from "~icons/bi/emoji-frown-fill";
+-import IconEmojiNeutral from "~icons/bi/emoji-neutral";
+-import IconEmojiNeutralFill from "~icons/bi/emoji-neutral-fill";
+-import IconEmojiSmile from "~icons/bi/emoji-smile";
+-import IconEmojiSmileFill from "~icons/bi/emoji-smile-fill";
+-import IconXLg from "~icons/bi/x-lg";
+-import ScreenCover from "./ScreenCover.vue";
+ 
+ const emit = defineEmits(["close"]);
++const dialog = useTemplateRef("dialog");
++let opener: HTMLElement | null = null;
++
++onMounted(() => {
++    opener =
++        document.activeElement instanceof HTMLElement
++            ? document.activeElement
++            : null;
++    dialog.value?.showModal();
++});
++
++onUnmounted(() => opener?.focus());
++
++// Mounted open; back dismisses where close watchers do not
++useDialogBackDismiss(() => true, onClose, true);
+ const submitting = ref(false);
+ const submitted = ref(false);
+ 
+@@ -34,51 +42,62 @@ async function onSubmit() {
+ 
+         if (!resp.ok) {
+             const data = await resp.json().catch(() => ({}));
+-            store.toast = {
+-                msg:
++            store.showSnackbar({
++                label:
+                     data.error ??
+                     `Failed to submit feedback (code ${resp.status})`,
+-                type: "error",
+-            };
++                kind: "error",
++            });
+             return;
+         }
+ 
+         submitted.value = true;
++        await nextTick();
++        dialog.value?.querySelector<HTMLElement>(".thanks-heading")?.focus();
+         store.feedbackFormHappiness = null;
+         store.feedbackFormText = "";
+     } catch (e) {
+         console.error(e);
+-        store.toast = {
+-            msg: `Error: ${e}`,
+-            type: "error",
+-        };
++        store.showSnackbar({
++            label: `Error: ${e}`,
++            kind: "error",
++        });
+     } finally {
+         submitting.value = false;
+     }
+ }
+ 
+ function onClose() {
++    dialog.value?.close();
+     submitted.value = false;
+     emit("close");
+ }
+ </script>
+ 
+ <template>
+-    <div class="modal-container">
+-        <!-- prevent screen cover from closing modal if text field isn't empty. -->
+-        <!-- the form won't be cleared (persisted in store), but hopefully -->
+-        <!-- prevents users from becoming frustrated if they accidentally misclick -->
+-        <ScreenCover
+-            @click="store.feedbackFormText.length === 0 && onClose()"
+-        />
+-
+-        <div class="modal">
+-            <button class="btn-close" @click="onClose">
+-                <IconXLg class="bi" />
+-            </button>
+-            <div class="modal-body thanks-modal">
+-                <template v-if="submitted">
+-                    <h2>Thank you!</h2>
++    <dialog
++        ref="dialog"
++        class="modal"
++        aria-label="Send feedback"
++        @cancel.prevent="onClose"
++        @click.self="store.feedbackFormText.length === 0 && onClose()"
++    >
++        <button
++            type="button"
++            class="btn-close"
++            aria-label="Close"
++            autofocus
++            @click="onClose"
++        >
++            <md-gb-icon class="ui-icon" aria-hidden="true">close</md-gb-icon>
++        </button>
++        <div class="modal-body thanks-modal">
++            <Transition
++                name="feedback-fade"
++                @before-leave="(el) => el.setAttribute('inert', '')"
++            >
++                <div v-if="submitted">
++                    <h2 class="thanks-heading" tabindex="-1">Thank you!</h2>
+                     <p>
+                         I read everyone's feedback. It really helps me to know
+                         what I should focus on.
+@@ -94,59 +113,62 @@ function onClose() {
+                     >
+                         Close
+                     </button>
+-                </template>
++                </div>
+                 <form v-else @submit.prevent="onSubmit">
+                     <p>are you enjoying the site?</p>
+                     <div class="emojis">
+                         <label @click="store.feedbackFormHappiness = 1">
+-                            <component
+-                                :is="
+-                                    store.feedbackFormHappiness === 1
+-                                        ? IconEmojiFrownFill
+-                                        : IconEmojiFrown
+-                                "
+-                                class="bi"
++                            <md-gb-icon
++                                class="ui-icon"
+                                 :class="{
+                                     selected: store.feedbackFormHappiness === 1,
+-                                }" />
++                                    'icon-filled':
++                                        store.feedbackFormHappiness === 1,
++                                }"
++                                aria-hidden="true"
++                                >sentiment_dissatisfied</md-gb-icon
++                            >
+                             <input
+                                 type="radio"
+                                 name="happiness"
+-                                value="1"
++                                :value="1"
++                                aria-label="Unhappy"
+                                 required
+                                 v-model="store.feedbackFormHappiness"
+                         /></label>
+                         <label @click="store.feedbackFormHappiness = 2"
+-                            ><component
+-                                :is="
+-                                    store.feedbackFormHappiness === 2
+-                                        ? IconEmojiNeutralFill
+-                                        : IconEmojiNeutral
+-                                "
+-                                class="bi"
++                            ><md-gb-icon
++                                class="ui-icon"
+                                 :class="{
+                                     selected: store.feedbackFormHappiness === 2,
+-                                }" /><input
++                                    'icon-filled':
++                                        store.feedbackFormHappiness === 2,
++                                }"
++                                aria-hidden="true"
++                                >sentiment_neutral</md-gb-icon
++                            ><input
+                                 type="radio"
+                                 name="happiness"
+-                                value="2"
++                                :value="2"
++                                aria-label="Neutral"
+                                 required
+                                 v-model="store.feedbackFormHappiness"
+                         /></label>
+                         <label @click="store.feedbackFormHappiness = 3"
+-                            ><component
+-                                :is="
+-                                    store.feedbackFormHappiness === 3
+-                                        ? IconEmojiSmileFill
+-                                        : IconEmojiSmile
+-                                "
+-                                class="bi"
++                            ><md-gb-icon
++                                class="ui-icon"
+                                 :class="{
+                                     selected: store.feedbackFormHappiness === 3,
+-                                }" /><input
++                                    'icon-filled':
++                                        store.feedbackFormHappiness === 3,
++                                }"
++                                aria-hidden="true"
++                                >sentiment_satisfied</md-gb-icon
++                            ><input
+                                 type="radio"
+                                 name="happiness"
+-                                value="3"
++                                :value="3"
++                                aria-label="Happy"
+                                 required
+                                 v-model="store.feedbackFormHappiness"
+                         /></label>
+@@ -158,6 +180,7 @@ function onClose() {
+                     <textarea
+                         v-model="store.feedbackFormText"
+                         class="text-input rounded input-block"
++                        aria-label="Feedback"
+                         maxlength="1000"
+                         rows="4"
+                         placeholder="(optional) any issues, missing features? anything awkward or hard to use? best waifu?"
+@@ -180,62 +203,40 @@ function onClose() {
+                         Submit
+                     </button>
+                 </form>
+-            </div>
++            </Transition>
+         </div>
+-    </div>
++    </dialog>
+ </template>
+ 
+ <style lang="scss" scoped>
+-@import "@/assets/breakpoints";
+ @import "@/assets/buttons";
+-@import "@/assets/colors";
+ @import "@/assets/form";
+-
+-.modal-container {
+-    position: fixed;
+-    top: 0;
+-    left: 0;
+-    right: 0;
+-    bottom: 0;
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    z-index: 999;
+-}
++@import "@/assets/md-dialog";
+ 
+ .modal {
+-    position: relative;
+-    z-index: 1000;
+-    color: #ccc;
+-    margin: 1rem;
+-    min-width: 350px;
+-    max-width: 400px;
+-    background-color: $color-primary;
+-    border-radius: 8px;
+-}
+-
+-@media (max-width: $mobile-width) {
+-    .modal {
+-        width: 100%;
+-    }
++    @include md-dialog-native;
+ }
+ 
+ .modal-body {
++    display: grid;
++
++    > * {
++        grid-area: 1 / 1;
++    }
++    @include md-dialog-supporting-text;
+     padding: 0.01em 0.8em;
++
++    h2 {
++        @include md-dialog-headline;
++    }
+ }
+ 
+ .btn-close {
+-    border: none;
+-    background: none;
+-    color: white;
+-    padding: 6px;
+-    margin: 6px;
+-    float: right;
+-    cursor: pointer;
++    @include md-dialog-close-btn;
+ }
+ 
+ .text-input {
+-    background-color: $color-darkgray;
++    background-color: var(--md-sys-color-surface-container-highest);
+     padding: 0.5em;
+     height: auto;
+ }
+@@ -258,11 +259,16 @@ function onClose() {
+     label {
+         font-size: 2.2em;
+         cursor: pointer;
+-        color: #999;
++        color: var(--md-sys-color-on-surface-variant);
+         padding: 0.3em;
+ 
+         &:hover {
+-            color: #ccc;
++            color: var(--md-sys-color-on-surface);
++        }
++
++        &:has(input:focus-visible) {
++            outline: 2px solid var(--md-sys-color-primary);
++            border-radius: var(--md-sys-shape-corner-full);
+         }
+ 
+         input {
+@@ -274,13 +280,28 @@ function onClose() {
+         }
+ 
+         .selected {
+-            color: $color-primary-light;
++            color: var(--md-sys-color-primary);
+         }
+     }
+ }
+ 
+ .disclaimer {
+     font-size: 0.8em;
+-    color: #aaa;
++    color: var(--md-sys-color-on-surface-variant);
++}
++.feedback-fade-enter-active,
++.feedback-fade-leave-active {
++    transition: opacity var(--md-sys-motion-duration-short4)
++        cubic-bezier(0.34, 0.8, 0.34, 1);
++}
++.feedback-fade-enter-from,
++.feedback-fade-leave-to {
++    opacity: 0;
++}
++@media (prefers-reduced-motion: reduce) {
++    .feedback-fade-enter-active,
++    .feedback-fade-leave-active {
++        transition-duration: 75ms;
++    }
+ }
+ </style>
+diff --git a/client/src/components/NightlyMaintenanceBanner.vue b/client/src/components/NightlyMaintenanceBanner.vue
+index 4507f24..b212aa9 100644
+--- a/client/src/components/NightlyMaintenanceBanner.vue
++++ b/client/src/components/NightlyMaintenanceBanner.vue
+@@ -1,19 +1,36 @@
+ <script setup lang="ts">
+-import { computed } from "vue";
++import { computed, watch } from "vue";
+ import { useDateNow, useRelativeTime } from "@/composable";
+ import { nightlyMaintenance } from "@/maintenance";
+-import StaticBanner from "./StaticBanner.vue";
++import store from "@/store";
+ 
++// Maintenance notice as a dismissible snackbar, remembered per
++// maintenance window once closed
+ const now = useDateNow();
+ const maintenance = computed(() => nightlyMaintenance(now.value));
+ const relTime = useRelativeTime(() => maintenance.value.starts);
++
++watch(
++    () => maintenance.value.show,
++    (show) => {
++        if (!show) {
++            return;
++        }
++        const key = `maintenance-dismissed-${maintenance.value.starts.toISOString()}`;
++        if (localStorage.getItem(key)) {
++            return;
++        }
++        store.showSnackbar({
++            label: `Mochi will be down briefly for nightly maintenance starting ${relTime.value}.`,
++            timeoutMs: 15000,
++            replaceKey: "nightly-maintenance",
++            onClose: () => localStorage.setItem(key, "1"),
++        });
++    },
++    { immediate: true },
++);
+ </script>
+ 
+ <template>
+-    <StaticBanner v-if="maintenance.show" type="info">
+-        <div class="banner-content">
+-            booruview will be down briefly for nightly maintenance starting
+-            {{ relTime }}.
+-        </div>
+-    </StaticBanner>
++    <span hidden></span>
+ </template>
+diff --git a/client/src/components/SnackbarHost.test.ts b/client/src/components/SnackbarHost.test.ts
+new file mode 100644
+index 0000000..acfe7c3
+--- /dev/null
++++ b/client/src/components/SnackbarHost.test.ts
+@@ -0,0 +1,49 @@
++import { mount } from "@vue/test-utils";
++import { beforeEach, describe, expect, it, vi } from "vitest";
++import store from "@/store";
++import { resetStore } from "@/test-helpers";
++import SnackbarHost from "./SnackbarHost.vue";
++
++describe("snackbar queue and host", () => {
++    beforeEach(() => {
++        resetStore();
++        store.snackbars = [];
++    });
++
++    it("queues FIFO, replaceKey updates in place, action fires once", async () => {
++        const onAction = vi.fn();
++        store.showSnackbar({ label: "first", actionLabel: "Undo", onAction });
++        store.showSnackbar({ label: "second" });
++        store.showSnackbar({ label: "progress 1", replaceKey: "p" });
++        store.showSnackbar({ label: "progress 2", replaceKey: "p" });
++        expect(store.snackbars.map((s) => s.label)).toEqual([
++            "first",
++            "second",
++            "progress 2",
++        ]);
++
++        const wrapper = mount(SnackbarHost, { attachTo: document.body });
++        const el = wrapper.find("md-gb-snackbar");
++        expect(el.exists()).toBe(true);
++        expect(el.attributes("label-text")).toBe("first");
++        expect(el.attributes("action-label")).toBe("Undo");
++        expect(el.attributes("has-close-button")).toBeDefined();
++
++        el.element.dispatchEvent(
++            new CustomEvent("close", { detail: { reason: "action" } }),
++        );
++        expect(onAction).toHaveBeenCalledOnce();
++        expect(store.snackbars[0].label).toBe("second");
++        wrapper.unmount();
++    });
++
++    it("update alert shape is persistent with close", () => {
++        store.showSnackbar({
++            label: "Mochi updated, refresh the page",
++            timeoutMs: -1,
++            replaceKey: "app-updated",
++        });
++        expect(store.snackbars[0].timeoutMs).toBe(-1);
++        expect(store.snackbars[0].hasCloseButton).toBe(true);
++    });
++});
+diff --git a/client/src/components/SnackbarHost.vue b/client/src/components/SnackbarHost.vue
+new file mode 100644
+index 0000000..3945c04
+--- /dev/null
++++ b/client/src/components/SnackbarHost.vue
+@@ -0,0 +1,76 @@
++<script setup lang="ts">
++import { computed, watch } from "vue";
++import "@/material-web/labs/gb/components/snackbar/md-gb-snackbar";
++import store from "@/store";
++
++// One snackbar at a time from the store queue, stock
++// md-gb-snackbar customised only via attributes/CSS variables.
++// Dark-scoped while the viewer is open.
++const head = computed(() => store.snackbars[0] ?? null);
++let focusBefore: Element | null = null;
++
++watch(
++    () => head.value?.id,
++    () => {
++        const active = document.activeElement;
++        if (active && !active.closest("md-gb-snackbar")) {
++            focusBefore = active;
++        }
++    },
++);
++
++function onClose(e: Event) {
++    const item = head.value;
++    if (!item) {
++        return;
++    }
++    const reason =
++        (e as CustomEvent<{ reason?: string }>).detail?.reason ?? "dismiss";
++    const focusInside = document.activeElement?.closest("md-gb-snackbar");
++    store.dismissSnackbar(item.id, reason);
++    if (focusInside && focusBefore instanceof HTMLElement) {
++        focusBefore.focus();
++    }
++}
++</script>
++
++<template>
++    <!-- Inside the modal viewer dialog while it is open,
++         or the snackbar is inert under the top layer -->
++    <Teleport
++        to=".fullscreen-viewer"
++        :disabled="store.fullscreenPostIndex === null"
++    >
++        <md-gb-snackbar
++            v-if="head"
++            :key="head.id"
++            fixed
++            open
++            :label-text="head.label"
++            :action-label="head.actionLabel || undefined"
++            :has-close-button="head.hasCloseButton"
++            :timeout-ms="head.timeoutMs"
++            :class="{
++                'snackbar-error': head.kind === 'error',
++                'mochi-viewer-dark': store.fullscreenPostIndex !== null,
++            }"
++            @close="onClose"
++        ></md-gb-snackbar>
++    </Teleport>
++</template>
++
++<style lang="scss" scoped>
++md-gb-snackbar {
++    --bottom-offset: calc(
++        var(--md-sys-space-200) + env(safe-area-inset-bottom, 0px)
++    );
++    --z-index: 1000;
++}
++
++.snackbar-error {
++    --container-color: var(--md-sys-color-error-container);
++    --supporting-text-color: var(--md-sys-color-on-error-container);
++    --action-label-text-color: var(--md-sys-color-on-error-container);
++    --icon-color: var(--md-sys-color-on-error-container);
++}
++</style>
+diff --git a/client/src/components/StaticBanner.vue b/client/src/components/StaticBanner.vue
+deleted file mode 100644
+index eab7423..0000000
+--- a/client/src/components/StaticBanner.vue
++++ /dev/null
+@@ -1,44 +0,0 @@
+-<script setup lang="ts">
+-const props = defineProps<{ type: "info" | "warning" }>();
+-</script>
+-
+-<template>
+-    <div class="banner" :class="`banner-${props.type}`">
+-        <slot></slot>
+-    </div>
+-</template>
+-
+-<style scoped lang="scss">
+-@import "@/assets/colors";
+-
+-.banner {
+-    line-height: 1.5em;
+-    display: flex;
+-    align-items: center;
+-    width: 100%;
+-    z-index: 1;
+-    position: sticky;
+-    top: 0;
+-}
+-
+-.banner-warning {
+-    background-color: #ebca66;
+-    color: #111;
+-
+-    a {
+-        color: #111;
+-        font-weight: bold;
+-    }
+-}
+-
+-.banner-info {
+-    background-color: darken($color-primary-light, 5%);
+-    color: $color-primary-darker;
+-}
+-
+-:slotted(.banner-content) {
+-    flex: 1;
+-    overflow-wrap: break-word;
+-    padding: 1rem;
+-}
+-</style>
+diff --git a/client/src/components/Toast.test.ts b/client/src/components/Toast.test.ts
+deleted file mode 100644
+index eee003a..0000000
+--- a/client/src/components/Toast.test.ts
++++ /dev/null
+@@ -1,36 +0,0 @@
+-import { mount } from "@vue/test-utils";
+-import { describe, expect, it } from "vitest";
+-import Toast from "@/components/Toast.vue";
+-
+-describe("Toast", () => {
+-    it("renders slot content", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-            slots: { default: "Hello world" },
+-        });
+-        expect(wrapper.text()).toContain("Hello world");
+-    });
+-
+-    it("applies toast-info class for info kind", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-        });
+-        expect(wrapper.classes()).toContain("toast-info");
+-    });
+-
+-    it("applies toast-error class for error kind", () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "error" },
+-        });
+-        expect(wrapper.classes()).toContain("toast-error");
+-    });
+-
+-    it("emits dismiss on click", async () => {
+-        const wrapper = mount(Toast, {
+-            props: { kind: "info" },
+-        });
+-        await wrapper.trigger("click");
+-        expect(wrapper.emitted("dismiss")).toBeTruthy();
+-        expect(wrapper.emitted("dismiss")!.length).toBe(1);
+-    });
+-});
+diff --git a/client/src/components/Toast.vue b/client/src/components/Toast.vue
+deleted file mode 100644
+index a3cb605..0000000
+--- a/client/src/components/Toast.vue
++++ /dev/null
+@@ -1,66 +0,0 @@
+-<script setup lang="ts">
+-import type store from "@/store";
+-
+-type ToastKind = typeof store.toast.type;
+-const { kind } = defineProps<{ kind: ToastKind }>();
+-defineEmits(["dismiss"]);
+-</script>
+-
+-<template>
+-    <div
+-        class="toast"
+-        :class="{ [`toast-${kind}`]: true }"
+-        @click="$emit('dismiss')"
+-    >
+-        <slot></slot>
+-    </div>
+-</template>
+-
+-<style lang="scss" scoped>
+-@import "@/assets/colors";
+-
+-@keyframes slide-up {
+-    0% {
+-        bottom: 55px;
+-        opacity: 0;
+-    }
+-    100% {
+-        bottom: 80px;
+-        opacity: 1;
+-    }
+-}
+-
+-.v-enter-active {
+-    animation: 300ms ease-out slide-up;
+-}
+-
+-.v-leave-active {
+-    animation: 200ms linear reverse slide-up;
+-    opacity: 0;
+-}
+-
+-.toast {
+-    position: fixed;
+-    bottom: 80px;
+-    left: 50%;
+-    transform: translateX(-50%);
+-    max-width: 90vw;
+-    width: max-content;
+-    z-index: 999;
+-    border-radius: 0.8rem;
+-    padding: 1.2rem 1.6rem;
+-    font-size: 1.1rem;
+-    cursor: pointer;
+-    filter: drop-shadow(0 0 10px black);
+-    color: #fff;
+-    text-shadow: 0 0 3px #000a;
+-}
+-
+-.toast-info {
+-    background-color: $color-primary-lighter;
+-}
+-
+-.toast-error {
+-    background-color: #700;
+-}
+-</style>
+diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
+index a3aaef3..07ccd3a 100644
+--- a/client/src/components/sidebar/footer/AboutTab.vue
++++ b/client/src/components/sidebar/footer/AboutTab.vue
+@@ -34,7 +34,7 @@ import ChangeLog from "./ChangeLog.vue";
+                 >Report a bug</a
+             >
+         </li>
+-        <li>
++        <li v-if="false">
+             <a href="#" @click.prevent="store.openFeedbackModal()"
+                 ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
+                     >send</md-gb-icon
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index 96e5360..9670d3f 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -9,7 +9,7 @@ const storeMocks = vi.hoisted(() => ({
+     fetchAccountDataDebounced: vi.fn(() => Promise.resolve()),
+     notifyAppOutdated: vi.fn(),
+     settings: { checkForUpdates: true },
+-    toast: { msg: "", type: "info" },
++    showSnackbar: vi.fn(),
+ }));
+ 
+ vi.mock("./store", () => ({
+@@ -62,7 +62,7 @@ describe("app bootstrap (main.ts)", () => {
+         storeMocks.fetchAccountDataDebounced.mockClear();
+         storeMocks.notifyAppOutdated.mockClear();
+         storeMocks.settings.checkForUpdates = true;
+-        storeMocks.toast = { msg: "", type: "info" };
++        storeMocks.showSnackbar.mockClear();
+         fetchMock.mockReset();
+         vi.stubGlobal("fetch", fetchMock);
+         document.body.innerHTML = "";
+@@ -71,7 +71,9 @@ describe("app bootstrap (main.ts)", () => {
+     it("loads data on mount", async () => {
+         app = (await import("./main")).app;
+ 
+-        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalledTimes(1);
++        expect(storeMocks.loadSettingsFromLocalStorage).toHaveBeenCalledTimes(
++            1,
++        );
+         expect(storeMocks.fetchAccountData).toHaveBeenCalledTimes(1);
+     });
+ 
+@@ -97,16 +99,17 @@ describe("app bootstrap (main.ts)", () => {
+         expect(fetchMock).toHaveBeenCalledWith("/mochi-version.json", {
+             cache: "no-store",
+         });
+-        expect(storeMocks.toast).toEqual({
+-            msg: "Mochi updated, refresh the page",
+-            type: "info",
+-        });
++        expect(storeMocks.showSnackbar).toHaveBeenCalledWith(
++            expect.objectContaining({
++                label: "Mochi updated, refresh the page",
++                timeoutMs: -1,
++            }),
++        );
+ 
+-        storeMocks.toast = { msg: "changed", type: "info" };
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+         expect(fetchMock).toHaveBeenCalledTimes(2);
+-        expect(storeMocks.toast).toEqual({ msg: "changed", type: "info" });
++        expect(storeMocks.showSnackbar).toHaveBeenCalledTimes(1);
+     });
+ 
+     it("does not toast when the version did not change", async () => {
+@@ -116,7 +119,7 @@ describe("app bootstrap (main.ts)", () => {
+         app = (await import("./main")).app;
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+-        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++        expect(storeMocks.showSnackbar).not.toHaveBeenCalled();
+     });
+ 
+     it("survives a version check failure", async () => {
+@@ -126,7 +129,7 @@ describe("app bootstrap (main.ts)", () => {
+         app = (await import("./main")).app;
+         await vi.advanceTimersByTimeAsync(60_000);
+ 
+-        expect(storeMocks.toast).toEqual({ msg: "", type: "info" });
++        expect(storeMocks.showSnackbar).not.toHaveBeenCalled();
+         expect(fetchMock).toHaveBeenCalledTimes(1);
+     });
+ 
+diff --git a/client/src/main.ts b/client/src/main.ts
+index f5b1ea7..7e17456 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -4,6 +4,7 @@ import "virtual:mochi-theme.css";
+ import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
++import { initBackDismiss } from "./back-dismiss";
+ import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+ import { router } from "./router";
+@@ -47,19 +48,22 @@ if (buildId) {
+             if (version === buildId || notifiedBuilds.has(version)) return;
+ 
+             notifiedBuilds.add(version);
+-            store.toast = {
+-                msg: "Mochi updated, refresh the page",
+-                type: "info",
+-            };
++            store.showSnackbar({
++                label: "Mochi updated, refresh the page",
++                kind: "info",
++                timeoutMs: -1,
++                replaceKey: "app-updated",
++            });
+         } catch {
+             // A transient fetch failure should not interrupt the page.
+         }
+     }, APP_VERSION_TTL_MS);
+ }
+ 
++initBackDismiss();
+ initTheme();
+ store.loadSettingsFromLocalStorage();
+-// fetchAccountData reports its own failures via toast
++// fetchAccountData reports its own failures via snackbar
+ store.fetchAccountData().catch(() => {});
+ 
+ export const app = createApp(App);
+diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
+index 170ba2c..777a62a 100644
+--- a/client/src/views/LandingView.vue
++++ b/client/src/views/LandingView.vue
+@@ -72,6 +72,7 @@ function openGelbooruImportModal() {
+         </div>
+ 
+         <button
++            v-if="false"
+             class="btn-primary btn-rounded btn-feedback"
+             @click="store.openFeedbackModal()"
+         >
+-- 
+2.43.0
+

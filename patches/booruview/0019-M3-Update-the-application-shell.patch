@@ -1,0 +1,1255 @@
+From a515969c246b7e856c7b5d5b63ba8c45c818718c Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 19:55:56 +0000
+Subject: [PATCH] [M3] Update the application shell
+
+Preserve the streamlined loading experience and adapt
+the shell to the Material controls. Grid skeleton tiles
+pulse with a top-to-bottom wave stagger and crossfade
+into loaded images instead of jump-cutting away.
+
+Assisted-By: OpenAI, Meta
+---
+ client/pnpm-lock.yaml                         |  11 +-
+ client/src/App.vue                            | 142 ++++++++++--------
+ client/src/components/FallbackImage.vue       |  48 +++++-
+ client/src/components/LoadingResults.vue      |  56 -------
+ client/src/components/PostContainer.test.ts   |  43 +++++-
+ client/src/components/PostContainer.vue       | 101 ++++++++++++-
+ client/src/components/PostContent.vue         | 139 ++++++++++++++++-
+ client/src/components/ProgressiveImage.vue    |   1 +
+ .../fullscreen-view/FullscreenView.test.ts    |  20 +++
+ .../fullscreen-view/FullscreenView.vue        |  27 +++-
+ client/src/router.test.ts                     |  17 ++-
+ client/src/router.ts                          |  16 +-
+ client/src/scroll-restore.test.ts             |  48 +++++-
+ client/src/scroll-restore.ts                  |  46 +++++-
+ client/src/searchable-route.ts                |   1 +
+ client/src/store.ts                           |   4 +-
+ client/src/views/FavoritesView.test.ts        |  14 +-
+ client/src/views/FavoritesView.vue            |   9 +-
+ client/src/views/SearchResultsView.vue        |   6 +-
+ 19 files changed, 590 insertions(+), 159 deletions(-)
+ delete mode 100644 client/src/components/LoadingResults.vue
+
+diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
+index bc94a66..29c8e4d 100644
+--- a/client/pnpm-lock.yaml
++++ b/client/pnpm-lock.yaml
+@@ -194,9 +194,9 @@ importers:
+       panzoom:
+         specifier: 9.4.4
+         version: 9.4.4
+-      vanilla-swipe:
+-        specifier: 2.4.1
+-        version: 2.4.1
++      safevalues:
++        specifier: ^1.2.0
++        version: 1.2.0
+       vue:
+         specifier: 3.5.47
+         version: 3.5.47(typescript@6.0.3)
+@@ -1890,9 +1890,6 @@ packages:
+     peerDependencies:
+       browserslist: '>= 4.21.0'
+ 
+-  vanilla-swipe@2.4.1:
+-    resolution: {integrity: sha512-o6pfI0dipet88ZnPLV4Jx04Ia+U3xANh14vhROW2TOe/mrwk2JGG68+Z0BPoD1YUcQQEnK4SZBXkqFe+K1l7/w==}
+-
+   varint@6.0.0:
+     resolution: {integrity: sha512-cXEIW6cfr15lFv563k4GuVuW/fiwjknytD37jIOLSdSWuOI6WnO/oKwmP2FQTU2l01LP8/M5TSAJpzUaGe3uWg==}
+ 
+@@ -3581,8 +3578,6 @@ snapshots:
+       escalade: 3.2.0
+       picocolors: 1.1.1
+ 
+-  vanilla-swipe@2.4.1: {}
+-
+   varint@6.0.0: {}
+ 
+   vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 4bd2dcf..739187b 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -1,6 +1,5 @@
+ <script setup lang="ts">
+ import {
+-    computed,
+     onMounted,
+     onUnmounted,
+     provide,
+@@ -12,14 +11,19 @@ import {
+ import { RouterView, useRoute } from "vue-router";
+ import Sidebar from "@/components/sidebar/Sidebar.vue";
+ import store from "@/store";
+-import Banner from "./components/Banner.vue";
+ import FeedbackModal from "./components/FeedbackModal.vue";
+ import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+-import LoadingResults from "./components/LoadingResults.vue";
++import {
++    viewerBeforeEnter,
++    viewerEnter,
++    viewerEnterCancelled,
++    viewerLeave,
++    viewerLeaveCancelled,
++} from "./components/fullscreen-view/shared-element";
+ import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue";
+-import Toast from "./components/Toast.vue";
++import SnackbarHost from "./components/SnackbarHost.vue";
++import ContentPreferences from "./components/sidebar/footer/ContentPreferences.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+-import { useDontShowAgain, useRelativeTime } from "./composable";
+ import { createGestureHost, gestureHostKey } from "./gesture-arena";
+ import { initRipple } from "./ripple/ripple";
+ 
+@@ -92,56 +96,53 @@ onUnmounted(() => {
+ 
+ <template>
+     <div class="app-outer">
+-            <NightlyMaintenanceBanner />
+-            <!-- banners go here -->
+-
+-            <div
+-                ref="appRef"
+-                class="app"
+-                :class="{
+-                    'sidebar-closed': store.settings.sidebarClosed,
+-                    'sidebar-open': !store.settings.sidebarClosed,
+-                }"
++        <NightlyMaintenanceBanner />
++
++        <!-- banners go here -->
++
++        <div
++            ref="appRef"
++            class="app"
++            :class="{
++                'sidebar-closed': store.settings.sidebarClosed,
++                'sidebar-open': !store.settings.sidebarClosed,
++            }"
++        >
++            <SnackbarHost />
++
++            <Transition
++                name="viewer"
++                @before-enter="viewerBeforeEnter"
++                @enter="viewerEnter"
++                @enter-cancelled="viewerEnterCancelled"
++                @leave="viewerLeave"
++                @leave-cancelled="viewerLeaveCancelled"
+             >
+-                <Transition>
+-                    <Toast
+-                        v-if="store.toast.msg.length > 0"
+-                        :kind="store.toast.type"
+-                        @dismiss="store.toast.msg = ''"
+-                        >{{ store.toast.msg }}</Toast
+-                    >
+-                </Transition>
+-
+                 <FullscreenView
+                     v-if="store.fullscreenPostIndex !== null"
+                     :postIndex="store.fullscreenPostIndex"
+                     :pushExtraRoute="!store.viewingSinglePost"
+                 />
+-                <Sidebar />
+-                <ChipMenu />
+-                <main
+-                    id="scroll-container"
+-                    ref="main"
+-                    tabindex="-1"
+-                    :class="{
+-                        'prevent-pull-to-refresh':
+-                            store.userIsSwipingToChangePage,
+-                        'hide-overflow':
+-                            store.fetchingPosts ||
+-                            store.userIsSwipingToChangePage,
+-                    }"
+-                >
+-                    <LoadingResults v-if="store.fetchingPosts" />
+-                    <RouterView />
+-                </main>
+-
+-                <Teleport to="body">
+-                    <FeedbackModal
+-                        v-if="showFeedbackModal"
+-                        @close="showFeedbackModal = false"
+-                    />
+-                </Teleport>
+-            </div>
++            </Transition>
++            <Sidebar />
++            <ChipMenu />
++            <ContentPreferences auto-open />
++            <main
++                id="scroll-container"
++                ref="main"
++                tabindex="-1"
++                :class="{ 'hide-overflow': store.fetchingPosts }"
++            >
++                <RouterView />
++            </main>
++
++            <Teleport to="body">
++                <FeedbackModal
++                    v-if="showFeedbackModal"
++                    @close="showFeedbackModal = false"
++                />
++            </Teleport>
++        </div>
+     </div>
+ </template>
+ 
+@@ -154,8 +155,15 @@ onUnmounted(() => {
+     flex-direction: column;
+     width: 100%;
+     height: 100%;
+-    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px)
+-        env(safe-area-inset-bottom, 0px) env(safe-area-inset-left, 0px);
++    // Track the dynamic viewport so the shell fills the space
++    // freed when mobile browser chrome retracts, instead of
++    // leaving a blank band where the toolbar was.
++    height: 100dvh;
++    // No bottom inset: scroll content bleeds to the bottom edge
++    // under the gesture bar instead of reserving a blank band
++    // for the browser chin.
++    padding: env(safe-area-inset-top, 0px) env(safe-area-inset-right, 0px) 0
++        env(safe-area-inset-left, 0px);
+ }
+ 
+ .app {
+@@ -163,37 +171,43 @@ onUnmounted(() => {
+     flex-direction: row;
+     flex: 1;
+     min-height: 0;
+-
+-    @media (max-width: $mobile-width) {
+-        &.sidebar-closed {
+-            flex-direction: column;
+-        }
+-    }
+ }
+ 
+-/* Grid under a fully opaque viewer scrim need not paint:
+-   visibility (not backface-visibility, which only culls 3D
+-   back faces) skips paint while preserving layout/scroll and
+-   tile rects. Restored during enter/leave/dismiss flights. */
++/* Grid under a fully opaque viewer scrim need not render:
++   content-visibility hidden skips layout/paint of the whole
++   subtree while preserving scroll state, and toggles back
++   instantly. Restored during enter/leave/dismiss flights
++   and while a gesture is active; a dismiss that settles
++   back removes viewer-dismissing, so this re-applies. */
+ .app:has(
+         .fullscreen-viewer:not(.viewer-enter-active):not(
+                 .viewer-leave-active
+             ):not(.viewer-dismissing):not(.viewer-gesture-active)
+     )
+     main {
+-    visibility: hidden;
++    content-visibility: hidden;
+ }
+ 
+ main {
+     flex: 1;
+     min-height: 0;
+     overflow-y: auto;
+-    // Vertical scroll stays native; viewer surfaces declare
+-    // touch-action: none through their arena registration
++    // Vertical scroll stays native; horizontal swipes reach the
++    // sidebar drawer recognizer instead of browser pan takeover
+     touch-action: pan-y;
++    // End clearance so the last row can scroll clear of the
++    // gesture bar the shell now bleeds under.
++    padding-bottom: env(safe-area-inset-bottom, 0px);
+     overscroll-behavior-x: contain;
+     position: relative;
+ 
++    // On small screens the sidebar's app-bar row is a fixed overlay;
++    // reserving its height here (in both open and closed states)
++    // keeps the scroll position identical when it toggles.
++    @media (max-width: $mobile-width) {
++        padding-top: var(--md-sys-space-800);
++    }
++
+     &:focus {
+         outline: none;
+     }
+diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
+index 6da7389..fa2444b 100644
+--- a/client/src/components/FallbackImage.vue
++++ b/client/src/components/FallbackImage.vue
+@@ -1,9 +1,22 @@
+ <script setup lang="ts">
+-import { computed, useTemplateRef } from "vue";
++import { computed, onMounted, ref, useTemplateRef } from "vue";
+ import { useFilterMediaURLs } from "@/composable";
+ import store from "@/store";
+ 
+ const img = useTemplateRef("img");
++const loaded = ref(false);
++const settled = ref(false);
++const emit = defineEmits<{ load: [] }>();
++function onLoad() {
++    loaded.value = true;
++    emit("load");
++    // Opacity transition only for the loading/crossfade phase:
++    // removed after, so tile hide/unhide for shared-element
++    // flights never transitions (flash) and costs nothing
++    setTimeout(() => {
++        settled.value = true;
++    }, 120);
++}
+ const props = defineProps<{
+     media: { url: string; width: number; height: number }[];
+ }>();
+@@ -28,15 +41,48 @@ function onError() {
+     if (current.value) store.missingUrls.add(current.value.url);
+ }
+ 
++onMounted(() => {
++    if (img.value?.complete && img.value.naturalWidth) {
++        onLoad();
++    }
++});
++
+ defineExpose({ img });
+ </script>
+ 
+ <template>
+     <img
+         ref="img"
++        draggable="false"
+         :src="current?.url ?? ''"
+         :width="current?.width"
+         :height="current?.height"
++        :class="{ loaded, settled }"
++        @load="onLoad"
+         @error="onError"
+     />
+ </template>
++
++<style lang="scss" scoped>
++img {
++    @media (prefers-reduced-motion: no-preference) {
++        opacity: 0;
++        transition: opacity 100ms linear;
++        &.loaded {
++            opacity: 1;
++        }
++        &.settled {
++            transition: none;
++        }
++    }
++}
++
++// Cached images complete before first paint, so loaded lands
++// with no before-change style and the crossfade never runs.
++// Starting style supplies opacity 0 as that before-change
++@starting-style {
++    img {
++        opacity: 0;
++    }
++}
++</style>
+diff --git a/client/src/components/LoadingResults.vue b/client/src/components/LoadingResults.vue
+deleted file mode 100644
+index 7ea941c..0000000
+--- a/client/src/components/LoadingResults.vue
++++ /dev/null
+@@ -1,56 +0,0 @@
+-<script setup lang="ts">
+-import { onMounted, onUnmounted, ref, useTemplateRef } from "vue";
+-
+-const container = useTemplateRef("container");
+-const width = ref("100%");
+-
+-// The container needs to be a fixed overlay but also respect the parent width.
+-// I can't find a good way to do this with CSS :(
+-const obs = new ResizeObserver(
+-    (entries) => (width.value = `${entries[0].contentRect.width}px`),
+-);
+-
+-onMounted(() => obs.observe(container.value!.parentElement!));
+-onUnmounted(() => obs.disconnect());
+-</script>
+-
+-<template>
+-    <div class="container" ref="container" :style="{ width }">
+-        <span class="spinner"></span>
+-    </div>
+-</template>
+-
+-<style scoped lang="scss">
+-@import "@/assets/colors";
+-
+-.container {
+-    display: flex;
+-    justify-content: center;
+-    align-items: center;
+-    position: fixed;
+-    height: 100vh;
+-    z-index: 10;
+-    background-color: rgba(0, 0, 0, 0.5);
+-    backdrop-filter: blur(2px);
+-}
+-
+-.spinner {
+-    width: 70px;
+-    height: 70px;
+-    border-radius: 50%;
+-    border: 5px solid #705680;
+-    border-bottom-color: #8a709a;
+-    animation: linear 0.5s spin-anim infinite;
+-    display: block;
+-    filter: drop-shadow(0 0 8px black);
+-
+-    @keyframes spin-anim {
+-        from {
+-            rotate: 0;
+-        }
+-        to {
+-            rotate: 360deg;
+-        }
+-    }
+-}
+-</style>
+diff --git a/client/src/components/PostContainer.test.ts b/client/src/components/PostContainer.test.ts
+index a70d397..e24814c 100644
+--- a/client/src/components/PostContainer.test.ts
++++ b/client/src/components/PostContainer.test.ts
+@@ -31,9 +31,9 @@ let roCallback: () => void;
+ 
+ const scrollContainer = document.createElement("div");
+ 
+-function mountContainer(posts: Post[], keyed = false) {
++function mountContainer(posts: Post[], keyed = false, loading = false) {
+     return mount(PostContainer, {
+-        props: { posts, keyed, scrollContainer },
++        props: { posts, keyed, scrollContainer, loading },
+         global: { stubs: { PostContent: PostContentStub } },
+     });
+ }
+@@ -179,4 +179,43 @@ describe("PostContainer", () => {
+         const stubs = wrapper.findAllComponents(PostContentStub);
+         expect(stubs.every((s) => s.props("cropped") === false)).toBe(true);
+     });
++
++    it("shows skeleton tiles matching the grid columns while loading", async () => {
++        store.settings.columnSizing = "fixed";
++        store.settings.columnCount = 3;
++        const wrapper = mountContainer([], false, true);
++        await setWidth(wrapper, 1000);
++        const skeleton = wrapper.find(".skeleton");
++        expect(skeleton.exists()).toBe(true);
++        expect(skeleton.attributes("aria-busy")).toBe("true");
++        expect(skeleton.attributes("aria-hidden")).toBe("true");
++        expect(wrapper.findAll(".post-column")).toHaveLength(3);
++        expect(wrapper.findAll(".skeleton-tile")).toHaveLength(12);
++        expect(wrapper.find(".loading-status").text()).toBe("Loading posts");
++        expect(wrapper.findAll(".post-stub")).toHaveLength(0);
++    });
++
++    it("shows posts instead of the skeleton once they arrive", async () => {
++        const wrapper = mountContainer([], false, true);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(true);
++        await wrapper.setProps({ posts: [makePost(1, 100)], loading: false });
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.findAll(".post-stub")).toHaveLength(1);
++        expect(wrapper.find(".loading-status").text()).toBe("");
++    });
++
++    it("keeps showing posts while refetching a populated page", async () => {
++        const wrapper = mountContainer([makePost(1, 100)], false, true);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.findAll(".post-stub")).toHaveLength(1);
++    });
++
++    it("shows no skeleton when idle and empty", async () => {
++        const wrapper = mountContainer([]);
++        await setWidth(wrapper, 1000);
++        expect(wrapper.find(".skeleton").exists()).toBe(false);
++        expect(wrapper.find(".loading-status").text()).toBe("");
++    });
+ });
+diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
+index dc28d18..eb1b2cf 100644
+--- a/client/src/components/PostContainer.vue
++++ b/client/src/components/PostContainer.vue
+@@ -1,7 +1,15 @@
+ <script setup lang="ts">
+-import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
++import {
++    computed,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import store from "@/store";
+ import PostContent from "./PostContent.vue";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ type CroppedPost = {
+     post: Post;
+@@ -16,18 +24,24 @@ type ColumnDimensions = {
+     width: number;
+ };
+ 
+-const { posts, keyed, scrollContainer } = defineProps<{
++const {
++    posts,
++    keyed,
++    scrollContainer,
++    loading = false,
++} = defineProps<{
+     posts: Post[];
+     keyed: boolean;
+     scrollContainer: HTMLElement;
++    loading?: boolean;
+ }>();
+ 
+ const container = useTemplateRef("container");
+ const containerWidth = ref(0);
+ 
+ const maxPostHeight = computed(() => store.settings.maxPostHeight ?? 99999);
+-const colGap = 5;
+-const postGap = 5;
++const colGap = 2;
++const postGap = 2;
+ 
+ const theme = {
+     colGap: `${colGap}px`,
+@@ -126,8 +140,43 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+     return ordered;
+ });
+ 
++// Skeleton tiles while loading with nothing to show yet. They use
++// the same columns and gaps as the post grid, so the layout does
++// not shift when posts arrive. Aspect ratios cycle per tile and
++// offset per column, like the masonry heights they stand in for.
++const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
++const showSkeleton = computed(() => loading && posts.length === 0);
++const skeletonColumns = computed(() => {
++    const count = columnDimensions.value?.count ?? 1;
++    const colWidth = columnDimensions.value?.width ?? 180;
++    return Array.from({ length: count }, (_, col) => {
++        let offsetTop = 0;
++        return Array.from({ length: 4 }, (_, row) => {
++            const ratio =
++                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length];
++            const [w, h] = ratio.split(" / ").map(Number);
++            const tile = { ratio, offsetTop };
++            offsetTop += (colWidth * h) / w + postGap;
++            return tile;
++        });
++    });
++});
++
+ const obs = new ResizeObserver(onResize);
+ 
++// The skeleton and the post grid are different elements sharing
++// one ref; move the observer across the swap or resizes after
++// loading would go unnoticed.
++watch(container, (el, prev) => {
++    if (prev) {
++        obs.unobserve(prev);
++    }
++    if (el) {
++        obs.observe(el);
++        onResize();
++    }
++});
++
+ onMounted(() => {
+     obs.observe(container.value!);
+     // This needs to be called so we can calculate the layout in time for
+@@ -141,7 +190,34 @@ onUnmounted(() => {
+ </script>
+ 
+ <template>
+-    <div class="post-container" ref="container">
++    <p class="loading-status" role="status">
++        {{ showSkeleton ? "Loading posts" : "" }}
++    </p>
++    <div
++        v-if="showSkeleton"
++        class="post-container skeleton"
++        ref="container"
++        aria-busy="true"
++        aria-hidden="true"
++        inert
++    >
++        <div
++            class="post-column"
++            v-for="(col, colIndex) in skeletonColumns"
++            :key="colIndex"
++        >
++            <div
++                class="skeleton-tile skeleton-surface"
++                v-for="(tile, rowIndex) in col"
++                :key="rowIndex"
++                :style="{
++                    aspectRatio: tile.ratio,
++                    '--skeleton-delay': skeletonDelay(tile.offsetTop),
++                }"
++            ></div>
++        </div>
++    </div>
++    <div v-else class="post-container" ref="container">
+         <div class="post-column" v-for="col in orderedPosts">
+             <PostContent
+                 v-for="post in col"
+@@ -158,6 +234,21 @@ onUnmounted(() => {
+ </template>
+ 
+ <style lang="scss" scoped>
++@import "@/assets/skeleton";
++.loading-status {
++    position: absolute;
++    width: 1px;
++    height: 1px;
++    overflow: hidden;
++    clip-path: inset(50%);
++    white-space: nowrap;
++}
++
++.skeleton-tile {
++    // Square like the grid tiles it stands in for
++    border-radius: 0;
++}
++
+ .post-container {
+     display: flex;
+     flex-direction: row;
+diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
+index 017ee31..61e311f 100644
+--- a/client/src/components/PostContent.vue
++++ b/client/src/components/PostContent.vue
+@@ -1,9 +1,18 @@
+ <script setup lang="ts">
+-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
+ import { openingSample } from "@/opening-sample";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
+     defineProps<{
+@@ -39,7 +48,26 @@ const media = computed(() => [
+ ]);
+ 
+ const showImage = ref(false);
++const imageLoaded = ref(false);
++// Skeleton stays through the 100ms crossfade, then leaves the
++// DOM so transparent images never show it underneath
++const skeletonGone = ref(false);
++let skeletonTimer: ReturnType<typeof setTimeout> | null = null;
++function onImageLoad() {
++    imageLoaded.value = true;
++    skeletonTimer = setTimeout(() => {
++        skeletonGone.value = true;
++    }, 120);
++}
++// Wave stagger from vertical position, set on layout only
++const waveDelay = ref("0ms");
+ const containerRef = useTemplateRef("container");
++function measureWave() {
++    if (containerRef.value) {
++        waveDelay.value = skeletonDelay(containerRef.value.offsetTop);
++    }
++}
++onMounted(measureWave);
+ 
+ let downAt: { x: number; y: number; t: number } | null = null;
+ let lastOpenedAt = -Infinity;
+@@ -78,7 +106,21 @@ function openPost() {
+               }
+             : null;
+     // Opening a post supersedes any dismiss flight in progress
+-    window.dispatchEvent(new CustomEvent("mochi-open-post"));
++    const tileRect = containerRef.value
++        ?.closest("button")
++        ?.getBoundingClientRect();
++    window.dispatchEvent(
++        new CustomEvent("mochi-open-post", {
++            detail: tileRect
++                ? {
++                      left: tileRect.left,
++                      top: tileRect.top,
++                      width: tileRect.width,
++                      height: tileRect.height,
++                  }
++                : null,
++        }),
++    );
+     store.fullscreenPostIndex = index;
+ }
+ 
+@@ -108,12 +150,22 @@ watch(
+         }
+ 
+         showImage.value = false;
++        imageLoaded.value = false;
++        skeletonGone.value = false;
++        if (skeletonTimer) {
++            clearTimeout(skeletonTimer);
++            skeletonTimer = null;
++        }
++        measureWave();
+         scrollObserver.observe(containerRef.value!);
+     },
+ );
+ 
+ onUnmounted(() => {
+     scrollObserver.disconnect();
++    if (skeletonTimer) {
++        clearTimeout(skeletonTimer);
++    }
+ });
+ </script>
+ 
+@@ -121,14 +173,30 @@ onUnmounted(() => {
+     <button
+         type="button"
+         class="post"
++        :class="{ loaded: imageLoaded }"
+         :aria-label="`Open post ${post.id}`"
+-        :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
++        :style="{
++            maxHeight: maxHeight + 'px',
++            height: renderHeight + 'px',
++            '--skeleton-delay': waveDelay,
++        }"
+         @click="openPost"
+         @pointerdown="onPointerDown"
+         @pointerup="onPointerUp"
+         ref="container"
+     >
+-        <FallbackImage v-if="showImage" class="content" :media="media" />
++        <span
++            v-if="!skeletonGone"
++            class="tile-skeleton skeleton-surface"
++            :class="{ fading: imageLoaded }"
++            aria-hidden="true"
++        ></span>
++        <FallbackImage
++            v-if="showImage"
++            class="content"
++            :media="media"
++            @load="onImageLoad"
++        />
+ 
+         <span class="icons" v-if="favorited || isGif">
+             <md-gb-icon
+@@ -153,13 +221,45 @@ onUnmounted(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/skeleton";
+ 
+ .post {
++    // Surface, never the native button face: transparent and
++    // empty tiles show the surface colour, not grey
++    background-color: var(--md-sys-color-surface);
++
++    &:focus-visible {
++        outline: none;
++    }
++
++    // Ring on an overlay above the image: an inset shadow on
++    // the button itself paints under the img child
++    &:focus-visible::before {
++        content: "";
++        position: absolute;
++        inset: 0;
++        z-index: 2;
++        pointer-events: none;
++        box-shadow:
++            inset 0 0 0 2px var(--md-sys-color-secondary),
++            inset 0 0 0 4px var(--md-sys-color-on-secondary);
++    }
++
++    // Ripple paints as the button background, which the image
++    // covers. The overlay inherits that background above the
++    // image instead of below it
++    &.ripple::after {
++        content: "";
++        position: absolute;
++        inset: 0;
++        z-index: 1;
++        pointer-events: none;
++        background-image: inherit;
++    }
+     display: block;
+     width: 100%;
+     padding: 0;
+     border: 0;
+-    background: transparent;
+     break-inside: avoid;
+     font-size: 0;
+     position: relative;
+@@ -167,9 +267,38 @@ onUnmounted(() => {
+ }
+ 
+ .content {
++    -webkit-user-drag: none;
++    user-select: none;
++    background-color: var(--md-sys-color-surface);
+     width: 100%;
+     height: 100%;
+     object-fit: cover;
++    position: relative;
++}
++
++// Crossfade: image fades in (FallbackImage, 100ms) while the
++// skeleton fades out over the same 100ms, then unmounts
++.tile-skeleton {
++    position: absolute;
++    inset: 0;
++    opacity: 1;
++    transition: opacity 100ms linear;
++
++    &.fading {
++        opacity: 0;
++    }
++
++    @media (prefers-reduced-motion: reduce) {
++        transition: none;
++    }
++}
++
++// Same cached-image case: fading can land before first paint,
++// so starting style supplies opacity 1 to fade out from
++@starting-style {
++    .tile-skeleton {
++        opacity: 1;
++    }
+ }
+ 
+ .icons {
+diff --git a/client/src/components/ProgressiveImage.vue b/client/src/components/ProgressiveImage.vue
+index 6cac951..bacf998 100644
+--- a/client/src/components/ProgressiveImage.vue
++++ b/client/src/components/ProgressiveImage.vue
+@@ -148,6 +148,7 @@ defineExpose({ img });
+     -->
+     <img
+         ref="img"
++        draggable="false"
+         v-bind="$attrs"
+         class="progressive-image"
+         :src="src"
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 5d33aba..d08c15f 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -5,6 +5,10 @@ import FullscreenView from "@/components/fullscreen-view/FullscreenView.vue";
+ import { useDownloadURL } from "@/composable";
+ import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ import { SearchQuery } from "@/search";
++import {
++    restoreScroll,
++    suppressNextScrollRestoreStalePop,
++} from "@/scroll-restore";
+ import store, { searchCache } from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+ 
+@@ -122,6 +126,9 @@ describe("FullscreenView", () => {
+         // Stub history methods used by the back-button integration
+         vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+         vi.spyOn(window.history, "back").mockImplementation(() => {});
++        // Previous test's unmount armed a stale-pop suppress;
++        // its mocked history.back() never lands, so consume it
++        restoreScroll(null);
+     });
+ 
+     afterEach(() => {
+@@ -373,6 +380,19 @@ describe("FullscreenView", () => {
+         expect(store.fullscreenPostIndex).toBeNull();
+     });
+ 
++    it("stale pop from previous viewer does not close a reopened viewer", async () => {
++        await setupPosts(3);
++        // Previous viewer unmounted and called history.back();
++        // its popstate lands after this viewer mounts
++        suppressNextScrollRestoreStalePop();
++        mountView(1);
++        window.dispatchEvent(new PopStateEvent("popstate"));
++        expect(store.fullscreenPostIndex).toBe(1);
++        // A real back press after that still closes
++        window.dispatchEvent(new PopStateEvent("popstate"));
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
+     it("on unmount calls history.back() when not closed via the back button", async () => {
+         await setupPosts(3);
+         const wrapper = mountView(0);
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 98135d1..e81069b 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -19,6 +19,11 @@ import {
+ } from "@/composable";
+ import { postAllowed } from "@/content-policy";
+ import { openingSample } from "@/opening-sample";
++import {
++    staleViewerPopPending,
++    suppressNextScrollRestore,
++    suppressNextScrollRestoreStalePop,
++} from "@/scroll-restore";
+ import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import ScreenCover from "../ScreenCover.vue";
+@@ -476,13 +481,28 @@ const isFavorited = computed(
+ const mainContainer = useMainContainer();
+ 
+ const wasClosedFromBackButton = ref(false);
++// Opening a different post right after a dismiss: the old
++// viewer's history.back() pop can land after this viewer
++// mounts. That stale pop is not a back press out of this
++// viewer; honouring it closes the new post mid-enter
++// (jump cut). The pending restore suppress marks it.
++let stalePopPending = staleViewerPopPending();
++const mountedAt = performance.now();
+ function onBrowserBack(event: PopStateEvent) {
++    if (stalePopPending && performance.now() - mountedAt < 1000) {
++        stalePopPending = false;
++        return;
++    }
++    stalePopPending = false;
+     // A back press that dismissed a menu over the viewer is not
+     // a back press out of the viewer
+     if (isBackDismissPopState(event)) {
+         return;
+     }
+     wasClosedFromBackButton.value = true;
++    // The pop that closed the viewer must not restore scroll:
++    // the grid stayed put and may be scrolled mid-flight
++    suppressNextScrollRestore();
+     close();
+ }
+ 
+@@ -545,9 +565,14 @@ onUnmounted(() => {
+     document.removeEventListener("focusin", onFocusIn);
+     document.removeEventListener("keydown", onKeyDown, { capture: true });
+     window.removeEventListener("popstate", onBrowserBack);
+-    mainContainer.value.focus();
++    // Focus return only when no new viewer superseded this
++    // one; stealing focus mid-enter is a hitch source
++    if (store.fullscreenPostIndex === null) {
++        mainContainer.value.focus({ preventScroll: true });
++    }
+ 
+     if (!wasClosedFromBackButton.value && pushExtraRoute) {
++        suppressNextScrollRestoreStalePop();
+         window.history.back();
+     }
+ 
+diff --git a/client/src/router.test.ts b/client/src/router.test.ts
+index 919d1b5..d0811a5 100644
+--- a/client/src/router.test.ts
++++ b/client/src/router.test.ts
+@@ -129,14 +129,15 @@ describe("router", () => {
+         store.justClickedSearchButton = true;
+         fetchMock.mockRejectedValue(new Error("network down"));
+ 
+-        await expect(
+-            router.push({
+-                name: "search",
+-                params: { page: "1", query: "dog" },
+-            }),
+-        ).rejects.toThrow("network down");
+-
+-        expect(store.justClickedSearchButton).toBe(false);
++        // Search guard is non-blocking (skeleton mounts while
++        // searching); the error is logged, flag still resets
++        await router.push({
++            name: "search",
++            params: { page: "1", query: "dog" },
++        });
++        await vi.waitFor(() =>
++            expect(store.justClickedSearchButton).toBe(false),
++        );
+     });
+ 
+     it("clamps the favorites page and redirects to a valid page", async () => {
+diff --git a/client/src/router.ts b/client/src/router.ts
+index 8403041..93458f6 100644
+--- a/client/src/router.ts
++++ b/client/src/router.ts
+@@ -46,4 +46,18 @@ export const router = createRouter({
+     ],
+ });
+ 
+-router.beforeEach((to, from) => store.routeFor(to.name)?.onEnter(to, from));
++// Non-blocking: awaiting onEnter (tags + search) here would
++// keep the results view unmounted until posts arrive, so the
++// dummy masonry skeleton could never show on initial search
++router.beforeEach((to, from) => {
++    // Favorites onEnter returns redirects and must block;
++    // search must not, or the skeleton never mounts
++    if (to.name === "favorites") {
++        return store.routeFor(to.name)?.onEnter(to, from);
++    }
++    store
++        .routeFor(to.name)
++        ?.onEnter(to, from)
++        .catch((e) => console.error(e));
++    return undefined;
++});
+diff --git a/client/src/scroll-restore.test.ts b/client/src/scroll-restore.test.ts
+index 1076aaa..958ab84 100644
+--- a/client/src/scroll-restore.test.ts
++++ b/client/src/scroll-restore.test.ts
+@@ -1,5 +1,11 @@
+ import { afterEach, beforeEach, describe, expect, it } from "vitest";
+-import { captureScroll, restoreScroll } from "@/scroll-restore";
++import {
++    captureScroll,
++    restoreScroll,
++    staleViewerPopPending,
++    suppressNextScrollRestore,
++    suppressNextScrollRestoreStalePop,
++} from "@/scroll-restore";
+ import store from "@/store";
+ import { resetStore } from "@/test-helpers";
+ 
+@@ -43,6 +49,46 @@ describe("scroll-restore", () => {
+         expect(container.scrollTop).toBe(0);
+     });
+ 
++    it("keeps grid scroll made during dismiss flight, no snap-back", () => {
++        // Viewer open pushes a route: capture at 800. User
++        // scrolls to 1100 during the dismiss flight. Viewer
++        // unmount pops the route: capture on leave reads the
++        // new 1100, then restore gets the saved 800.
++        container.scrollTop = 800;
++        const saved = captureScroll();
++        container.scrollTop = 1100;
++        suppressNextScrollRestore();
++        captureScroll();
++        restoreScroll(saved);
++        expect(container.scrollTop).toBe(1100);
++    });
++
++    it("suppress is consumed once, next restore applies", () => {
++        container.scrollTop = 1100;
++        suppressNextScrollRestore();
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(800);
++    });
++
++    it("stale pop pending only for the unmount back() path", () => {
++        container.scrollTop = 1100;
++        suppressNextScrollRestoreStalePop();
++        expect(staleViewerPopPending()).toBe(true);
++        // Pop lands while the new viewer is open: restore is
++        // suppressed and the stale marker is consumed
++        store.fullscreenPostIndex = 0;
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++        expect(staleViewerPopPending()).toBe(false);
++        // Back-button path arms no stale pop
++        suppressNextScrollRestore();
++        expect(staleViewerPopPending()).toBe(false);
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++    });
++
+     it("does not scroll while the fullscreen viewer is open", () => {
+         container.scrollTop = 300;
+         store.fullscreenPostIndex = 0;
+diff --git a/client/src/scroll-restore.ts b/client/src/scroll-restore.ts
+index 485fdc4..a186ac0 100644
+--- a/client/src/scroll-restore.ts
++++ b/client/src/scroll-restore.ts
+@@ -6,6 +6,43 @@ import {
+ import { router } from "./router";
+ import store from "./store";
+ 
++// The fullscreen viewer pushes a copy of the current route to
++// intercept the back button, and pops it on close. That pop is
++// not a page change: the grid never left, and the user may
++// have scrolled it during the dismiss flight. Restoring the
++// saved position would snap their scroll back, so the viewer
++// suppresses the one restore its pop triggers.
++let suppressRestore = false;
++let stalePop = false;
++let suppressTimer: ReturnType<typeof setTimeout> | undefined;
++
++function armSuppress(stale: boolean) {
++    suppressRestore = true;
++    stalePop = stale;
++    clearTimeout(suppressTimer);
++    // Never eat a later, unrelated restore if the pop's
++    // restore never arrives
++    suppressTimer = setTimeout(() => {
++        suppressRestore = false;
++        stalePop = false;
++    }, 1000);
++}
++
++export function suppressNextScrollRestore() {
++    armSuppress(false);
++}
++
++// Unmount path: history.back() is about to fire a popstate.
++// If a new viewer mounts before it lands, that stale pop
++// must not close the new viewer or cancel its enter flight
++export function suppressNextScrollRestoreStalePop() {
++    armSuppress(true);
++}
++
++export function staleViewerPopPending(): boolean {
++    return stalePop;
++}
++
+ export function captureScroll(): ScrollRestorationSessionEntry {
+     const container = document.getElementById("scroll-container");
+     return { default: { top: container?.scrollTop ?? 0 } };
+@@ -14,8 +51,13 @@ export function captureScroll(): ScrollRestorationSessionEntry {
+ export function restoreScroll(
+     saved: ScrollRestorationSessionEntry | null | undefined,
+ ) {
+-    // The fullscreen viewer pushes a copy of the current route to intercept
+-    // the back button. Do not scroll while it is open.
++    if (suppressRestore) {
++        suppressRestore = false;
++        stalePop = false;
++        clearTimeout(suppressTimer);
++        return;
++    }
++    // Do not scroll while the viewer is open
+     if (store.fullscreenPostIndex !== null) {
+         return;
+     }
+diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
+index e364fc1..6cff5b2 100644
+--- a/client/src/searchable-route.ts
++++ b/client/src/searchable-route.ts
+@@ -308,6 +308,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         to: RouteLocationNormalized,
+         from: RouteLocationNormalized,
+     ): Promise<RouteLocationRaw | undefined> {
++        state.isFetching = true;
+         const page = parseInt(to.params.page as string, 10);
+         let rawQuery: string[];
+ 
+diff --git a/client/src/store.ts b/client/src/store.ts
+index b191e74..012a393 100644
+--- a/client/src/store.ts
++++ b/client/src/store.ts
+@@ -1150,7 +1150,7 @@ const store = reactive<Store>({
+         sidebarClosed: true,
+         columnCount: 3,
+         columnSizing: "dynamic",
+-        columnWidth: 400,
++        columnWidth: 180,
+         consented: false,
+         enableClickImageToChange: true,
+         enablePanZoom: true,
+@@ -1164,7 +1164,7 @@ const store = reactive<Store>({
+         highResImages: true,
+         highResVideos: true,
+         lastViewedTipIndex: -1,
+-        maxPostHeight: 600,
++        maxPostHeight: 350,
+         muteVideo: true,
+         newsLastViewedAt: new Date(0),
+         queryHistory: [],
+diff --git a/client/src/views/FavoritesView.test.ts b/client/src/views/FavoritesView.test.ts
+index f147325..518d058 100644
+--- a/client/src/views/FavoritesView.test.ts
++++ b/client/src/views/FavoritesView.test.ts
+@@ -9,7 +9,7 @@ import FavoritesView from "@/views/FavoritesView.vue";
+ 
+ const PostContainerStub = defineComponent({
+     name: "PostContainer",
+-    props: ["posts", "keyed", "scrollContainer"],
++    props: ["posts", "keyed", "scrollContainer", "loading"],
+     template: '<div class="pc-stub"></div>',
+ });
+ const FooterStub = defineComponent({
+@@ -92,6 +92,18 @@ describe("FavoritesView", () => {
+         expect(wrapper.findComponent(FooterStub).exists()).toBe(false);
+     });
+ 
++    it("renders the loading skeleton while account favorites load", () => {
++        store.fetchingAccountData = true;
++        wrapper = mountView();
++        const pc = wrapper.findComponent(PostContainerStub);
++        expect(pc.exists()).toBe(true);
++        expect(pc.props("loading")).toBe(true);
++        expect(pc.props("posts")).toEqual([]);
++        expect(wrapper.text()).not.toContain(
++            "you don't have any favorites yet",
++        );
++    });
++
+     it("renders the post container and footer when favorites exist", () => {
+         setFavorites(3);
+         wrapper = mountView();
+diff --git a/client/src/views/FavoritesView.vue b/client/src/views/FavoritesView.vue
+index db813ee..e9042ed 100644
+--- a/client/src/views/FavoritesView.vue
++++ b/client/src/views/FavoritesView.vue
+@@ -41,7 +41,14 @@ useScrollRestoration();
+ <template>
+     <FavoritesHeader />
+     <div class="spacer"></div>
+-    <NoResults v-if="favPosts.length === 0">
++    <PostContainer
++        v-if="favPosts.length === 0 && store.fetchingAccountData"
++        :posts="[]"
++        :scroll-container="mainContainer"
++        :keyed="false"
++        :loading="true"
++    />
++    <NoResults v-else-if="favPosts.length === 0">
+         you don't have any favorites yet
+     </NoResults>
+     <NoResults v-else-if="store.totalPostCount === 0">
+diff --git a/client/src/views/SearchResultsView.vue b/client/src/views/SearchResultsView.vue
+index 4043ed1..a0439af 100644
+--- a/client/src/views/SearchResultsView.vue
++++ b/client/src/views/SearchResultsView.vue
+@@ -17,7 +17,10 @@ useScrollRestoration();
+ 
+ <template>
+     <PostContainer
+-        v-if="store.fetchingPosts && store.totalPostCount === 0"
++        v-if="
++            (store.fetchingPosts || !store.hasSearched) &&
++            store.totalPostCount === 0
++        "
+         :posts="[]"
+         :scroll-container="mainContainer"
+         :keyed="false"
+@@ -32,6 +35,7 @@ useScrollRestoration();
+             :posts="store.postsForCurrentPage() || []"
+             :scroll-container="mainContainer"
+             :keyed="false"
++            :loading="store.fetchingPosts"
+         />
+         <p
+             v-if="store.maxPage() > 200 && store.currentPage >= 200"
+-- 
+2.43.0
+

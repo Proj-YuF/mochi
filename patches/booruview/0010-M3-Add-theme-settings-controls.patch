@@ -1,19 +1,47 @@
-From baba6ca9490e04f6c909a479bc30d2d6db0dc0fd Mon Sep 17 00:00:00 2001
+From f5e0adcc0e9bc88518e2382ef9d8738e354bd235 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
 Subject: [PATCH] [M3] Add theme settings controls
 
 Expose presets, modes, styles and the freeform hue picker in settings.
 
-Assisted-By: OpenAI
+Assisted-By: OpenAI, Meta
 ---
- .../components/sidebar/footer/SettingsTab.vue | 604 +++++++------
- .../sidebar/footer/ThemeSettings.vue          | 800 ++++++++++++++++++
- 2 files changed, 1158 insertions(+), 246 deletions(-)
+ .../components/sidebar/footer/Blacklist.vue   |   8 +-
+ .../components/sidebar/footer/SettingsTab.vue | 645 ++++++++------
+ .../sidebar/footer/ThemeSettings.vue          | 823 ++++++++++++++++++
+ 3 files changed, 1213 insertions(+), 263 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.vue
 
+diff --git a/client/src/components/sidebar/footer/Blacklist.vue b/client/src/components/sidebar/footer/Blacklist.vue
+index 978532b..39e59b7 100644
+--- a/client/src/components/sidebar/footer/Blacklist.vue
++++ b/client/src/components/sidebar/footer/Blacklist.vue
+@@ -28,7 +28,7 @@ const styledTags = computed<TagChip[]>(() =>
+     <ContentPreferences />
+ 
+     <p v-if="styledTags.length > 0">
+-        <Collapsable text="view exclusions">
++        <Collapsable text="view hidden tags">
+             <div class="chips-container">
+                 <Chip v-for="t in styledTags" :tag="t" />
+             </div>
+@@ -37,10 +37,10 @@ const styledTags = computed<TagChip[]>(() =>
+ 
+     <template v-else>
+         <p>
+-            Any tags you've excluded will appear here. Posts that have excluded
+-            tags will be hidden.
++            Any tags you've hidden will appear here. Posts with hidden tags will
++            not be shown.
+         </p>
+-        <p>To exclude, click a tag and then select "exclude".</p>
++        <p>To hide a tag, click it and then select "Hide tag".</p>
+     </template>
+ </template>
+ 
 diff --git a/client/src/components/sidebar/footer/SettingsTab.vue b/client/src/components/sidebar/footer/SettingsTab.vue
-index aa72f03..ea103b9 100644
+index aa72f03..dc62489 100644
 --- a/client/src/components/sidebar/footer/SettingsTab.vue
 +++ b/client/src/components/sidebar/footer/SettingsTab.vue
 @@ -4,8 +4,8 @@ import store, {
@@ -44,7 +72,57 @@ index aa72f03..ea103b9 100644
  function onChangePostHeight(e: Event) {
      const $el = e.target as HTMLInputElement;
  
-@@ -266,17 +277,10 @@ function importData() {
+@@ -123,6 +134,11 @@ function onChangeSyncSettings(e: Event) {
+     }
+ }
+ 
++function onChangeSidebarGestures(e: Event) {
++    store.settings.sidebarGestures = (e.target as HTMLInputElement).checked;
++    store.saveSettings();
++}
++
+ function onChangeEnablePanZoom(e: Event) {
+     store.settings.enablePanZoom = (e.target as HTMLInputElement).checked;
+     store.saveSettings();
+@@ -236,25 +252,25 @@ function importData() {
+                             msg = val.error;
+                         }
+ 
+-                        store.toast = {
+-                            msg,
+-                            type: "error",
+-                        };
++                        store.showSnackbar({
++                            label: msg,
++                            kind: "error",
++                        });
+                     })
+                     .catch(() => {
+-                        store.toast = {
+-                            msg: `Something went wrong (code ${resp.status})`,
+-                            type: "error",
+-                        };
++                        store.showSnackbar({
++                            label: `Something went wrong (code ${resp.status})`,
++                            kind: "error",
++                        });
+                     });
+                 return;
+             }
+ 
+             resp.json().then((data) => mergeSettings(data));
+-            store.toast = {
+-                msg: "data imported successfully",
+-                type: "info",
+-            };
++            store.showSnackbar({
++                label: "data imported successfully",
++                kind: "info",
++            });
+             importCode.value = "";
+         })
+         .catch((e) => console.error(e))
+@@ -266,17 +282,10 @@ function importData() {
  
  <template>
      <div class="settings-container">
@@ -65,10 +143,11 @@ index aa72f03..ea103b9 100644
          </div>
  
          <div class="input-group" v-if="store.account">
-@@ -295,230 +299,271 @@ function importData() {
+@@ -294,231 +303,282 @@ function importData() {
+             </p>
          </div>
  
-         <h2>blacklist</h2>
+-        <h2>blacklist</h2>
 +        <h2>app</h2>
 +
 +        <div class="settings-group">
@@ -84,7 +163,7 @@ index aa72f03..ea103b9 100644
 +            </div>
 +        </div>
 +
-+        <h2>Exclude</h2>
++        <h2>Hidden Tags</h2>
  
          <Blacklist />
  
@@ -412,10 +491,10 @@ index aa72f03..ea103b9 100644
 +                <label>
 +                    <input
 +                        type="checkbox"
-+                        :checked="store.settings.enableClickImageToChange"
-+                        @change="onChangeClickImageToChange"
++                        :checked="store.settings.sidebarGestures"
++                        @change="onChangeSidebarGestures"
 +                    />
-+                    clicking left/right of image changes posts</label
++                    sidebar gestures</label
 +                >
 +            </div>
  
@@ -434,6 +513,17 @@ index aa72f03..ea103b9 100644
 -                    :disabled="!store.settings.enableClickImageToChange"
 -                />
 -                swap left/right buttons (left = next, right = prev)</label
++            <div class="input-group">
++                <label>
++                    <input
++                        type="checkbox"
++                        :checked="store.settings.enableClickImageToChange"
++                        @change="onChangeClickImageToChange"
++                    />
++                    clicking left/right of image changes posts</label
++                >
++            </div>
++
 +            <div
 +                class="input-group indent"
 +                :class="{
@@ -518,7 +608,7 @@ index aa72f03..ea103b9 100644
          </p>
  
          <p>
-@@ -526,52 +571,55 @@ function importData() {
+@@ -526,52 +586,55 @@ function importData() {
              another device, enter the code and click import.
          </p>
  
@@ -616,7 +706,7 @@ index aa72f03..ea103b9 100644
              </div>
          </div>
      </div>
-@@ -580,36 +628,101 @@ function importData() {
+@@ -580,36 +643,101 @@ function importData() {
  <style lang="scss" scoped>
  @import "@/assets/buttons";
  @import "@/assets/form";
@@ -728,7 +818,7 @@ index aa72f03..ea103b9 100644
  }
  
  label {
-@@ -625,8 +738,7 @@ label {
+@@ -625,8 +753,7 @@ label {
      button {
          border-top-right-radius: 5px;
          border-bottom-right-radius: 5px;
@@ -740,10 +830,10 @@ index aa72f03..ea103b9 100644
  </style>
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
 new file mode 100644
-index 0000000..ca788dd
+index 0000000..8a8ccdf
 --- /dev/null
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -0,0 +1,800 @@
+@@ -0,0 +1,823 @@
 +<script setup lang="ts">
 +import {
 +    computed,
@@ -753,6 +843,7 @@ index 0000000..ca788dd
 +    ref,
 +    useTemplateRef,
 +} from "vue";
++import { useDialogBackDismiss, useDialogOpenState } from "@/back-dismiss";
 +import {
 +    ALL_PRESETS,
 +    isSingleStyleSeed,
@@ -1062,6 +1153,11 @@ index 0000000..ca788dd
 +// Style picker dialog.
 +
 +const styleDialog = useTemplateRef<MdDialogElement>("styleDialog");
++const styleOpen = useDialogOpenState();
++useDialogBackDismiss(
++    () => styleOpen.open.value,
++    () => void styleDialog.value?.close(),
++);
 +
 +const styleDialogTitle = computed(
 +    () =>
@@ -1112,6 +1208,14 @@ index 0000000..ca788dd
 +// seed.
 +
 +const freeformDialog = useTemplateRef<MdDialogElement>("freeformDialog");
++const freeformOpen = useDialogOpenState();
++useDialogBackDismiss(
++    () => freeformOpen.open.value,
++    () => {
++        restoreFreeformSnapshot();
++        void freeformDialog.value?.close();
++    },
++);
 +
 +const hue = ref(180);
 +const spectrum = ref<string[]>([]);
@@ -1399,7 +1503,11 @@ index 0000000..ca788dd
 +            </div>
 +        </div>
 +
-+        <md-dialog ref="styleDialog">
++        <md-dialog
++            ref="styleDialog"
++            @open="styleOpen.onOpen"
++            @closed="styleOpen.onClosed"
++        >
 +            <span slot="headline">{{ styleDialogTitle }}</span>
 +            <div
 +                slot="content"
@@ -1457,7 +1565,12 @@ index 0000000..ca788dd
 +            </div>
 +        </md-dialog>
 +
-+        <md-dialog ref="freeformDialog" @cancel="onFreeformCancel">
++        <md-dialog
++            ref="freeformDialog"
++            @open="freeformOpen.onOpen"
++            @closed="freeformOpen.onClosed"
++            @cancel="onFreeformCancel"
++        >
 +            <span slot="headline">Freeform colour picker</span>
 +            <div slot="content" class="theme-freeform-body">
 +                <div class="hue-slider">

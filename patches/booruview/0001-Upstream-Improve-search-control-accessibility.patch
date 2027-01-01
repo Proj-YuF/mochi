@@ -1,7 +1,10 @@
-From ad640a94c360690481e20ebb472a34fd323a7e98 Mon Sep 17 00:00:00 2001
+From 1ef9608a0d99fc72d0eef4705fa83f286f842256 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:04:48 -0500
 Subject: [PATCH] [Upstream] Improve search control accessibility
+
+Give the search controls accessible names and roles so
+assistive technology can identify and operate them.
 
 Assisted-By: OpenAI, DeepSeek
 ---

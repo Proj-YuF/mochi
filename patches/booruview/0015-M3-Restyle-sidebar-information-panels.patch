@@ -1,4 +1,4 @@
-From d075796b3c8dfcc8c075ec1b5d61cf337162bc2b Mon Sep 17 00:00:00 2001
+From 1e58837b5da1036b6baa41322955601059d2618d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:43 -0500
 Subject: [PATCH] [M3] Restyle sidebar information panels
@@ -8,15 +8,39 @@ panels.
 
 Assisted-By: OpenAI, Meta
 ---
- .../components/sidebar/footer/AboutTab.vue    | 22 +++---
- .../components/sidebar/footer/AccountTab.vue  | 12 ++--
- .../src/components/sidebar/footer/HelpTab.vue | 67 ++++++++-----------
- .../sidebar/footer/account/ChangePassword.vue |  5 +-
- .../sidebar/footer/account/DeleteAccount.vue  |  5 +-
- .../components/sidebar/footer/account/FAQ.vue | 11 +--
+ client/src/components/UserTips.vue            |  4 +-
+ .../components/sidebar/footer/AboutTab.vue    | 22 +++--
+ .../components/sidebar/footer/AccountTab.vue  | 28 +++---
+ .../src/components/sidebar/footer/HelpTab.vue | 92 +++++++++++++------
+ .../sidebar/footer/account/ChangePassword.vue | 29 +++---
+ .../sidebar/footer/account/DeleteAccount.vue  | 29 +++---
+ .../components/sidebar/footer/account/FAQ.vue | 11 ++-
+ .../sidebar/footer/account/Register.vue       | 16 ++--
  .../src/components/sidebar/main/NewsTab.vue   |  5 +-
- 7 files changed, 63 insertions(+), 64 deletions(-)
+ 9 files changed, 140 insertions(+), 96 deletions(-)
 
+diff --git a/client/src/components/UserTips.vue b/client/src/components/UserTips.vue
+index 7ab51d5..3448396 100644
+--- a/client/src/components/UserTips.vue
++++ b/client/src/components/UserTips.vue
+@@ -5,7 +5,7 @@ import IconArrowClockwise from "~icons/bi/arrow-clockwise";
+ import IconInfoCircle from "~icons/bi/info-circle";
+ 
+ const tips = [
+-    "swipe left or right to change pages on mobile",
++    "swipe right to open the sidebar on mobile",
+     "the settings tab has lots of customizable options",
+     "you can search your favorites",
+     "booruview doesn't use ads or trackers and is free forever",
+@@ -13,7 +13,7 @@ const tips = [
+     "the news tab has important updates",
+     "use {tag1 ~ tag2} to search posts with tag1 or tag2",
+     "direct link to posts: click post > info tab > source button",
+-    "blacklisted tags are located in the settings tab",
++    "hidden tags are located in the settings tab",
+     "you can import your favorites from gelbooru",
+     "accounts share your data across multiple devices",
+     "you can delete your account at any time",
 diff --git a/client/src/components/sidebar/footer/AboutTab.vue b/client/src/components/sidebar/footer/AboutTab.vue
 index 554be24..a3aaef3 100644
 --- a/client/src/components/sidebar/footer/AboutTab.vue
@@ -77,7 +101,7 @@ index 554be24..a3aaef3 100644
      margin-right: 0.4rem;
      vertical-align: middle;
 diff --git a/client/src/components/sidebar/footer/AccountTab.vue b/client/src/components/sidebar/footer/AccountTab.vue
-index f53d335..a3811cf 100644
+index f53d335..1f5a9c9 100644
 --- a/client/src/components/sidebar/footer/AccountTab.vue
 +++ b/client/src/components/sidebar/footer/AccountTab.vue
 @@ -1,8 +1,6 @@
@@ -89,6 +113,36 @@ index f53d335..a3811cf 100644
  import ChangePassword from "./account/ChangePassword.vue";
  import DeleteAccount from "./account/DeleteAccount.vue";
  import FAQ from "./account/FAQ.vue";
+@@ -47,10 +45,10 @@ function downloadData() {
+     store.settings.blacklist = addToBlacklist.concat(store.settings.blacklist);
+ 
+     store.saveSettings();
+-    store.toast = {
+-        msg: "Download OK!",
+-        type: "info",
+-    };
++    store.showSnackbar({
++        label: "Download OK!",
++        kind: "info",
++    });
+ }
+ 
+ const isUploading = ref(false);
+@@ -88,10 +86,10 @@ async function uploadData() {
+             favorite_tags: addToFavTags,
+             blacklist: addToBlacklist,
+         });
+-        store.toast = {
+-            msg: "Upload OK!",
+-            type: "info",
+-        };
++        store.showSnackbar({
++            label: "Upload OK!",
++            kind: "info",
++        });
+     } finally {
+         isUploading.value = false;
+     }
 @@ -136,14 +134,20 @@ async function uploadData() {
              @click="uploadData"
              :disabled="isUploading"
@@ -113,7 +167,7 @@ index f53d335..a3811cf 100644
          <p class="hint">
              Download data from your account and add it to your device.
 diff --git a/client/src/components/sidebar/footer/HelpTab.vue b/client/src/components/sidebar/footer/HelpTab.vue
-index 5416fe9..205e9e3 100644
+index 5416fe9..6855462 100644
 --- a/client/src/components/sidebar/footer/HelpTab.vue
 +++ b/client/src/components/sidebar/footer/HelpTab.vue
 @@ -2,10 +2,6 @@
@@ -127,7 +181,7 @@ index 5416fe9..205e9e3 100644
  
  const blueSkyTag = computed<TagChip>(() => {
      let style: ChipStyle = "default";
-@@ -28,58 +24,47 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -28,58 +24,92 @@ const blueSkyTag = computed<TagChip>(() => {
  <template>
      <p>
          <a href="#search-reference"
@@ -143,46 +197,81 @@ index 5416fe9..205e9e3 100644
      <p><b>browsing posts</b></p>
      <ul>
 -        <li><IconPhone class="bi" /> Swipe left or right to change pages</li>
--        <li>
+         <li>
 -            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
 -            change pages
--        </li>
--        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            Swipe left or right to change pages
+         </li>
+         <li>
 -            <IconDisplay class="bi" /> <code>home</code> or <code>end</code> to
 -            jump to top/bottom
--        </li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">smartphone</md-gb-icon> Swipe left or right to change pages</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>←</code> or <code>→</code> to change pages</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>home</code> or <code>end</code> to jump to top/bottom</li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change pages
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>home</code> or <code>end</code> to jump to top/bottom
+         </li>
      </ul>
  
      <p><b>fullscreen view</b></p>
      <ul>
 -        <li><IconPhone class="bi" /> drag to pan, pinch to zoom</li>
 -        <li><IconDisplay class="bi" /> drag to pan, scroll to zoom</li>
--        <li>
+         <li>
 -            <IconDisplay class="bi" /> <code>←</code> or <code>→</code> to
 -            change posts
--        </li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >smartphone</md-gb-icon
++            >
++            drag to pan, pinch to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            drag to pan, scroll to zoom
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>←</code> or <code>→</code> to change posts
++        </li>
++        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>f</code> to favorite
+         </li>
 -        <li><IconDisplay class="bi" /> <code>f</code> to favorite</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">smartphone</md-gb-icon> drag to pan, pinch to zoom</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> drag to pan, scroll to zoom</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>←</code> or <code>→</code> to change posts</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>f</code> to favorite</li>
      </ul>
  
      <p><b>searching tags</b></p>
      <ul>
--        <li>
+         <li>
 -            <IconDisplay class="bi" /> <code>tab</code> to use first (or
 -            selected) suggestion
--        </li>
--        <li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>tab</code> to use first (or selected) suggestion
+         </li>
+         <li>
 -            <IconDisplay class="bi" /> <code>↑</code> or <code>↓</code> to
 -            select autocomplete suggestion
--        </li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>tab</code> to use first (or selected) suggestion</li>
-+        <li><md-gb-icon class="ui-icon" aria-hidden="true">desktop_windows</md-gb-icon> <code>↑</code> or <code>↓</code> to select autocomplete suggestion</li>
++            <md-gb-icon class="ui-icon" aria-hidden="true"
++                >desktop_windows</md-gb-icon
++            >
++            <code>↑</code> or <code>↓</code> to select autocomplete suggestion
+         </li>
      </ul>
  
      <h2>tips</h2>
@@ -199,11 +288,11 @@ index 5416fe9..205e9e3 100644
              the sidebar every time
          </li>
 -        <li>Blacklist tags you never want to see</li>
-+        <li>Exclude tags you never want to see</li>
++        <li>Hide tags you never want to see</li>
          <li>Favorite tags to find them quicker</li>
          <li>See your search history in the recent tab</li>
          <li>
-@@ -117,8 +102,9 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -117,8 +147,9 @@ const blueSkyTag = computed<TagChip>(() => {
          <li><code>blue_sky</code></li>
      </ul>
      <p class="important">
@@ -215,7 +304,7 @@ index 5416fe9..205e9e3 100644
      </p>
  
      <h3>example #1</h3>
-@@ -182,9 +168,9 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -182,9 +213,9 @@ const blueSkyTag = computed<TagChip>(() => {
          />
      </p>
      <p class="important">
@@ -228,7 +317,7 @@ index 5416fe9..205e9e3 100644
      </p>
  
      <h3 id="search-reference">search reference</h3>
-@@ -209,7 +195,7 @@ const blueSkyTag = computed<TagChip>(() => {
+@@ -209,7 +240,7 @@ const blueSkyTag = computed<TagChip>(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -237,7 +326,7 @@ index 5416fe9..205e9e3 100644
  
  code {
      font-family: "Courier New", Courier, monospace;
-@@ -224,9 +210,10 @@ ul {
+@@ -224,9 +255,10 @@ ul {
      margin: 16px 0;
  }
  
@@ -251,9 +340,47 @@ index 5416fe9..205e9e3 100644
  }
  
 diff --git a/client/src/components/sidebar/footer/account/ChangePassword.vue b/client/src/components/sidebar/footer/account/ChangePassword.vue
-index 0dfd876..91de5e6 100644
+index 0dfd876..5332882 100644
 --- a/client/src/components/sidebar/footer/account/ChangePassword.vue
 +++ b/client/src/components/sidebar/footer/account/ChangePassword.vue
+@@ -46,25 +46,25 @@ async function submit() {
+         if (!resp.ok) {
+             const data = await resp.json();
+             if (data.error) {
+-                store.toast = {
+-                    msg: data.error,
+-                    type: "error",
+-                };
++                store.showSnackbar({
++                    label: data.error,
++                    kind: "error",
++                });
+             }
+             return;
+         }
+ 
+-        store.toast = {
+-            msg: "Password changed",
+-            type: "info",
+-        };
++        store.showSnackbar({
++            label: "Password changed",
++            kind: "info",
++        });
+         showForm.value = false;
+     } catch (e) {
+         console.error(e);
+-        store.toast = {
+-            msg: `Error: ${e}`,
+-            type: "error",
+-        };
++        store.showSnackbar({
++            label: `Error: ${e}`,
++            kind: "error",
++        });
+     }
+ }
+ </script>
 @@ -127,11 +127,12 @@ async function submit() {
  
  <style lang="scss" scoped>
@@ -270,9 +397,48 @@ index 0dfd876..91de5e6 100644
      display: flow-root;
  
 diff --git a/client/src/components/sidebar/footer/account/DeleteAccount.vue b/client/src/components/sidebar/footer/account/DeleteAccount.vue
-index d1ea7ab..b095ba2 100644
+index d1ea7ab..06cf132 100644
 --- a/client/src/components/sidebar/footer/account/DeleteAccount.vue
 +++ b/client/src/components/sidebar/footer/account/DeleteAccount.vue
+@@ -33,26 +33,26 @@ async function doDelete() {
+         if (resp.ok) {
+             store.account = null;
+             store.saveAccountStateToLocalStorage();
+-            store.toast = {
+-                msg: "Account deleted successfully",
+-                type: "info",
+-            };
++            store.showSnackbar({
++                label: "Account deleted successfully",
++                kind: "info",
++            });
+             return;
+         }
+ 
+         const data = await resp.json();
+         if (data.error) {
+-            store.toast = {
+-                msg: data.error,
+-                type: "error",
+-            };
++            store.showSnackbar({
++                label: data.error,
++                kind: "error",
++            });
+         }
+     } catch (e) {
+         console.error(e);
+-        store.toast = {
+-            msg: `Error: ${e}`,
+-            type: "error",
+-        };
++        store.showSnackbar({
++            label: `Error: ${e}`,
++            kind: "error",
++        });
+     }
+ }
+ </script>
 @@ -105,11 +105,12 @@ async function doDelete() {
  
  <style lang="scss" scoped>
@@ -330,6 +496,40 @@ index b293049..9351e87 100644
      padding: 0 1em;
      display: flow-root;
  }
+diff --git a/client/src/components/sidebar/footer/account/Register.vue b/client/src/components/sidebar/footer/account/Register.vue
+index 150b25b..64406c5 100644
+--- a/client/src/components/sidebar/footer/account/Register.vue
++++ b/client/src/components/sidebar/footer/account/Register.vue
+@@ -9,10 +9,10 @@ const passwordConfirm = ref<string | null>(null);
+ const submitting = ref(false);
+ 
+ function toastError(msg: string) {
+-    store.toast = {
+-        msg,
+-        type: "error",
+-    };
++    store.showSnackbar({
++        label: msg,
++        kind: "error",
++    });
+ }
+ 
+ async function onSubmit(e: Event) {
+@@ -77,10 +77,10 @@ async function onSubmit(e: Event) {
+         submitting.value = false;
+     }
+ 
+-    store.toast = {
+-        msg: "You are now logged in.",
+-        type: "info",
+-    };
++    store.showSnackbar({
++        label: "You are now logged in.",
++        kind: "info",
++    });
+ 
+     await store.addToAccountDataBulk({
+         blacklist: store.settings.blacklist,
 diff --git a/client/src/components/sidebar/main/NewsTab.vue b/client/src/components/sidebar/main/NewsTab.vue
 index de33681..ec94f81 100644
 --- a/client/src/components/sidebar/main/NewsTab.vue

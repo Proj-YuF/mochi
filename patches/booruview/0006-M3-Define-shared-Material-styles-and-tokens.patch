@@ -1,31 +1,31 @@
-From 9caa84dc02eec091f1336cc534af027f875b329a Mon Sep 17 00:00:00 2001
+From d9c63415b5f37ca5a67f1094c7ff97dd1578ef24 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
 
 Provide reusable component styles and system tokens for the interface.
 
-Assisted-By: OpenAI, DeepSeek, Xiaomi
+Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
 ---
  client/src/assets/_buttons.scss          |  30 +-
- client/src/assets/_document.scss         |  58 +++-
+ client/src/assets/_document.scss         |  72 ++++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
  client/src/assets/_md-button.scss        | 211 ++++++++++++++
  client/src/assets/_md-card.scss          |  36 +++
  client/src/assets/_md-chip.scss          | 127 +++++++++
- client/src/assets/_md-dialog.scss        |  89 ++++++
- client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
+ client/src/assets/_md-dialog.scss        |  94 +++++++
+ client/src/assets/_md-form.scss          | 344 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
- client/src/assets/_md-menu.scss          | 132 +++++++++
- client/src/assets/_md-snackbar.scss      |  58 ++++
+ client/src/assets/_md-menu.scss          | 134 +++++++++
  client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
  client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
- 18 files changed, 2091 insertions(+), 33 deletions(-)
+ client/src/components/DropdownMenu.vue   |   2 +
+ 18 files changed, 2050 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -35,7 +35,6 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi
  create mode 100644 client/src/assets/_md-icon-button.scss
  create mode 100644 client/src/assets/_md-list.scss
  create mode 100644 client/src/assets/_md-menu.scss
- create mode 100644 client/src/assets/_md-snackbar.scss
  create mode 100644 client/src/assets/_md-sys-tokens.scss
  create mode 100644 client/src/assets/_md-tabs.scss
  create mode 100644 client/src/assets/_md-theme.scss
@@ -128,7 +127,7 @@ index c923003..db73721 100644
 +// Material 3 button styles; they override the classes above.
 +@import "./md-button";
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index 4384b70..c1f4801 100644
+index 4384b70..db2bfa4 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
 @@ -3,10 +3,15 @@
@@ -148,9 +147,21 @@ index 4384b70..c1f4801 100644
  }
  
  html,
-@@ -16,8 +21,8 @@ body {
+@@ -15,9 +20,20 @@ body {
+     height: 100%;
  }
  
++:root {
++    --toggle-track-color: var(--md-sys-color-secondary-fixed-dim);
++}
++
++// Gutter stable on the scroll container itself, so opening
++// the viewer never shifts layout by a scrollbar width
++#scroll-container {
++    scrollbar-gutter: stable;
++    scrollbar-color: var(--md-sys-color-outline-variant) transparent;
++}
++
  body {
 -    background-color: $color-bg;
 -    color: #ccc;
@@ -159,7 +170,7 @@ index 4384b70..c1f4801 100644
      margin: 0;
  }
  
-@@ -45,7 +50,7 @@ h3,
+@@ -45,7 +61,7 @@ h3,
  h4,
  h5 {
      margin: 1rem 0;
@@ -168,7 +179,7 @@ index 4384b70..c1f4801 100644
  
      &:first-child {
          margin-top: 0;
-@@ -69,12 +74,31 @@ li {
+@@ -69,27 +85,52 @@ li {
      margin-bottom: 0.2rem;
  }
  
@@ -182,10 +193,15 @@ index 4384b70..c1f4801 100644
      padding: 0.6rem;
 -    border-radius: 0.4rem;
 -    color: #aaa;
+-}
 +    border-radius: var(--md-sys-shape-corner-xs);
 +    caret-color: var(--md-sys-color-primary);
 +    color: var(--md-sys-color-on-surface);
-+
+ 
+-.mobile-noscroll {
+-    /* Only targets touch devices */
+-    @media (pointer: coarse) {
+-        overflow-y: hidden;
 +    &:hover {
 +        border-color: var(--md-sys-color-on-surface);
 +    }
@@ -200,11 +216,6 @@ index 4384b70..c1f4801 100644
 +    &:disabled {
 +        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
 +        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    }
- }
- 
- .mobile-noscroll {
-@@ -84,12 +108,25 @@ select {
      }
  }
  
@@ -231,7 +242,7 @@ index 4384b70..c1f4801 100644
  .noscript {
      display: flex;
      justify-content: center;
-@@ -99,13 +136,14 @@ select {
+@@ -99,13 +140,14 @@ select {
  }
  
  .text-pink {
@@ -705,10 +716,10 @@ index 0000000..2ae98be
 +}
 diff --git a/client/src/assets/_md-dialog.scss b/client/src/assets/_md-dialog.scss
 new file mode 100644
-index 0000000..1b40767
+index 0000000..ced3447
 --- /dev/null
 +++ b/client/src/assets/_md-dialog.scss
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,94 @@
 +// Material 3 dialogs, from material-web's dialog tokens
 +// (tokens/versions/latest/sass/_md-comp-dialog.scss; labs/gb
 +// has no dialog component at this pin). Used by the two modals
@@ -783,9 +794,14 @@ index 0000000..1b40767
 +    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
 +    max-block-size: calc(100% - var(--md-sys-space-400));
 +    overflow: auto;
++    // Scroll containment, not a root scroll lock: chaining
++    // stops here and on the backdrop (Modern Web Guidance)
++    overscroll-behavior: contain;
 +
 +    &::backdrop {
 +        @include md-dialog-scrim;
++        overflow: hidden;
++        overscroll-behavior: contain;
 +    }
 +}
 +
@@ -800,10 +816,10 @@ index 0000000..1b40767
 +}
 diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
 new file mode 100644
-index 0000000..5d78c16
+index 0000000..cf15778
 --- /dev/null
 +++ b/client/src/assets/_md-form.scss
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,344 @@
 +// Material 3 form controls: .text-input -> outlined text field,
 +// the settings checkboxes -> switch, the settings ranges -> slider.
 +// labs/gb has no text field or select, so the field values come from
@@ -815,7 +831,6 @@ index 0000000..5d78c16
 +// The field container takes the filled field's container colour
 +// (the client's fields are solid-filled; their outlines follow the
 +// outlined tokens) and keeps its 40px height.
-+
 +
 +// Token mixins, from _md-comp-outlined-text-field.scss.
 +
@@ -871,7 +886,7 @@ index 0000000..5d78c16
 +}
 +
 +@mixin md-switch-selected {
-+    --track-color: var(--md-sys-color-primary);
++    --track-color: var(--toggle-track-color);
 +    --track-outline-color: transparent;
 +    --handle-color: var(--md-sys-color-on-primary);
 +    --handle-size: 24px;
@@ -1038,8 +1053,8 @@ index 0000000..5d78c16
 +        cursor: pointer;
 +
 +        --_active-track-end: calc(
-+            var(--slider-fill, 50%) - var(--handle-width) / 2 -
-+                var(--active-handle-leading-space)
++            var(--slider-fill, 50%) - var(--handle-width) /
++                2 - var(--active-handle-leading-space)
 +        );
 +        --_inactive-track-start: calc(
 +            var(--slider-fill, 50%) + var(--handle-width) / 2 +
@@ -1321,10 +1336,10 @@ index 0000000..fef4d40
 +}
 diff --git a/client/src/assets/_md-menu.scss b/client/src/assets/_md-menu.scss
 new file mode 100644
-index 0000000..e84dae2
+index 0000000..032c3f9
 --- /dev/null
 +++ b/client/src/assets/_md-menu.scss
-@@ -0,0 +1,132 @@
+@@ -0,0 +1,134 @@
 +// Material 3 menus, ported from labs/gb in material-web
 +// (components/menu/menu.scss and _menu-tokens.scss): the
 +// DropdownMenu container and its .dropdown-option items (the chip
@@ -1336,10 +1351,12 @@ index 0000000..e84dae2
 +// group is a distinct container and the stack is separated
 +// by the gap token, with no dividers.
 +
-+// Token mixins, from _menu-tokens.scss.
++// Token mixins, from _menu-tokens.scss. Container colour is
++// surface-container-high by maintainer ruling, deviating from
++// labs/gb surface-container-low.
 +
 +@mixin md-menu-root {
-+    --container-color: var(--md-sys-color-surface-container-low);
++    --container-color: var(--md-sys-color-surface-container-high);
 +    --container-elevation: var(--md-sys-elevation-shadow-2);
 +    --container-shape: var(--md-sys-shape-corner-lg);
 +    --gap: var(--md-sys-space-25);
@@ -1456,70 +1473,6 @@ index 0000000..e84dae2
 +
 +@mixin md-menu-group-only {
 +    border-radius: var(--container-shape);
-+}
-diff --git a/client/src/assets/_md-snackbar.scss b/client/src/assets/_md-snackbar.scss
-new file mode 100644
-index 0000000..3c3f1a3
---- /dev/null
-+++ b/client/src/assets/_md-snackbar.scss
-@@ -0,0 +1,58 @@
-+// Material 3 snackbars, ported from labs/gb in material-web
-+// (components/snackbar/snackbar.scss and _snackbar-tokens.scss):
-+// the Toast component, the client's only snackbar. The whole bar
-+// dismisses on click, so there is no action button or close icon;
-+// the action and icon tokens are ported but unused. The base
-+// mixin ports only the paint and typescale properties; Toast
-+// keeps its own layout and enter/leave animation.
-+
-+
-+// Token mixins, from _snackbar-tokens.scss.
-+
-+@mixin md-snackbar-root {
-+    --action-label-text-color: var(--md-sys-color-inverse-primary);
-+    --action-label-text: var(--md-sys-typescale-label-lg);
-+    --action-label-text-axes: var(--md-sys-typescale-label-lg-axes);
-+    --action-label-text-tracking: var(--md-sys-typescale-label-lg-tracking);
-+    --container-color: var(--md-sys-color-inverse-surface);
-+    --container-elevation: var(--md-sys-elevation-shadow-3);
-+    --container-shape: var(--md-sys-shape-corner-xs);
-+    --icon-color: var(--md-sys-color-inverse-on-surface);
-+    --icon-size: 24px;
-+    --supporting-text: var(--md-sys-typescale-body-md);
-+    --supporting-text-axes: var(--md-sys-typescale-body-md-axes);
-+    --supporting-text-color: var(--md-sys-color-inverse-on-surface);
-+    --supporting-text-tracking: var(--md-sys-typescale-body-md-tracking);
-+    --min-width: 344px;
-+    --max-width: 672px;
-+    --min-height: 48px;
-+    --bottom-offset: 16px;
-+    --position: absolute;
-+    --z-index: 1000;
-+}
-+
-+// Base styles, from snackbar.scss.
-+
-+@mixin md-snackbar-base {
-+    background-color: var(--container-color);
-+    border-radius: var(--container-shape);
-+    box-shadow: var(--container-elevation);
-+    box-sizing: border-box;
-+    min-height: var(--min-height);
-+}
-+
-+@mixin md-snackbar-label {
-+    color: var(--supporting-text-color);
-+    font: var(--supporting-text);
-+    letter-spacing: var(--supporting-text-tracking);
-+    font-variation-settings: var(--supporting-text-axes);
-+    -webkit-font-smoothing: antialiased;
-+}
-+
-+// The error kind: labs/gb has no error variant, so it overrides
-+// the container and label with the sys error pair, as the filled
-+// error button does in _md-button.scss.
-+@mixin md-snackbar-error {
-+    --container-color: var(--md-sys-color-error);
-+    --supporting-text-color: var(--md-sys-color-on-error);
 +}
 diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
 new file mode 100644
@@ -2524,6 +2477,19 @@ aQQLd0)dCw-;7HFy+p{~PtyhT`Yx>pfkb>L*
 literal 0
 HcmV?d00001
 
+diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
+index 1224ed8..488ac47 100644
+--- a/client/src/components/DropdownMenu.vue
++++ b/client/src/components/DropdownMenu.vue
+@@ -71,6 +71,8 @@ const menuPosition = computed(() => {
+     width: max-content;
+     box-shadow: 0 0 0.8rem black;
+     padding: 4px 0;
++    max-height: calc(100dvh - var(--md-sys-space-200));
++    overflow-y: auto;
+ }
+ 
+ .dropdown :deep(.dropdown-option) {
 -- 
 2.43.0
 

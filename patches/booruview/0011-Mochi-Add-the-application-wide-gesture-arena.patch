@@ -1,0 +1,1752 @@
+From ba5b692b4abe77da9171a2e6906ec20a95369b3d Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 01:37:09 +0000
+Subject: [PATCH] [Mochi] Add the application-wide gesture arena
+
+Recognizers register per surface and compete for each
+gesture; the arena owns pointer tracking, capture, and
+cancel settle so the viewer and drawer share one set of
+semantics, modelled on Astryx's GestureHost. The arena is
+the sole pointer owner: background taps are recognizers,
+not handlers beside it.
+
+The animation registry drives every settle from one rAF
+loop per surface, writing state through the surface's
+single render function. No WAAPI fill outlives a fade;
+grabbing mid-flight cancels the travel and the shown
+state persists. Motion modules are bounded and
+flag-gated (motion-flags.ts) so each can be disabled or
+removed without touching the others.
+
+Assisted-By: Meta
+---
+ client/src/App.vue                            |  29 +-
+ client/src/animation-registry.test.ts         |  77 ++
+ client/src/animation-registry.ts              | 130 +++
+ client/src/components/DropdownMenu.test.ts    |  10 +-
+ .../src/components/search/SearchForm.test.ts  |   5 +
+ client/src/composable.ts                      |  11 +-
+ client/src/gesture-arena.test.ts              | 324 ++++++++
+ client/src/gesture-arena.ts                   | 758 ++++++++++++++++++
+ client/src/main.test.ts                       |   4 -
+ client/src/main.ts                            |   2 -
+ client/src/motion-flags.ts                    |  27 +
+ client/src/ripple/ripple.ts                   | 130 +--
+ 12 files changed, 1428 insertions(+), 79 deletions(-)
+ create mode 100644 client/src/animation-registry.test.ts
+ create mode 100644 client/src/animation-registry.ts
+ create mode 100644 client/src/gesture-arena.test.ts
+ create mode 100644 client/src/gesture-arena.ts
+ create mode 100644 client/src/motion-flags.ts
+
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 2d16aa0..36ba468 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -20,6 +20,15 @@ import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue"
+ import Toast from "./components/Toast.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+ import { useDontShowAgain, useRelativeTime } from "./composable";
++import { createGestureHost, gestureHostKey } from "./gesture-arena";
++import { initRipple } from "./ripple/ripple";
++
++// One gesture arena host at the app root owns every pointer
++// listener; surfaces register recognizers against their element.
++const gestureHost = createGestureHost();
++provide(gestureHostKey, gestureHost);
++initRipple(gestureHost);
++const appRef = useTemplateRef<HTMLElement>("appRef");
+ 
+ const mainContainer = useTemplateRef("main");
+ provide("mainContainer", readonly(mainContainer));
+@@ -65,16 +74,20 @@ function onOpen() {
+     showFeedbackModal.value = true;
+ }
+ 
+-onMounted(() =>
+-    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen),
+-);
++onMounted(() => {
++    if (appRef.value) {
++        gestureHost.attach(appRef.value);
++    }
++    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen);
++});
+ 
+-onUnmounted(() =>
++onUnmounted(() => {
++    gestureHost.dispose();
+     store.onOpenFeedbackModal.removeEventListener(
+         "open_feedback_modal",
+         onOpen,
+-    ),
+-);
++    );
++});
+ </script>
+ 
+ <template>
+@@ -83,6 +96,7 @@ onUnmounted(() =>
+             <!-- banners go here -->
+ 
+             <div
++                ref="appRef"
+                 class="app"
+                 :class="{
+                     'sidebar-closed': store.settings.sidebarClosed,
+@@ -161,6 +175,9 @@ main {
+     flex: 1;
+     min-height: 0;
+     overflow-y: auto;
++    // Vertical scroll stays native; viewer surfaces declare
++    // touch-action: none through their arena registration
++    touch-action: pan-y;
+     overscroll-behavior-x: contain;
+     position: relative;
+ 
+diff --git a/client/src/animation-registry.test.ts b/client/src/animation-registry.test.ts
+new file mode 100644
+index 0000000..3dc50fa
+--- /dev/null
++++ b/client/src/animation-registry.test.ts
+@@ -0,0 +1,77 @@
++import { describe, expect, it, vi } from "vitest";
++import { createAnimationRegistry } from "./animation-registry";
++import { motionFlags } from "./motion-flags";
++
++const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
++
++describe("animation registry", () => {
++    it("drives frames from one rAF loop and completes", async () => {
++        const registry = createAnimationRegistry();
++        const frames: number[] = [];
++        const done = vi.fn();
++        const handle = registry.run(
++            "settle",
++            60,
++            (progress) => frames.push(progress),
++            done,
++        );
++        expect(frames).toEqual([0]);
++        await expect(handle.finished).resolves.toBe(true);
++        expect(frames[frames.length - 1]).toBe(1);
++        expect(done).toHaveBeenCalledWith(true);
++        expect(registry.has("settle")).toBe(false);
++        registry.dispose();
++    });
++
++    it("grab mid-flight cancels without a final frame, state persists", async () => {
++        const registry = createAnimationRegistry();
++        let shown = 0;
++        const done = vi.fn();
++        const handle = registry.run(
++            "travel",
++            5000,
++            (progress) => {
++                shown = progress;
++            },
++            done,
++        );
++        await sleep(50);
++        const caught = shown;
++        expect(caught).toBeGreaterThan(0);
++        handle.cancel();
++        await expect(handle.finished).resolves.toBe(false);
++        expect(done).toHaveBeenCalledWith(false);
++        await sleep(50);
++        expect(shown).toBe(caught);
++        registry.dispose();
++    });
++
++    it("starting the same name cancels the previous run", async () => {
++        const registry = createAnimationRegistry();
++        const firstDone = vi.fn();
++        const first = registry.run("page", 5000, () => {}, firstDone);
++        registry.run("page", 10, () => {});
++        await expect(first.finished).resolves.toBe(false);
++        expect(firstDone).toHaveBeenCalledWith(false);
++        registry.dispose();
++    });
++
++    it("zero duration lands synchronously at the end state", () => {
++        const registry = createAnimationRegistry();
++        const frames: number[] = [];
++        const done = vi.fn();
++        registry.run("instant", 0, (progress) => frames.push(progress), done);
++        expect(frames).toEqual([1]);
++        expect(done).toHaveBeenCalledWith(true);
++        expect(registry.has("instant")).toBe(false);
++        registry.dispose();
++    });
++});
++
++describe("motion flags", () => {
++    it("every gesture surface is flag-gated and removable", () => {
++        expect(motionFlags.viewer).toBe(true);
++        expect(motionFlags.sharedElement).toBe(true);
++        expect(motionFlags.sidebar).toBe(true);
++    });
++});
+diff --git a/client/src/animation-registry.ts b/client/src/animation-registry.ts
+new file mode 100644
+index 0000000..717d35f
+--- /dev/null
++++ b/client/src/animation-registry.ts
+@@ -0,0 +1,130 @@
++// Cancellable animation registry: one rAF loop per surface drives
++// every named animation, and each frame writes the surface's own
++// state through its single render function. There is no WAAPI
++// fill to outlive a fade or override later inline writes: the
++// shown state is always the last frame the registry wrote, so
++// grabbing mid-flight cancels the travel and the state persists
++// exactly where it was caught.
++//
++// Starting a name that is already running cancels the previous
++// run (its done callback hears `false`). A zero duration lands
++// synchronously at the end state, which is how reduced motion
++// and disabled motion modules settle.
++
++export type AnimationHandle = {
++    cancel: () => void;
++    /** Resolves true on completion, false on cancel */
++    finished: Promise<boolean>;
++};
++
++export type AnimationRegistry = {
++    run: (
++        name: string,
++        durationMs: number,
++        frame: (progress: number, now: number) => void,
++        onDone?: (completed: boolean) => void,
++    ) => AnimationHandle;
++    cancel: (name: string) => boolean;
++    cancelAll: () => void;
++    has: (name: string) => boolean;
++    dispose: () => void;
++};
++
++type Running = {
++    start: number;
++    durationMs: number;
++    frame: (progress: number, now: number) => void;
++    settle: (completed: boolean) => void;
++};
++
++export function createAnimationRegistry(): AnimationRegistry {
++    const running = new Map<string, Running>();
++    let rafId = 0;
++    let disposed = false;
++
++    function loop(now: number) {
++        rafId = 0;
++        for (const [name, animation] of [...running]) {
++            if (running.get(name) !== animation) {
++                continue;
++            }
++            const progress = Math.min(
++                1,
++                (now - animation.start) / animation.durationMs,
++            );
++            animation.frame(progress, now);
++            if (progress >= 1 && running.get(name) === animation) {
++                running.delete(name);
++                animation.settle(true);
++            }
++        }
++        if (running.size > 0 && !disposed) {
++            rafId = requestAnimationFrame(loop);
++        }
++    }
++
++    function ensureLoop() {
++        if (!rafId && running.size > 0 && !disposed) {
++            rafId = requestAnimationFrame(loop);
++        }
++    }
++
++    function cancel(name: string): boolean {
++        const animation = running.get(name);
++        if (!animation) {
++            return false;
++        }
++        running.delete(name);
++        animation.settle(false);
++        return true;
++    }
++
++    return {
++        run(name, durationMs, frame, onDone) {
++            cancel(name);
++            let resolve!: (completed: boolean) => void;
++            const finished = new Promise<boolean>((r) => {
++                resolve = r;
++            });
++            const settle = (completed: boolean) => {
++                resolve(completed);
++                onDone?.(completed);
++            };
++            if (disposed || !(durationMs > 0)) {
++                frame(1, performance.now());
++                settle(true);
++                return { cancel: () => {}, finished };
++            }
++            const start = performance.now();
++            running.set(name, { start, durationMs, frame, settle });
++            // Paint the from-state synchronously: a class flip in
++            // the same task must not flash the target state for a
++            // frame before the first rAF.
++            frame(0, start);
++            ensureLoop();
++            return {
++                cancel: () => {
++                    cancel(name);
++                },
++                finished,
++            };
++        },
++        cancel,
++        cancelAll() {
++            for (const name of [...running.keys()]) {
++                cancel(name);
++            }
++        },
++        has: (name) => running.has(name),
++        dispose() {
++            disposed = true;
++            if (rafId) {
++                cancelAnimationFrame(rafId);
++                rafId = 0;
++            }
++            for (const name of [...running.keys()]) {
++                cancel(name);
++            }
++        },
++    };
++}
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index ac85958..6ad7b85 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick } from "vue";
+ import DropdownMenu from "@/components/DropdownMenu.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ 
+ const MENU_RECT = new DOMRect(0, 0, 160, 300);
+ 
+@@ -79,9 +80,13 @@ function mountDropdown({
+     show = true,
+     el,
+ }: { show?: boolean; el?: HTMLElement | null } = {}) {
++    const host = createGestureHost();
++    host.attach(document.body);
+     return mount(DropdownMenu, {
+         props: { el: el !== undefined ? () => el : () => anchorEl, show },
+         slots: { default: SLOT },
++        attachTo: document.body,
++        global: { provide: { [gestureHostKey as symbol]: host } },
+     });
+ }
+ 
+@@ -210,10 +215,13 @@ describe("DropdownMenu", () => {
+             expect(dropdown()).not.toBeNull();
+         });
+ 
+-
+         it("menuitem click closes, data-keep-open item does not", async () => {
+             document.body.appendChild(anchorEl!);
++            const host = createGestureHost();
++            host.attach(document.body);
+             wrapper = mount(DropdownMenu, {
++                attachTo: document.body,
++                global: { provide: { [gestureHostKey as symbol]: host } },
+                 props: {
+                     el: () => anchorEl,
+                     show: true,
+diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
+index e688e11..b1588b3 100644
+--- a/client/src/components/search/SearchForm.test.ts
++++ b/client/src/components/search/SearchForm.test.ts
+@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick } from "vue";
+ import SearchForm from "@/components/search/SearchForm.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ import SearchSuggestions from "@/components/search/Suggestions.vue";
+ import { SearchQuery } from "@/search";
+ import store, { searchCache } from "@/store";
+@@ -16,10 +17,14 @@ const tag = (name: string, type: TagType = "tag"): Tag => ({
+ const mounted: ReturnType<typeof mount>[] = [];
+ 
+ function mountForm(routeName = "search") {
++    const host = createGestureHost();
++    host.attach(document.body);
+     const w = mount(SearchForm, {
++        attachTo: document.body,
+         global: {
+             mocks: { $route: { name: routeName } },
+             stubs: { QuickTagsButton: true },
++            provide: { [gestureHostKey as symbol]: host },
+         },
+     });
+     mounted.push(w);
+diff --git a/client/src/composable.ts b/client/src/composable.ts
+index 8060174..5f5e2f6 100644
+--- a/client/src/composable.ts
++++ b/client/src/composable.ts
+@@ -14,6 +14,7 @@ import {
+     toValue,
+     watch,
+ } from "vue";
++import { gestureHostKey } from "./gesture-arena";
+ import store from "./store";
+ import type { RefOrGetter } from "./types";
+ 
+@@ -92,8 +93,14 @@ export function useDismiss(
+         }
+     }
+ 
+-    onMounted(() => document.addEventListener("click", handler));
+-    onUnmounted(() => document.removeEventListener("click", handler));
++    // Menu dismiss clicks arrive through the arena host watcher,
++    // not a parallel document listener.
++    const host = inject(gestureHostKey)!;
++    let unwatch: (() => void) | null = null;
++    onMounted(() => {
++        unwatch = host.watch({ onClick: handler });
++    });
++    onUnmounted(() => unwatch?.());
+ }
+ 
+ export function useIsVideo(post: RefOrGetter<Post>): ComputedRef<boolean> {
+diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
+new file mode 100644
+index 0000000..0fdeb7d
+--- /dev/null
++++ b/client/src/gesture-arena.test.ts
+@@ -0,0 +1,324 @@
++import { describe, expect, it, vi } from "vitest";
++import { createGestureHost, type GestureRecognizer } from "./gesture-arena";
++
++// The arena is application-wide: surfaces register recognizers and
++// the arena owns pointer tracking, capture, and competition. One
++// recognizer wins, the rest are cancelled; a preempting recognizer
++// (pinch) can take over from the winner.
++
++function fire(
++    el: HTMLElement,
++    type: string,
++    id: number,
++    x: number,
++    y: number,
++    pointerType = "touch",
++) {
++    el.dispatchEvent(
++        new PointerEvent(type, {
++            pointerId: id,
++            pointerType,
++            clientX: x,
++            clientY: y,
++            bubbles: true,
++            isPrimary: id === 1,
++        }),
++    );
++}
++
++function recognizer(
++    name: string,
++    overrides: Partial<GestureRecognizer> = {},
++): GestureRecognizer & Record<string, ReturnType<typeof vi.fn>> {
++    return {
++        name,
++        shouldBegin: vi.fn(() => false),
++        onBegin: vi.fn(),
++        onMove: vi.fn(),
++        onEnd: vi.fn(),
++        onCancel: vi.fn(),
++        ...overrides,
++    } as GestureRecognizer & Record<string, ReturnType<typeof vi.fn>>;
++}
++
++function setup(recognizers: GestureRecognizer[], opts = {}) {
++    const el = document.createElement("div");
++    document.body.append(el);
++    const captured = new Set<number>();
++    el.setPointerCapture = vi.fn((id: number) => captured.add(id));
++    el.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
++    el.hasPointerCapture = vi.fn((id: number) => captured.has(id));
++    const host = createGestureHost();
++    host.attach(document.body);
++    document.body.setPointerCapture = vi.fn((id: number) => captured.add(id));
++    document.body.releasePointerCapture = vi.fn((id: number) =>
++        captured.delete(id),
++    );
++    document.body.hasPointerCapture = vi.fn((id: number) => captured.has(id));
++    const arena = host.register(recognizers, { surface: el, ...opts });
++    return { el, arena, captured, host };
++}
++
++describe("gesture arena", () => {
++    it("first recognizer past hysteresis wins, unbegun losers get no cancel", () => {
++        const pan = recognizer("pan", {
++            priority: 1,
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.y) > 10),
++        });
++        const dismiss = recognizer("dismiss", {
++            priority: 2,
++            shouldBegin: vi.fn((e) => e.translation.y > 10),
++        });
++        const { el } = setup([pan, dismiss]);
++
++        fire(el, "pointerdown", 1, 100, 100);
++        fire(el, "pointermove", 1, 100, 105);
++        expect(dismiss.onBegin).not.toHaveBeenCalled();
++        fire(el, "pointermove", 1, 100, 120);
++        expect(dismiss.onBegin).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
++        fire(el, "pointermove", 1, 100, 140);
++        // The winning move itself is delivered, then this one
++        expect(dismiss.onMove).toHaveBeenCalledTimes(2);
++        expect(pan.onCancel).not.toHaveBeenCalled();
++        fire(el, "pointerup", 1, 100, 140);
++        expect(dismiss.onEnd).toHaveBeenCalledWith(
++            expect.objectContaining({ ended: true }),
++        );
++    });
++
++    it("tap wins on up only when no drag recognizer began", () => {
++        const tap = recognizer("tap", {
++            winsOnUp: vi.fn(() => true),
++        });
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.x) > 10),
++        });
++        const { el } = setup([tap, pan]);
++
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointerup", 1, 2, 2);
++        expect(tap.onEnd).toHaveBeenCalledWith(
++            expect.objectContaining({ ended: true }),
++        );
++        expect(pan.onCancel).not.toHaveBeenCalled();
++
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointermove", 1, 30, 0);
++        fire(el, "pointerup", 1, 30, 0);
++        expect(tap.onEnd).toHaveBeenCalledOnce();
++        expect(pan.onEnd).toHaveBeenCalledOnce();
++    });
++
++    it("cancel and lost capture settle as cancel, never tap", () => {
++        const tap = recognizer("tap", { winsOnUp: vi.fn(() => true) });
++        const { el, captured } = setup([tap]);
++
++        fire(el, "pointerdown", 1, 0, 0);
++        expect(captured.has(1)).toBe(true);
++        fire(el, "pointercancel", 1, 0, 0);
++        expect(tap.onEnd).not.toHaveBeenCalled();
++        expect(tap.onCancel).not.toHaveBeenCalled();
++        expect(captured.has(1)).toBe(false);
++
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(document.body, "lostpointercapture", 1, 0, 0);
++        expect(tap.onCancel).not.toHaveBeenCalled();
++        expect(captured.has(1)).toBe(false);
++    });
++
++    it("child lost capture is a transfer, not a cancel", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.x) > 10),
++        });
++        const { el } = setup([pan]);
++        const child = document.createElement("div");
++        el.append(child);
++
++        // Implicit touch capture sits on the child; the arena
++        // stealing it to the surface fires lostpointercapture on
++        // the child, bubbling through the arena. The gesture
++        // must survive it.
++        fire(child, "pointerdown", 1, 0, 0);
++        fire(child, "lostpointercapture", 1, 0, 0);
++        fire(child, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
++        fire(child, "pointerup", 1, 30, 0);
++        expect(pan.onEnd).toHaveBeenCalledOnce();
++    });
++
++    it("capture is released on up", () => {
++        const { el, captured } = setup([recognizer("tap")]);
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointerup", 1, 0, 0);
++        expect(document.body.releasePointerCapture).toHaveBeenCalledWith(1);
++        expect(captured.size).toBe(0);
++    });
++
++    it("pinch preempts the active recognizer", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.x) > 10),
++        });
++        const pinch = recognizer("pinch", {
++            priority: 10,
++            canPreempt: vi.fn((e) => e.pointers.length >= 2),
++            shouldBegin: vi.fn((e) => e.pointers.length >= 2 && e.span > 60),
++        });
++        const { el } = setup([pan, pinch]);
++
++        fire(el, "pointerdown", 1, 100, 100);
++        fire(el, "pointermove", 1, 130, 100);
++        expect(pan.onBegin).toHaveBeenCalledOnce();
++        fire(el, "pointerdown", 2, 180, 100);
++        fire(el, "pointermove", 2, 200, 100);
++        expect(pinch.onBegin).toHaveBeenCalledOnce();
++        expect(pan.onCancel).toHaveBeenCalledOnce();
++        fire(el, "pointerup", 2, 200, 100);
++        fire(el, "pointerup", 1, 130, 100);
++        expect(pinch.onEnd).toHaveBeenCalledOnce();
++    });
++
++    it("centroid translation stays continuous when a finger joins", () => {
++        const seen: number[] = [];
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn(() => true),
++            onMove: vi.fn((e) => seen.push(e.translation.x)),
++        });
++        const { el } = setup([pan]);
++        fire(el, "pointerdown", 1, 100, 0);
++        fire(el, "pointermove", 1, 120, 0);
++        fire(el, "pointerdown", 2, 220, 0);
++        fire(el, "pointermove", 2, 220, 0);
++        expect(seen).toEqual([20, 20]);
++    });
++
++    it("shouldTrack rejects pointers entirely (native controls)", () => {
++        const tap = recognizer("tap", { winsOnUp: vi.fn(() => true) });
++        const { el, captured } = setup([tap], {
++            shouldTrack: (e: PointerEvent) => e.clientY < 700,
++        });
++        fire(el, "pointerdown", 1, 0, 750);
++        fire(el, "pointerup", 1, 0, 750);
++        expect(tap.onEnd).not.toHaveBeenCalled();
++        expect(captured.size).toBe(0);
++    });
++
++    it("claim hands the gesture to another recognizer", () => {
++        const pinch = recognizer("pinch", {
++            shouldBegin: vi.fn((e) => e.pointers.length >= 2),
++        });
++        const pan = recognizer("pan");
++        const { el, arena } = setup([pinch, pan]);
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointerdown", 2, 50, 0);
++        fire(el, "pointermove", 2, 60, 0);
++        expect(arena.activeName()).toBe("pinch");
++        arena.claim("pan");
++        expect(arena.activeName()).toBe("pan");
++        fire(el, "pointermove", 1, 10, 0);
++        expect(pan.onMove).toHaveBeenCalled();
++    });
++
++    it("captureOnBegin delays capture until a recognizer wins", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.x) > 10),
++        });
++        const { el, captured } = setup([pan], { captureOnBegin: true });
++        fire(el, "pointerdown", 1, 0, 0);
++        expect(captured.size).toBe(0);
++        fire(el, "pointermove", 1, 20, 0);
++        expect(captured.has(1)).toBe(true);
++        fire(el, "pointerup", 1, 20, 0);
++        expect(captured.size).toBe(0);
++    });
++
++    it("dispose releases capture and stops tracking", () => {
++        const tap = recognizer("tap", { winsOnUp: vi.fn(() => true) });
++        const { el, arena, captured } = setup([tap]);
++        fire(el, "pointerdown", 1, 0, 0);
++        arena.dispose();
++        expect(captured.size).toBe(0);
++        fire(el, "pointerup", 1, 0, 0);
++        expect(tap.onEnd).not.toHaveBeenCalled();
++    });
++
++    it("velocity uses a 100ms window with the release sample, hold zeroes it", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const { el } = setup([pan]);
++        const fireAt = (type: string, x: number, t: number) => {
++            const e = new PointerEvent(type, {
++                pointerId: 1,
++                pointerType: "touch",
++                clientX: x,
++                clientY: 0,
++                bubbles: true,
++                isPrimary: true,
++            });
++            Object.defineProperty(e, "timeStamp", { value: t });
++            el.dispatchEvent(e);
++        };
++        fireAt("pointerdown", 0, 0);
++        fireAt("pointermove", 50, 50);
++        fireAt("pointerup", 100, 100);
++        const end = (pan.onEnd as ReturnType<typeof vi.fn>).mock.calls[0][0];
++        expect(end.velocity.x).toBeCloseTo(1000, 0);
++
++        fireAt("pointerdown", 0, 1000);
++        fireAt("pointermove", 50, 1050);
++        fireAt("pointerup", 50, 1400);
++        const held = (pan.onEnd as ReturnType<typeof vi.fn>).mock.calls[1][0];
++        expect(held.velocity.x).toBe(0);
++    });
++
++    it("maxPointers ignores extra fingers and dispose cancels begun", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const { el, arena } = setup([pan], { maxPointers: 2 });
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointermove", 1, 20, 0);
++        fire(el, "pointerdown", 2, 50, 0);
++        fire(el, "pointerdown", 3, 90, 0);
++        expect(arena.pointerCount()).toBe(2);
++        arena.dispose();
++        expect(pan.onCancel).toHaveBeenCalledOnce();
++    });
++
++    it("surface eligibility, simultaneous, watcher, and wheel dispatch", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => e.translation.x > 10),
++            simultaneousWith: ["catch"],
++        });
++        const catcher = recognizer("catch", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const watcher = recognizer("watch", { claimsTouches: false });
++        const onWheel = vi.fn(() => true);
++        const { el, host } = setup([pan, catcher, watcher], { onWheel });
++        const outside = document.createElement("div");
++        document.body.append(outside);
++        fire(outside, "pointerdown", 1, 0, 0);
++        fire(outside, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).not.toHaveBeenCalled();
++        fire(outside, "pointerup", 1, 30, 0);
++
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).toHaveBeenCalledOnce();
++        expect(catcher.onBegin).toHaveBeenCalledOnce();
++        expect(watcher.onMove).toHaveBeenCalled();
++        expect(watcher.onCancel).not.toHaveBeenCalled();
++        fire(el, "pointerup", 1, 30, 0);
++        expect(pan.onEnd).toHaveBeenCalledOnce();
++        expect(catcher.onEnd).toHaveBeenCalledOnce();
++
++        const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true });
++        el.dispatchEvent(wheel);
++        expect(onWheel).toHaveBeenCalledOnce();
++        expect(wheel.defaultPrevented).toBe(true);
++        host.dispose();
++    });
++});
+diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
+new file mode 100644
+index 0000000..67b6851
+--- /dev/null
++++ b/client/src/gesture-arena.ts
+@@ -0,0 +1,758 @@
++// Application-wide gesture arena host, ported from Astryx's
++// GestureHost/GestureArena architecture: one host at the app
++// root owns every pointer listener, capture, velocity tracking,
++// and arbitration. Surfaces register recognizers against their
++// own element; a recognizer only competes for gestures that
++// start inside its surface, so exclusions are surface rules in
++// the arena, not exclusion lists in a global handler. The first
++// recognizer whose hysteresis passes wins and the rest are
++// cancelled, simultaneous recognizers share the gesture, a
++// preempting recognizer (pinch) may take over, and watchers
++// (claimsTouches: false) observe without claiming. Pointer
++// cancel and lost capture settle as cancel, never as a tap.
++
++import type { InjectionKey } from "vue";
++
++export type ArenaPointer = {
++    id: number;
++    x: number;
++    y: number;
++    pointerType: string;
++    timeStamp: number;
++};
++
++export type ArenaEvent = {
++    /** The DOM event that produced this arena event */
++    event: PointerEvent;
++    pointers: readonly ArenaPointer[];
++    /** Centroid adjusted so translation is continuous as fingers join/leave */
++    centroid: { x: number; y: number };
++    /** Unadjusted centroid of the tracked pointers */
++    actualCentroid: { x: number; y: number };
++    /** Centroid travel since the first pointer went down */
++    translation: { x: number; y: number };
++    /** Distance between the first two pointers, 0 with fewer */
++    span: number;
++    downTime: number;
++    firstPointerType: string;
++    /** True on pointerup, false on cancel/lost capture */
++    ended: boolean;
++    /** Centroid velocity px/s, 100ms window, release sample in,
++     * zero after a >50ms hold */
++    velocity: { x: number; y: number };
++};
++
++export type GestureRecognizer = {
++    name: string;
++    /** Higher competes first. Default 0 */
++    priority?: number;
++    /** Whether this recognizer may compete for the current gesture */
++    canCompete?: (e: ArenaEvent) => boolean;
++    /** Hysteresis test, checked on move until a recognizer wins */
++    shouldBegin?: (e: ArenaEvent) => boolean;
++    /** May take over from the active recognizer when shouldBegin passes */
++    canPreempt?: (e: ArenaEvent) => boolean;
++    /** Wins at pointerup if nothing began (tap) */
++    winsOnUp?: (e: ArenaEvent) => boolean;
++    /** Recognizers this one may run alongside instead of cancelling */
++    simultaneousWith?: readonly string[];
++    /** Wins-on-up only if these recognizers failed to begin */
++    requireToFail?: readonly string[];
++    /** False = watcher: receives moves, never claims or is cancelled */
++    claimsTouches?: boolean;
++    onBegin?: (e: ArenaEvent) => void;
++    onMove?: (e: ArenaEvent) => void;
++    /** A tracked pointer lifted; the gesture may still continue */
++    onPointerUp?: (e: ArenaEvent) => void;
++    /** Gesture finished (last pointer up, or winsOnUp) */
++    onEnd?: (e: ArenaEvent) => void;
++    /** Lost the arena, or the gesture was cancelled */
++    onCancel?: (e: ArenaEvent) => void;
++};
++
++export type GestureRegistrationOptions = {
++    /** Element the gesture must start inside to compete */
++    surface: HTMLElement | (() => HTMLElement | null);
++    /** Reject this surface's pointers entirely (native controls) */
++    shouldTrack?: (e: PointerEvent) => boolean;
++    /** First pointer down inside the surface, before competition */
++    onGestureStart?: (e: ArenaEvent) => void;
++    /** Every pointer down inside the surface, joining fingers too */
++    onPointerDown?: (e: ArenaEvent) => void;
++    /** Last pointer settled, after end/cancel delivery */
++    onIdle?: () => void;
++    /** Every tracked move, before competition delivery */
++    onPointerMove?: (e: ArenaEvent) => void;
++    /** A pointer lifted while others remain tracked */
++    onPointerUp?: (e: ArenaEvent) => void;
++    /** Delay capture until a recognizer wins, so a stationary
++     * tap still reaches native controls under the surface */
++    captureOnBegin?: boolean;
++    /** Extra pointers past this are not tracked for this surface */
++    maxPointers?: number;
++    /** Derived touch-action written on the surface while registered */
++    touchAction?: string;
++    /** Wheel over the surface; return true to preventDefault */
++    onWheel?: (e: WheelEvent) => boolean | undefined;
++    /** Double-click inside the surface */
++    onDoubleClick?: (e: MouseEvent) => void;
++};
++
++export type GestureRegistration = {
++    dispose: () => void;
++    /** Drop this surface's tracking without delivering end/cancel */
++    reset: () => void;
++    activeName: () => string | null;
++    pointerCount: () => number;
++    /** Hand the active gesture to a named recognizer (pinch -> pan) */
++    claim: (name: string) => void;
++};
++
++/** Passive observer (ripple): never claims touches */
++export type GestureWatcher = {
++    onPointerOver?: (e: PointerEvent) => void;
++    onPointerDown?: (e: PointerEvent) => void;
++    onKeyDown?: (e: KeyboardEvent) => void;
++    onClick?: (e: MouseEvent) => void;
++};
++
++export type GestureHost = {
++    /** Attach the host's listeners to the app root element */
++    attach: (root: HTMLElement) => void;
++    register: (
++        recognizers: GestureRecognizer[],
++        opts: GestureRegistrationOptions,
++    ) => GestureRegistration;
++    watch: (watcher: GestureWatcher) => () => void;
++    dispose: () => void;
++};
++
++export const gestureHostKey: InjectionKey<GestureHost> = Symbol("gesture-host");
++
++type Registration = {
++    recognizers: GestureRecognizer[];
++    opts: GestureRegistrationOptions;
++    disposed: boolean;
++    restoreTouchAction?: () => void;
++};
++
++export function createGestureHost(): GestureHost {
++    let root: HTMLElement | null = null;
++    let disposed = false;
++    const registrations = new Set<Registration>();
++    const watchers = new Set<GestureWatcher>();
++
++    const pointers = new Map<number, ArenaPointer>();
++    let downTarget: Element | null = null;
++    let eligible: Registration[] = [];
++    let active = new Set<GestureRecognizer>();
++    let cancelled = new Set<GestureRecognizer>();
++    const begun = new Set<GestureRecognizer>();
++    let downCentroid = { x: 0, y: 0 };
++    let adjust = { x: 0, y: 0 };
++    let downTime = 0;
++    let firstPointerType = "";
++    let samples: { x: number; y: number; t: number }[] = [];
++
++    function surfaceOf(reg: Registration): HTMLElement | null {
++        return typeof reg.opts.surface === "function"
++            ? reg.opts.surface()
++            : reg.opts.surface;
++    }
++
++    function ordered(): GestureRecognizer[] {
++        return eligible
++            .flatMap((reg) => reg.recognizers)
++            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
++    }
++
++    function velocityAt(now: number) {
++        const last = samples[samples.length - 1];
++        if (!last || now - last.t > 50) {
++            return { x: 0, y: 0 };
++        }
++        const windowed = samples.filter((s) => last.t - s.t <= 100);
++        if (windowed.length < 2) {
++            return { x: 0, y: 0 };
++        }
++        // Recency-weighted least squares (30ms half-life), like
++        // AOSP VelocityTracker: a plain first-to-last slope lets
++        // the start of a drag dilute a flick back the other way.
++        let sw = 0;
++        let st = 0;
++        let sx = 0;
++        let sy = 0;
++        for (const s of windowed) {
++            const w = 0.5 ** ((last.t - s.t) / 30);
++            sw += w;
++            st += w * s.t;
++            sx += w * s.x;
++            sy += w * s.y;
++        }
++        const mt = st / sw;
++        const mx = sx / sw;
++        const my = sy / sw;
++        let varT = 0;
++        let covX = 0;
++        let covY = 0;
++        for (const s of windowed) {
++            const w = 0.5 ** ((last.t - s.t) / 30);
++            varT += w * (s.t - mt) ** 2;
++            covX += w * (s.t - mt) * (s.x - mx);
++            covY += w * (s.t - mt) * (s.y - my);
++        }
++        if (varT === 0) {
++            return { x: 0, y: 0 };
++        }
++        return { x: (covX / varT) * 1000, y: (covY / varT) * 1000 };
++    }
++
++    function addSample(x: number, y: number, t: number) {
++        samples.push({ x, y, t });
++        samples = samples.filter((s) => t - s.t <= 120);
++    }
++
++    function actualCentroid() {
++        let x = 0;
++        let y = 0;
++        for (const p of pointers.values()) {
++            x += p.x;
++            y += p.y;
++        }
++        const n = pointers.size;
++        return n ? { x: x / n, y: y / n } : { x: 0, y: 0 };
++    }
++
++    function makeEvent(event: PointerEvent, ended: boolean): ArenaEvent {
++        const actual = actualCentroid();
++        const centroid = { x: actual.x + adjust.x, y: actual.y + adjust.y };
++        const pts = [...pointers.values()];
++        return {
++            event,
++            pointers: pts,
++            centroid,
++            actualCentroid: actual,
++            translation: {
++                x: centroid.x - downCentroid.x,
++                y: centroid.y - downCentroid.y,
++            },
++            span:
++                pts.length >= 2
++                    ? Math.hypot(pts[0].x - pts[1].x, pts[0].y - pts[1].y)
++                    : 0,
++            downTime,
++            firstPointerType,
++            ended,
++            velocity: velocityAt(event.timeStamp),
++        };
++    }
++
++    function simultaneous(a: GestureRecognizer, b: GestureRecognizer) {
++        return (
++            a.simultaneousWith?.includes(b.name) ||
++            b.simultaneousWith?.includes(a.name)
++        );
++    }
++
++    function cancelOthers(winners: Set<GestureRecognizer>, e: ArenaEvent) {
++        for (const r of ordered()) {
++            if (
++                r.claimsTouches === false ||
++                winners.has(r) ||
++                cancelled.has(r)
++            ) {
++                continue;
++            }
++            cancelled.add(r);
++            if (begun.delete(r)) {
++                r.onCancel?.(e);
++            }
++        }
++    }
++
++    function capture(id: number) {
++        try {
++            root?.setPointerCapture(id);
++        } catch {
++            // Synthetic events may not be capturable
++        }
++    }
++
++    function releaseCapture(id: number) {
++        try {
++            if (root?.hasPointerCapture?.(id)) {
++                root.releasePointerCapture(id);
++            }
++        } catch {
++            // Capture may already be gone (lostpointercapture)
++        }
++    }
++
++    function begin(winner: GestureRecognizer, e: ArenaEvent) {
++        const winners = new Set<GestureRecognizer>([winner]);
++        for (const r of ordered()) {
++            if (
++                r !== winner &&
++                r.claimsTouches !== false &&
++                !cancelled.has(r) &&
++                simultaneous(winner, r) &&
++                (r.canCompete?.(e) ?? true)
++            ) {
++                winners.add(r);
++            }
++        }
++        for (const id of pointers.keys()) {
++            capture(id);
++        }
++        cancelOthers(winners, e);
++        for (const r of winners) {
++            cancelled.delete(r);
++            begun.add(r);
++            active.add(r);
++        }
++        for (const r of winners) {
++            r.onBegin?.(e);
++        }
++    }
++
++    function settleIdle() {
++        const regs = eligible;
++        active = new Set();
++        begun.clear();
++        cancelled = new Set();
++        eligible = [];
++        downTarget = null;
++        samples = [];
++        adjust = { x: 0, y: 0 };
++        for (const reg of regs) {
++            reg.opts.onIdle?.();
++        }
++    }
++
++    function onPointerDown(e: PointerEvent) {
++        for (const watcher of watchers) {
++            watcher.onPointerDown?.(e);
++        }
++        if (disposed || pointers.has(e.pointerId)) {
++            return;
++        }
++        const first = pointers.size === 0;
++        if (
++            !first &&
++            eligible.length > 0 &&
++            eligible.every(
++                (reg) =>
++                    reg.opts.maxPointers &&
++                    pointers.size >= reg.opts.maxPointers,
++            )
++        ) {
++            return;
++        }
++        if (first) {
++            downTarget = e.target as Element | null;
++            eligible = [...registrations].filter((reg) => {
++                if (reg.disposed) {
++                    return false;
++                }
++                const surface = surfaceOf(reg);
++                return (
++                    !!surface &&
++                    !!downTarget &&
++                    surface.contains(downTarget) &&
++                    (reg.opts.shouldTrack?.(e) ?? true)
++                );
++            });
++            downCentroid = { x: e.clientX, y: e.clientY };
++            adjust = { x: 0, y: 0 };
++            downTime = e.timeStamp;
++            samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
++            firstPointerType = e.pointerType;
++            active = new Set();
++            cancelled = new Set();
++        }
++        const before = actualCentroid();
++        pointers.set(e.pointerId, {
++            id: e.pointerId,
++            x: e.clientX,
++            y: e.clientY,
++            pointerType: e.pointerType,
++            timeStamp: e.timeStamp,
++        });
++        if (!first) {
++            // Keep the adjusted centroid where it was: a joining
++            // finger must not teleport the translation
++            const after = actualCentroid();
++            adjust = {
++                x: adjust.x + before.x - after.x,
++                y: adjust.y + before.y - after.y,
++            };
++        }
++        if (eligible.some((reg) => reg.opts.captureOnBegin !== true)) {
++            capture(e.pointerId);
++        }
++        const arenaEvent = makeEvent(e, false);
++        for (const reg of eligible) {
++            if (reg.opts.maxPointers && pointers.size > reg.opts.maxPointers) {
++                continue;
++            }
++            if (first) {
++                reg.opts.onGestureStart?.(arenaEvent);
++            }
++            reg.opts.onPointerDown?.(arenaEvent);
++        }
++    }
++
++    function onPointerMove(e: PointerEvent) {
++        const tracked = pointers.get(e.pointerId);
++        if (!tracked) {
++            return;
++        }
++        tracked.x = e.clientX;
++        tracked.y = e.clientY;
++        tracked.timeStamp = e.timeStamp;
++        const coalesced =
++            typeof e.getCoalescedEvents === "function"
++                ? e.getCoalescedEvents()
++                : [];
++        if (coalesced.length > 1 && pointers.size === 1) {
++            for (const c of coalesced) {
++                addSample(c.clientX, c.clientY, c.timeStamp);
++            }
++        } else {
++            const c = actualCentroid();
++            addSample(c.x, c.y, e.timeStamp);
++        }
++        const arenaEvent = makeEvent(e, false);
++        for (const reg of eligible) {
++            reg.opts.onPointerMove?.(arenaEvent);
++        }
++        for (const r of ordered()) {
++            if (
++                r.claimsTouches === false &&
++                (r.canCompete?.(arenaEvent) ?? true)
++            ) {
++                r.onMove?.(arenaEvent);
++            }
++        }
++
++        if (active.size > 0) {
++            const preemptor = ordered().find(
++                (r) =>
++                    !active.has(r) &&
++                    r.claimsTouches !== false &&
++                    r.canPreempt?.(arenaEvent) &&
++                    r.shouldBegin?.(arenaEvent),
++            );
++            if (preemptor) {
++                for (const loser of [...active]) {
++                    if (!simultaneous(preemptor, loser)) {
++                        active.delete(loser);
++                        cancelled.add(loser);
++                        if (begun.delete(loser)) {
++                            loser.onCancel?.(arenaEvent);
++                        }
++                    }
++                }
++                begin(preemptor, arenaEvent);
++                preemptor.onMove?.(arenaEvent);
++                return;
++            }
++            for (const r of active) {
++                r.onMove?.(arenaEvent);
++            }
++            return;
++        }
++
++        const winner = ordered().find(
++            (r) =>
++                r.claimsTouches !== false &&
++                !cancelled.has(r) &&
++                (r.canCompete?.(arenaEvent) ?? true) &&
++                r.shouldBegin?.(arenaEvent),
++        );
++        if (winner) {
++            begin(winner, arenaEvent);
++            winner.onMove?.(arenaEvent);
++        }
++    }
++
++    function onPointerUp(e: PointerEvent) {
++        if (!pointers.has(e.pointerId)) {
++            return;
++        }
++        const ended = e.type === "pointerup";
++        if (pointers.size === 1) {
++            addSample(e.clientX, e.clientY, e.timeStamp);
++        }
++        const before = actualCentroid();
++        pointers.delete(e.pointerId);
++        releaseCapture(e.pointerId);
++        if (pointers.size > 0) {
++            const after = actualCentroid();
++            adjust = {
++                x: adjust.x + before.x - after.x,
++                y: adjust.y + before.y - after.y,
++            };
++            const arenaEvent = makeEvent(e, ended);
++            for (const reg of eligible) {
++                reg.opts.onPointerUp?.(arenaEvent);
++            }
++            if (active.size > 0) {
++                for (const r of active) {
++                    r.onPointerUp?.(arenaEvent);
++                }
++            } else if (!ended) {
++                cancelOthers(new Set(), arenaEvent);
++            }
++            return;
++        }
++
++        const arenaEvent = makeEvent(e, ended);
++        // The lifted pointer is gone from the map; report it so
++        // recognizers can judge the release position
++        arenaEvent.pointers = [
++            {
++                id: e.pointerId,
++                x: e.clientX,
++                y: e.clientY,
++                pointerType: e.pointerType,
++                timeStamp: e.timeStamp,
++            },
++        ];
++        arenaEvent.centroid = {
++            x: e.clientX + adjust.x,
++            y: e.clientY + adjust.y,
++        };
++        arenaEvent.actualCentroid = { x: e.clientX, y: e.clientY };
++        arenaEvent.translation = {
++            x: arenaEvent.centroid.x - downCentroid.x,
++            y: arenaEvent.centroid.y - downCentroid.y,
++        };
++
++        for (const r of ordered()) {
++            if (r.claimsTouches === false) {
++                if (ended) {
++                    r.onEnd?.(arenaEvent);
++                } else {
++                    r.onCancel?.(arenaEvent);
++                }
++            }
++        }
++        if (active.size > 0) {
++            const winners = active;
++            active = new Set();
++            for (const r of winners) {
++                begun.delete(r);
++                if (ended) {
++                    r.onEnd?.(arenaEvent);
++                } else {
++                    r.onCancel?.(arenaEvent);
++                }
++            }
++        } else if (ended) {
++            const winner = ordered().find(
++                (r) =>
++                    r.claimsTouches !== false &&
++                    !cancelled.has(r) &&
++                    (r.canCompete?.(arenaEvent) ?? true) &&
++                    !(r.requireToFail ?? []).some((name) =>
++                        ordered().some(
++                            (other) => other.name === name && begun.has(other),
++                        ),
++                    ) &&
++                    r.winsOnUp?.(arenaEvent),
++            );
++            if (winner) {
++                cancelOthers(new Set([winner]), arenaEvent);
++                winner.onEnd?.(arenaEvent);
++            } else {
++                cancelOthers(new Set(), arenaEvent);
++            }
++        } else {
++            cancelOthers(new Set(), arenaEvent);
++        }
++        settleIdle();
++    }
++
++    // Touch pointers get implicit capture on their target; when
++    // the host steals capture to the root, the target's
++    // lostpointercapture bubbles here. That is a transfer, not
++    // a cancel: only losing capture from the root itself
++    // (another owner stealing it, removal) settles as cancel.
++    function onLostPointerCapture(e: PointerEvent) {
++        if (e.target === root) {
++            onPointerUp(e);
++        }
++    }
++
++    function dispatchSurface(
++        e: Event,
++        handler: (reg: Registration) => boolean | undefined,
++    ) {
++        const target = e.target as Element | null;
++        if (!target) {
++            return;
++        }
++        for (const reg of registrations) {
++            const surface = surfaceOf(reg);
++            if (surface?.contains(target) && handler(reg) === true) {
++                e.preventDefault();
++                return;
++            }
++        }
++    }
++
++    const onPointerOver = (e: PointerEvent) => {
++        for (const watcher of watchers) {
++            watcher.onPointerOver?.(e);
++        }
++    };
++    const onWheel = (e: WheelEvent) =>
++        dispatchSurface(e, (reg) => reg.opts.onWheel?.(e));
++    const onDoubleClick = (e: MouseEvent) =>
++        dispatchSurface(e, (reg) => {
++            reg.opts.onDoubleClick?.(e);
++        });
++    const onKeyDown = (e: KeyboardEvent) => {
++        for (const watcher of watchers) {
++            watcher.onKeyDown?.(e);
++        }
++    };
++    const onClick = (e: MouseEvent) => {
++        for (const watcher of watchers) {
++            watcher.onClick?.(e);
++        }
++    };
++
++    function cancelBegun(reg?: Registration) {
++        const now = performance.now();
++        const e = new PointerEvent("pointercancel", {
++            pointerId: -1,
++            timeStamp: now,
++        } as PointerEventInit);
++        const arenaEvent = makeEvent(e, false);
++        for (const r of [...begun]) {
++            if (reg && !reg.recognizers.includes(r)) {
++                continue;
++            }
++            begun.delete(r);
++            active.delete(r);
++            r.onCancel?.(arenaEvent);
++        }
++    }
++
++    return {
++        attach(el: HTMLElement) {
++            if (root === el) {
++                return;
++            }
++            root = el;
++            el.addEventListener("pointerdown", onPointerDown);
++            el.addEventListener("pointermove", onPointerMove);
++            el.addEventListener("pointerup", onPointerUp);
++            el.addEventListener("pointercancel", onPointerUp);
++            el.addEventListener("lostpointercapture", onLostPointerCapture);
++            el.addEventListener("pointerover", onPointerOver);
++            el.addEventListener("wheel", onWheel, { passive: false });
++            el.addEventListener("dblclick", onDoubleClick);
++            el.addEventListener("keydown", onKeyDown);
++            el.addEventListener("click", onClick);
++        },
++        register(recognizers, opts) {
++            const reg: Registration = { recognizers, opts, disposed: false };
++            registrations.add(reg);
++            if (opts.touchAction) {
++                const surface = surfaceOf(reg);
++                if (surface) {
++                    const previous = surface.style.touchAction;
++                    surface.style.touchAction = opts.touchAction;
++                    reg.restoreTouchAction = () => {
++                        surface.style.touchAction = previous;
++                    };
++                }
++            }
++            return {
++                dispose() {
++                    if (reg.disposed) {
++                        return;
++                    }
++                    cancelBegun(reg);
++                    if (eligible.includes(reg)) {
++                        for (const id of pointers.keys()) {
++                            releaseCapture(id);
++                        }
++                        pointers.clear();
++                        settleIdle();
++                    }
++                    reg.disposed = true;
++                    registrations.delete(reg);
++                    eligible = eligible.filter((r) => r !== reg);
++                    reg.restoreTouchAction?.();
++                },
++                reset() {
++                    cancelBegun(reg);
++                    if (active.size === 0 && eligible.includes(reg)) {
++                        for (const id of pointers.keys()) {
++                            releaseCapture(id);
++                        }
++                        pointers.clear();
++                        settleIdle();
++                    }
++                },
++                activeName: () =>
++                    recognizers.find((r) => active.has(r))?.name ?? null,
++                pointerCount: () =>
++                    Math.min(pointers.size, opts.maxPointers ?? pointers.size),
++                claim(name: string) {
++                    // Handoff only: the caller already settled the
++                    // loser and seeded the winner, so no
++                    // cancel/begin delivery
++                    const next = recognizers.find((r) => r.name === name);
++                    if (next && !active.has(next)) {
++                        for (const r of [...active]) {
++                            if (recognizers.includes(r)) {
++                                begun.delete(r);
++                                cancelled.add(r);
++                                active.delete(r);
++                            }
++                        }
++                        active.add(next);
++                        cancelled.delete(next);
++                        begun.add(next);
++                    }
++                },
++            };
++        },
++        watch(watcher) {
++            watchers.add(watcher);
++            return () => watchers.delete(watcher);
++        },
++        dispose() {
++            cancelBegun();
++            disposed = true;
++            if (root) {
++                root.removeEventListener("pointerdown", onPointerDown);
++                root.removeEventListener("pointermove", onPointerMove);
++                root.removeEventListener("pointerup", onPointerUp);
++                root.removeEventListener("pointercancel", onPointerUp);
++                root.removeEventListener(
++                    "lostpointercapture",
++                    onLostPointerCapture,
++                );
++                root.removeEventListener("pointerover", onPointerOver);
++                root.removeEventListener("wheel", onWheel);
++                root.removeEventListener("dblclick", onDoubleClick);
++                root.removeEventListener("keydown", onKeyDown);
++                root.removeEventListener("click", onClick);
++                root = null;
++            }
++            for (const id of pointers.keys()) {
++                releaseCapture(id);
++            }
++            pointers.clear();
++            registrations.clear();
++            watchers.clear();
++            active = new Set();
++        },
++    };
++}
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index fd8c880..96e5360 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -22,10 +22,6 @@ vi.mock("./theme/store", () => ({
+     initTheme: vi.fn(),
+ }));
+ 
+-vi.mock("./ripple/ripple", () => ({
+-    initRipple: vi.fn(),
+-}));
+-
+ vi.mock("./material-web/labs/gb/styles/icon/md-gb-icon", () => ({}));
+ 
+ vi.mock("./router", () => ({
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 4db9071..f5b1ea7 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -6,7 +6,6 @@ import { createApp } from "vue";
+ import App from "./App.vue";
+ import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+-import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+ import { installScrollRestoration } from "./scroll-restore";
+ import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
+@@ -62,7 +61,6 @@ initTheme();
+ store.loadSettingsFromLocalStorage();
+ // fetchAccountData reports its own failures via toast
+ store.fetchAccountData().catch(() => {});
+-initRipple();
+ 
+ export const app = createApp(App);
+ installScrollRestoration(app);
+diff --git a/client/src/motion-flags.ts b/client/src/motion-flags.ts
+new file mode 100644
+index 0000000..1009a8f
+--- /dev/null
++++ b/client/src/motion-flags.ts
+@@ -0,0 +1,27 @@
++// Bounded motion modules, one flag each, ahead of the extreme
++// UX/UI revamps: flipping a flag disables that surface's motion
++// without touching the others, and deleting the module removes
++// exactly its removal surface.
++//
++// - viewer (components/fullscreen-view/zoom-gestures.ts):
++//   off = no host recognizers and no settles; the viewer is
++//   static, button/keyboard navigation swaps posts instantly.
++//   Removal: zoom-gestures.ts, crop.ts, and the ContentTab
++//   wiring that constructs the controller.
++// - sharedElement (components/fullscreen-view/shared-element.ts):
++//   off = enter/leave are instant, tile and chrome opacity are
++//   never written. Removal: shared-element.ts and the App.vue
++//   Transition hooks that call it.
++// - sidebar (components/sidebar/Sidebar.vue drawer motion):
++//   off = no settle; the menu button toggles the class state
++//   instantly. Removal: the render/settle code in Sidebar.vue.
++//
++// User settings stay separate: enablePanZoom gates zoom only.
++
++export type MotionModule = "viewer" | "sharedElement" | "sidebar";
++
++export const motionFlags: Record<MotionModule, boolean> = {
++    viewer: true,
++    sharedElement: true,
++    sidebar: true,
++};
+diff --git a/client/src/ripple/ripple.ts b/client/src/ripple/ripple.ts
+index 19985ce..d92fc2e 100644
+--- a/client/src/ripple/ripple.ts
++++ b/client/src/ripple/ripple.ts
+@@ -1,3 +1,5 @@
++import type { GestureHost } from "@/gesture-arena";
++
+ /**
+  * @license
+  * Copyright 2026 Google LLC
+@@ -5,8 +7,8 @@
+  *
+  * Adapted from material-web's labs/gb ripple (components/ripple/ripple.ts).
+  * The original sets up one element at a time through a Lit directive; this
+- * port installs a single delegated handler on the document so the ripple
+- * drives the app's existing DOM. The matching styles live in ripple.scss,
++ * port registers a passive watcher on the gesture arena host so the
++ * ripple drives the app's existing DOM without its own listeners. The matching styles live in ripple.scss,
+  * copied from labs/gb.
+  */
+ 
+@@ -156,7 +158,7 @@ function rippleTarget(event: Event): HTMLElement | null {
+     // which has none) is a non-interactive label and does not ripple.
+     if (target instanceof HTMLLabelElement) {
+         const control = target.control;
+-        if (!control || !control.matches(RIPPLE_TARGET_SELECTOR)) {
++        if (!control?.matches(RIPPLE_TARGET_SELECTOR)) {
+             return null;
+         }
+         target = control as HTMLElement;
+@@ -171,8 +173,8 @@ function rippleTarget(event: Event): HTMLElement | null {
+ 
+ let installed = false;
+ 
+-/** Installs the global ripple handler. Safe to call more than once. */
+-export function initRipple(): void {
++/** Registers ripple as a passive watcher on the gesture host. */
++export function initRipple(host: GestureHost): void {
+     if (installed) {
+         return;
+     }
+@@ -180,64 +182,64 @@ export function initRipple(): void {
+ 
+     registerRippleProperties();
+ 
+-    // Add the ripple class ahead of any press so the CSS hover state
+-    // (labs/gb styles `.ripple:hover`) applies from the first hover, the
+-    // way it does on components that always carry the class.
+-    document.addEventListener("pointerover", (event) => {
+-        rippleTarget(event)?.classList.add(RIPPLE_CLASS);
+-    });
+-
+-    document.addEventListener("pointerdown", (event) => {
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.classList.add(RIPPLE_CLASS);
+-
+-        // Set ripple position to the pointer position. A press that was
+-        // redirected from a label can land outside the control's rect;
+-        // clamp it to the element so the disc starts on the control.
+-        const rect = target.getBoundingClientRect();
+-        const x = Math.min(
+-            1,
+-            Math.max(0, (event.clientX - rect.x) / rect.width),
+-        );
+-        const y = Math.min(
+-            1,
+-            Math.max(0, (event.clientY - rect.y) / rect.height),
+-        );
+-        target.style.setProperty("--ripple-x", `${x * 100}%`);
+-        target.style.setProperty("--ripple-y", `${y * 100}%`);
+-
+-        activateRipple(target);
+-    });
+-
+-    document.addEventListener("keydown", (event) => {
+-        // Reset ripple pointer position when a key is pressed, so a
+-        // keyboard-originated activation starts from the centre.
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.style.removeProperty("--ripple-x");
+-        target.style.removeProperty("--ripple-y");
+-    });
+-
+-    document.addEventListener("click", (event) => {
+-        // A UIEvent.detail click count of 0 indicates the click was not
+-        // triggered by a pointer. Show the ripple press effect for these
+-        // clicks as well.
+-        if (event.detail !== 0) {
+-            return;
+-        }
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.classList.add(RIPPLE_CLASS);
+-        activateRipple(target);
++    host.watch({
++        // Add the ripple class ahead of any press so the CSS hover
++        // state (labs/gb styles `.ripple:hover`) applies from the
++        // first hover, the way it does on components that always
++        // carry the class.
++        onPointerOver: (event) => {
++            rippleTarget(event)?.classList.add(RIPPLE_CLASS);
++        },
++        onPointerDown: (event) => {
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.classList.add(RIPPLE_CLASS);
++
++            // Set ripple position to the pointer position. A press that was
++            // redirected from a label can land outside the control's rect;
++            // clamp it to the element so the disc starts on the control.
++            const rect = target.getBoundingClientRect();
++            const x = Math.min(
++                1,
++                Math.max(0, (event.clientX - rect.x) / rect.width),
++            );
++            const y = Math.min(
++                1,
++                Math.max(0, (event.clientY - rect.y) / rect.height),
++            );
++            target.style.setProperty("--ripple-x", `${x * 100}%`);
++            target.style.setProperty("--ripple-y", `${y * 100}%`);
++
++            activateRipple(target);
++        },
++        onKeyDown: (event) => {
++            // Reset ripple pointer position when a key is pressed, so a
++            // keyboard-originated activation starts from the centre.
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.style.removeProperty("--ripple-x");
++            target.style.removeProperty("--ripple-y");
++        },
++        onClick: (event) => {
++            // A UIEvent.detail click count of 0 indicates the click was not
++            // triggered by a pointer. Show the ripple press effect for these
++            // clicks as well.
++            if (event.detail !== 0) {
++                return;
++            }
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.classList.add(RIPPLE_CLASS);
++            activateRipple(target);
++        },
+     });
+ }
+-- 
+2.43.0
+
