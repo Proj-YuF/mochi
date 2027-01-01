@@ -1,4 +1,4 @@
-From 1220292a56b68ba8ca9ecaeeb43967f75c63116c Mon Sep 17 00:00:00 2001
+From d775953533530de152bd6e6a7b9736ca1b3b8dde Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -19,13 +19,14 @@ Assisted-By: Meta
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 118 +++++++++++++++++-
  client/src/components/PostContent.vue       |  72 ++++++++++-
- client/src/router.ts                        |   7 +-
+ client/src/router.test.ts                   |  17 +--
+ client/src/router.ts                        |  16 ++-
  client/src/searchable-route.ts              |   1 +
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 13 files changed, 358 insertions(+), 141 deletions(-)
+ 14 files changed, 376 insertions(+), 149 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -717,11 +718,39 @@ index 017ee31..c886963 100644
 +    }
 +}
 +</style>
+diff --git a/client/src/router.test.ts b/client/src/router.test.ts
+index 919d1b5..d0811a5 100644
+--- a/client/src/router.test.ts
++++ b/client/src/router.test.ts
+@@ -129,14 +129,15 @@ describe("router", () => {
+         store.justClickedSearchButton = true;
+         fetchMock.mockRejectedValue(new Error("network down"));
+ 
+-        await expect(
+-            router.push({
+-                name: "search",
+-                params: { page: "1", query: "dog" },
+-            }),
+-        ).rejects.toThrow("network down");
+-
+-        expect(store.justClickedSearchButton).toBe(false);
++        // Search guard is non-blocking (skeleton mounts while
++        // searching); the error is logged, flag still resets
++        await router.push({
++            name: "search",
++            params: { page: "1", query: "dog" },
++        });
++        await vi.waitFor(() =>
++            expect(store.justClickedSearchButton).toBe(false),
++        );
+     });
+ 
+     it("clamps the favorites page and redirects to a valid page", async () => {
 diff --git a/client/src/router.ts b/client/src/router.ts
-index 8403041..d4e8fda 100644
+index 8403041..93458f6 100644
 --- a/client/src/router.ts
 +++ b/client/src/router.ts
-@@ -46,4 +46,9 @@ export const router = createRouter({
+@@ -46,4 +46,18 @@ export const router = createRouter({
      ],
  });
  
@@ -730,7 +759,16 @@ index 8403041..d4e8fda 100644
 +// keep the results view unmounted until posts arrive, so the
 +// dummy masonry skeleton could never show on initial search
 +router.beforeEach((to, from) => {
-+    void store.routeFor(to.name)?.onEnter(to, from);
++    // Favorites onEnter returns redirects and must block;
++    // search must not, or the skeleton never mounts
++    if (to.name === "favorites") {
++        return store.routeFor(to.name)?.onEnter(to, from);
++    }
++    store
++        .routeFor(to.name)
++        ?.onEnter(to, from)
++        .catch((e) => console.error(e));
++    return undefined;
 +});
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
 index e364fc1..6cff5b2 100644
