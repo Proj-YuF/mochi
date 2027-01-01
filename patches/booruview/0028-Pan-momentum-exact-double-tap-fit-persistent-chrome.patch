@@ -1,0 +1,557 @@
+From 45a83da0dd3bfd153a14c0cb04e28f876665347d Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Fri, 1 Jan 2027 09:03:14 +0000
+Subject: [PATCH] Pan momentum, exact double-tap fit, persistent chrome
+
+Always coast on pan release; caught taps resume exact flight destination and toggle chrome; chromeHidden persists across zoom/pager/dismiss; no info preload; airtight fine-pointer prev/next; tonal back button.
+
+Assisted-By: Meta
+---
+ .../fullscreen-view/FullscreenView.test.ts    |  19 +++
+ .../fullscreen-view/FullscreenView.vue        |  46 ++++---
+ .../components/fullscreen-view/InfoTab.vue    |  19 ++-
+ .../fullscreen-view/zoom-gestures.test.ts     |  81 ++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 124 ++++++++++++++----
+ 5 files changed, 239 insertions(+), 50 deletions(-)
+
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index 0d553cd..64e91d7 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -145,6 +145,25 @@ describe("FullscreenView", () => {
+         expect(contentBtn.classes()).not.toContain("active");
+     });
+ 
++    it("does not preload info, back is tonal, tap focus does not show prev/next", async () => {
++        await setupPosts(3);
++        const wrapper = mountView(0);
++        expect(store.tagsForPost).not.toHaveBeenCalled();
++        const back = wrapper.find('md-gb-icon-button[title="back"]');
++        expect((back.element as unknown as { color: string }).color).toBe("tonal");
++        // Phone tap focus: focusin without :focus-visible.
++        const btn = wrapper.find('button[title="view tags"]');
++        btn.element.dispatchEvent(
++            new FocusEvent("focusin", { bubbles: true }),
++        );
++        await nextTick();
++        expect(wrapper.find(".viewer-chrome").classes()).not.toContain(
++            "fine-pointer",
++        );
++        await btn.trigger("click");
++        expect(store.tagsForPost).toHaveBeenCalled();
++    });
++
+     it("escape closes the viewer by resetting fullscreenPostIndex", async () => {
+         await setupPosts(3);
+         store.fullscreenPostIndex = 1;
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 685f20a..0b38a0c 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -63,15 +63,8 @@ const windowPosts = computed<(Post | null)[]>(() =>
+     ),
+ );
+ 
+-// Preload info (tags) for the current post only (data usage),
+-// so the info tab opens instantly; skeleton if not yet loaded.
+-watch(
+-    () => post.value?.id,
+-    () => {
+-        if (post.value) void store.tagsForPost(post.value).catch(() => {});
+-    },
+-    { immediate: true },
+-);
++// No info preload (data usage / rate limiting): tags load
++// only when the info tab opens, skeleton meanwhile.
+ 
+ function navigate(dir: -1 | 1): Promise<void> {
+     return dir < 0 ? showPrevPost() : showNextPost();
+@@ -90,11 +83,18 @@ const favAnimation = ref(false);
+ const finePointer = ref(false);
+ function onPointerActivity(e: PointerEvent) {
+     finePointer.value =
+-        e.pointerType !== "touch" &&
++        (e.pointerType === "mouse" || e.pointerType === "pen") &&
+         window.matchMedia("(hover: hover) and (pointer: fine)").matches;
+ }
+-function onFocusIn() {
+-    finePointer.value = true;
++function onFocusIn(e: FocusEvent) {
++    // Tap focus on a phone also fires focusin; only keyboard
++    // focus is :focus-visible, and only that shows prev/next.
++    if (
++        e.target instanceof Element &&
++        e.target.matches(":focus-visible")
++    ) {
++        finePointer.value = true;
++    }
+ }
+ const slideFrom = ref<"left" | "right">("right");
+ const favoriteTargets = ref(new Map<number, boolean>());
+@@ -483,9 +483,9 @@ onUnmounted(() => {
+                 </KeepAlive>
+             </div>
+ 
+-            <!-- Back top-left only; prev/next fine-pointer only,
+-                 mid-edge. Standard md-gb icon buttons, default
+-                 size, no backgrounds. Layer passes clicks
++            <!-- Back top-left only (tonal, toolbar container
++                 colour); prev/next fine-pointer only, mid-edge,
++                 standard, no backgrounds. Layer passes clicks
+                  through; buttons and toolbar take their own. -->
+             <div
+                 class="viewer-chrome"
+@@ -493,7 +493,7 @@ onUnmounted(() => {
+             >
+                 <md-gb-icon-button
+                     class="chrome-btn chrome-back"
+-                    color="standard"
++                    color="tonal"
+                     type="button"
+                     @click="close()"
+                     title="back"
+@@ -681,11 +681,15 @@ onUnmounted(() => {
+ .chrome-back {
+     top: 16px;
+     inset-inline-start: 16px;
+-    background-color: color-mix(
++    /* Container colour on the tonal button itself (not a host
++       background), so container, ripple and bounds coincide.
++       Host keeps only the blur + circular clip. */
++    --container-color: color-mix(
+         in oklab,
+         var(--fullscreen-toolbar-surface) 88%,
+         transparent
+     );
++    --icon-color: var(--md-sys-color-on-surface);
+     border-radius: var(--md-sys-shape-corner-full);
+     @supports (backdrop-filter: blur(16px)) {
+         backdrop-filter: blur(16px);
+@@ -699,9 +703,11 @@ onUnmounted(() => {
+     display: none;
+ }
+ 
+-.viewer-chrome.fine-pointer .chrome-prev,
+-.viewer-chrome.fine-pointer .chrome-next {
+-    display: block;
++@media (hover: hover) and (any-pointer: fine) {
++    .viewer-chrome.fine-pointer .chrome-prev,
++    .viewer-chrome.fine-pointer .chrome-next {
++        display: block;
++    }
+ }
+ 
+ .chrome-prev {
+diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
+index 5cb89ab..f84cf92 100644
+--- a/client/src/components/fullscreen-view/InfoTab.vue
++++ b/client/src/components/fullscreen-view/InfoTab.vue
+@@ -14,6 +14,13 @@ const { post, active = true } = defineProps<{
+ 
+ const downloadUrl = useDownloadURL(() => post);
+ 
++// Varied chip widths approximating tag chips, so the loaded
++// list replaces the skeleton with minimal layout shift.
++const skeletonWidths = [
++    72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92,
++    108, 60, 124,
++];
++
+ watch(
+     () => post.tags,
+     () => {
+@@ -89,7 +96,12 @@ const styledTags = computed(() =>
+             </a>
+         </div>
+         <div v-if="loading" class="info-skeleton" aria-hidden="true">
+-            <div v-for="n in 18" :key="n" class="skeleton-chip"></div>
++            <div
++                v-for="(w, n) in skeletonWidths"
++                :key="n"
++                class="skeleton-chip"
++                :style="{ inlineSize: `${w}px` }"
++            ></div>
+         </div>
+         <TagList v-else :jiggle="false" :tags="styledTags" />
+     </div>
+@@ -120,12 +132,13 @@ const styledTags = computed(() =>
+ .info-skeleton {
+     display: flex;
+     flex-wrap: wrap;
+-    gap: 8px;
++    gap: 0.3rem;
+     padding: 16px;
++    min-block-size: 240px;
++    align-content: flex-start;
+ }
+ .skeleton-chip {
+     block-size: 32px;
+-    inline-size: 96px;
+     border-radius: var(--md-sys-shape-corner-full);
+     background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
+     @media (prefers-reduced-motion: no-preference) {
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
+index 8542184..7fe15f9 100644
+--- a/client/src/components/fullscreen-view/zoom-gestures.test.ts
++++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
+@@ -161,6 +161,87 @@ describe("zoom-gestures", () => {
+         expect(gestures.getScale()).toBeCloseTo(1, 1);
+     });
+ 
++    it("double-tap out lands exact fit, and a tap catching the zoom spring resumes its exact destination", async () => {
++        // Zoom in, then tap mid-spring: the catch must not
++        // commit the intermediate scale as rest.
++        await tap(200, 400);
++        await sleep(120);
++        await tap(200, 400);
++        await sleep(120);
++        await tap(200, 400);
++        await until(() => img.style.transform.includes("scale(2)"));
++        // Double-tap out, tap catching the zoom-out spring:
++        // resumes to exact identity, no residual scale/offset.
++        await tap(200, 400);
++        await sleep(120);
++        await tap(200, 400);
++        await sleep(120);
++        await tap(200, 400);
++        await until(() => {
++            const [tx] = parseTranslate(img.style.transform);
++            return tx === 0 && img.style.transform.includes("scale(1)");
++        });
++        expect(gestures.getScale()).toBe(1);
++    }, 30000);
++
++    it("a mouse pan released inside the bounds coasts with decaying momentum", async () => {
++        await doubleTap(200, 400);
++        const t0 = performance.now();
++        fire("pointerdown", 1, 200, 400, "mouse", t0);
++        fire("pointermove", 1, 196, 400, "mouse", t0 + 16);
++        fire("pointermove", 1, 192, 400, "mouse", t0 + 32);
++        fire("pointermove", 1, 188, 400, "mouse", t0 + 48);
++        const released = parseTranslate(img.style.transform)[0];
++        fire("pointerup", 1, 188, 400, "mouse", t0 + 56);
++        await sleep(120);
++        const early = parseTranslate(img.style.transform)[0];
++        await sleep(400);
++        const late = parseTranslate(img.style.transform)[0];
++        // Momentum carried it well past release, decaying:
++        // first interval travels more than the later one.
++        expect(released - early).toBeGreaterThan(15);
++        expect(early - late).toBeGreaterThan(3);
++        expect(released - early).toBeGreaterThan((early - late) / 3);
++        // Rests inside the x bounds (rendered [-400, 0]).
++        await until(() => {
++            const x = parseTranslate(img.style.transform)[0];
++            return x > -400 && x < -240;
++        });
++    }, 30000);
++
++    it("tap hides chrome persistently: zoom and post reset never resurrect it, tap and mouse move show it", async () => {
++        await tap(200, 400);
++        await until(() => bar.style.opacity === "0");
++        expect(bar.inert).toBe(true);
++        // Zoom gesture must not resurrect chrome.
++        await doubleTap(200, 400);
++        expect(bar.style.opacity).toBe("0");
++        // Pager post-change reset must not resurrect it.
++        gestures.reset();
++        expect(bar.style.opacity).toBe("0");
++        expect(bar.inert).toBe(true);
++        // Tap shows it again.
++        await tap(200, 400);
++        await until(() => bar.style.opacity === "");
++        // Hide again; fine-pointer mouse move shows it.
++        await tap(200, 400);
++        await until(() => bar.style.opacity === "0");
++        vi.stubGlobal("matchMedia", (query: string) => ({
++            matches: query.includes("pointer: fine"),
++            media: query,
++            onchange: null,
++            addListener() {},
++            removeListener() {},
++            addEventListener() {},
++            removeEventListener() {},
++            dispatchEvent: () => false,
++        }));
++        window.dispatchEvent(
++            new PointerEvent("pointermove", { pointerType: "mouse" }),
++        );
++        await until(() => bar.style.opacity === "");
++    }, 30000);
++
+     it("pinch overshoot past max follows the limitFactor 2 curve", async () => {
+         // Astryx/UIPinchGestureRecognizer: from a 100px span the
+         // pinch begins once the span has changed by 8px, and the
+diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
+index 4711594..ea9b25c 100644
+--- a/client/src/components/fullscreen-view/zoom-gestures.ts
++++ b/client/src/components/fullscreen-view/zoom-gestures.ts
+@@ -296,6 +296,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         origin: Point;
+         adjust: Point;
+         caught: boolean;
++        caughtTarget: Model | null;
+         pan: PanSession | null;
+         pinch: PinchSession | null;
+         dismissAnchor: Point | null;
+@@ -512,6 +513,11 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     }
+ 
+     function releaseTarget(g: Geom, shown: Model, centroid: Point): Model {
++        // Within epsilon of fit is fit: land exact identity, no
++        // residual scale/offset from a caught spring tail.
++        if (!isZoomed(shown)) {
++            return { x: 0, y: 0, s: 1 };
++        }
+         const limit = Math.min(maxScale(g), Math.max(1, shown.s));
+         if (limit === shown.s) {
+             return shown;
+@@ -533,11 +539,22 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     // scrim/bar opacity and hit-testing, held tile opacity.
+     // Every other function updates state and calls render().
+ 
++    type ChromeState =
++        | "rest"
++        | "drag"
++        | "fading-rest"
++        | "fading-gone"
++        | "gone"
++        | "hidden";
+     // Null opacity means the rest state (CSS owns the value)
+     let chromeOpacity: { scrim: number | null; bar: number | null } = {
+         scrim: null,
+         bar: null,
+     };
++    // Persistent chrome visibility: only tap (and fine-pointer
++    // mouse move) changes it; zoom/pan/pager/dismiss never do.
++    let chromeHidden = false;
++    let chromeState: ChromeState = "rest";
+     let tileHidden = false;
+ 
+     function render() {
+@@ -558,8 +575,13 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                 chromeOpacity.scrim === null ? "" : `${chromeOpacity.scrim}`;
+         }
+         if (chrome?.bar) {
++            // chromeHidden is the persistent source of truth:
++            // no gesture/render path may resurrect the bar by
++            // clearing opacity to the CSS rest value.
++            const barOpacity =
++                chromeOpacity.bar ?? (chromeHidden ? 0 : null);
+             chrome.bar.style.opacity =
+-                chromeOpacity.bar === null ? "" : `${chromeOpacity.bar}`;
++                barOpacity === null ? "" : `${barOpacity}`;
+             const enabled = chromeState === "rest" && !chromeHidden;
+             chrome.bar.style.pointerEvents = enabled ? "" : "none";
+             chrome.bar.inert = !enabled;
+@@ -951,10 +973,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+     // No fill-forwards animation outlives its fade; interrupting
+     // a commit fade is a cancel back to rest.
+ 
+-    type ChromeState = "rest" | "drag" | "fading-rest" | "fading-gone" | "gone" | "hidden";
+-    let chromeHidden = false;
+     let tapToggleTimer: ReturnType<typeof setTimeout> | null = null;
+-    let chromeState: ChromeState = "rest";
+     let dismissGeneration = 0;
+     let dismissCommitting = false;
+     let heldTile: HTMLElement | null = null;
+@@ -1007,8 +1026,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         }
+     }
+ 
+-    function restoreChrome() {
+-        chromeHidden = false;
++    function restoreChrome(preserveHidden = false) {
++        if (!preserveHidden) {
++            chromeHidden = false;
++        }
+         if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
+         dismissGeneration += 1;
+         dismissCommitting = false;
+@@ -1080,7 +1101,11 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                 if (!completed || generation !== dismissGeneration) {
+                     return;
+                 }
+-                if (toRest) {
++                if (toRest && chromeHidden) {
++                    chromeState = "hidden";
++                    chromeOpacity = { scrim: toScrim, bar: 0 };
++                    render();
++                } else if (toRest) {
+                     chromeState = "rest";
+                     chromeOpacity = { scrim: null, bar: null };
+                     render();
+@@ -1125,7 +1150,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         dismissGeneration += 1;
+         dismissCommitting = false;
+         const start = dismissChromeStart ?? { scrim: 1, bar: 1 };
+-        fadeChrome(start.scrim, start.bar, SETTLE);
++        fadeChrome(start.scrim, chromeHidden ? 0 : start.bar, SETTLE);
+         restoreTile();
+         setDismissActive(false);
+     }
+@@ -1234,7 +1259,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             settle();
+             return;
+         }
+-        fadeChrome(start.scrim, start.bar, SETTLE);
++        fadeChrome(start.scrim, chromeHidden ? 0 : start.bar, SETTLE);
+         settle();
+     }
+ 
+@@ -1435,8 +1460,14 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         lastToggleAt = now;
+         beginPromotion();
+         const g = geom;
+-        if (isZoomed(model)) {
+-            settleTo(restingTransform(g, { x: 0, y: 0, s: 1 }));
++        // Toggle from the settled destination, never a caught
++        // mid-spring scale: a second double-tap during the
++        // zoom-out tail (s within epsilon of 1) must not read
++        // as fit and zoom back in, and zoom-out lands exact fit.
++        const base = gesture?.caughtTarget ?? targetModel ?? model;
++        catchFlight(now);
++        if (isZoomed(base)) {
++            settleTo({ x: 0, y: 0, s: 1 });
+             return;
+         }
+         const targetScale = pointerType === "mouse" ? 2 : doubleTapScale(g);
+@@ -1459,6 +1490,18 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         if (!geom) {
+             return;
+         }
++        // A tap that caught a flight resumes its exact
++        // destination; committing the caught intermediate
++        // (releaseTarget returns it unchanged inside limits)
++        // strands residual scale/offset. A recognizer that
++        // began owns its own settle/coast instead.
++        if (gesture && gesture.mode !== "possible") {
++            return;
++        }
++        if (gesture?.caughtTarget && !dismissCommitting) {
++            settleTo({ ...gesture.caughtTarget });
++            return;
++        }
+         const g = geom;
+         const target = releaseTarget(g, model, {
+             x: g.stageW / 2,
+@@ -1859,14 +1902,13 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                         if (!gesture?.pan || !geom) {
+                             return;
+                         }
+-                        if (gesture.pan.hasGive) {
+-                            coast(
+-                                panTracker.scrollVelocity(eventTime(ae.event)),
+-                            );
+-                        } else {
+-                            model = restingTransform(geom, model);
+-                            render();
+-                        }
++                        // Always coast with release velocity:
++                        // hasGive only governs drag overscroll,
++                        // gating momentum on it dead-stopped
++                        // pans released inside the bounds.
++                        coast(
++                            panTracker.scrollVelocity(eventTime(ae.event)),
++                        );
+                     },
+                     onCancel: () => {
+                         // Preempted by pinch: mode already moved on,
+@@ -1874,12 +1916,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                         if (gesture?.mode !== "pan" || !gesture.pan || !geom) {
+                             return;
+                         }
+-                        if (gesture.pan.hasGive) {
+-                            coast({ x: 0, y: 0 });
+-                        } else {
+-                            model = restingTransform(geom, model);
+-                            render();
+-                        }
++                        coast({ x: 0, y: 0 });
+                     },
+                 },
+                 {
+@@ -1915,6 +1952,13 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                                 y: e.clientY,
+                             };
+                             settleAfterCatch();
++                            // A tap catching a settle/coast is
++                            // still a tap: toggle chrome too
++                            // (a following tap double-tap-zooms
++                            // and cancels the pending toggle).
++                            if (!dismissCommitting) {
++                                scheduleTapToggle();
++                            }
+                         } else {
+                             onTapUpBody(e, now);
+                         }
+@@ -1961,6 +2005,10 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                     suppressTapAfterEntryGrab = !!opts.isEntering?.();
+                     geom = measure();
+                     interruptChrome();
++                    const caughtTarget =
++                        !dismissCommitting && targetModel
++                            ? { ...targetModel }
++                            : null;
+                     const caught = catchFlight(eventTime(e));
+                     catchPage();
+                     beginPromotion();
+@@ -1976,6 +2024,7 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+                         origin: point,
+                         adjust: { x: 0, y: 0 },
+                         caught,
++                        caughtTarget,
+                         pan: null,
+                         pinch: null,
+                         dismissAnchor: null,
+@@ -2171,7 +2220,6 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+         if (!geom) {
+             return;
+         }
+-        catchFlight(performance.now());
+         toggleZoomAt(stagePoint(e), "mouse", performance.now());
+     }
+ 
+@@ -2281,8 +2329,28 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+ 
+     arena = createArena();
+ 
++    function onMouseMoveShowChrome(e: PointerEvent) {
++        if (
++            !chromeHidden ||
++            e.pointerType !== "mouse" ||
++            !window.matchMedia("(hover: hover) and (pointer: fine)")
++                .matches
++        ) {
++            return;
++        }
++        chromeHidden = false;
++        fadeChrome(1, 1, SETTLE);
++    }
++    window.addEventListener("pointermove", onMouseMoveShowChrome, {
++        passive: true,
++    });
++
+     return {
+         dispose() {
++            window.removeEventListener(
++                "pointermove",
++                onMouseMoveShowChrome,
++            );
+             arena?.dispose();
+             arena = null;
+             pointers.clear();
+@@ -2312,7 +2380,9 @@ export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
+             cancelPageAnim();
+             pageCommitFired = false;
+             renderPage(0);
+-            restoreChrome();
++            // Post change (pager commit) must not resurrect
++            // chrome the user hid.
++            restoreChrome(true);
+             lastTapUp = null;
+             if (wheelSettleTimer) {
+                 clearTimeout(wheelSettleTimer);
+-- 
+2.43.0
+
