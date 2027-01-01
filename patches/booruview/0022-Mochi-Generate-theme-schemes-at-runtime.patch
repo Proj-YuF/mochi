@@ -1,4 +1,4 @@
-From 96bf94fdc862adbef1e6aa4121f03dda315a151b Mon Sep 17 00:00:00 2001
+From dfd98907b7207e34c9f80a4ce00805c2cbb54a76 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
@@ -23,8 +23,11 @@ every variant and discarding all but one.
 Pre-paint and init prefer the custom cache while custom is
 the active seed, healing a generated cache left holding a
 preset. Cancelling the freeform picker restores the prior
-selection and caches, a system light/dark flip regenerates,
-and style gradients recompute when custom is reselected.
+selection and caches, and style gradients recompute when
+custom is reselected. Tokens are light-dark() pairs and
+color-scheme on :root picks the side, so mode and system
+flips never regenerate vars; the viewer dark scope is
+color-scheme: only dark alone.
 
 Regression tests cover pre-paint, CSP injection, reload,
 cancel, stale regeneration, and custom style gradients.
@@ -32,29 +35,29 @@ cancel, stale regeneration, and custom style gradients.
 Assisted-By: Meta
 ---
  client/index.html                             |   9 +-
- client/pnpm-lock.yaml                         | 266 +++++++++-----
+ client/pnpm-lock.yaml                         | 266 ++++++++++++------
  client/src/assets/_md-button.scss             |   5 +-
  client/src/assets/_md-theme.scss              |   4 -
- .../sidebar/footer/ThemeSettings.test.ts      |  57 +++
- .../sidebar/footer/ThemeSettings.vue          |  83 +++--
+ .../sidebar/footer/ThemeSettings.test.ts      |  57 ++++
+ .../sidebar/footer/ThemeSettings.vue          |  97 ++++---
  client/src/main.ts                            |   3 -
  client/src/theme/prepaint-entry.ts            |   3 +
- client/src/theme/prepaint.ts                  |  59 +++
- client/src/theme/presets.ts                   |  32 +-
- client/src/theme/schemes.ts                   |  24 +-
+ client/src/theme/prepaint.ts                  |  59 ++++
+ client/src/theme/presets.ts                   |  32 +--
+ client/src/theme/schemes.ts                   |  63 ++++-
  client/src/theme/selection.ts                 |  29 ++
  client/src/theme/semantic-colors.ts           |   6 +-
  client/src/theme/storage.ts                   |  44 +++
- client/src/theme/store.test.ts                | 252 +++++++++++++
- client/src/theme/store.ts                     | 347 ++++++++++++++----
- client/tools/generate-css.ts                  | 137 ++-----
+ client/src/theme/store.test.ts                | 266 ++++++++++++++++++
+ client/src/theme/store.ts                     | 243 ++++++++++------
+ client/tools/generate-css.ts                  | 141 ++--------
  client/tools/prepaint-plugin.test.ts          |  27 ++
- client/tools/prepaint-plugin.ts               | 108 ++++++
- client/tools/theme-css-plugin.ts              |  15 +-
+ client/tools/prepaint-plugin.ts               | 108 +++++++
+ client/tools/theme-css-plugin.ts              |  16 +-
  client/tsconfig.node.json                     |   2 +
  client/vite.config.ts                         |   4 +-
  client/vitest.config.ts                       |   4 +-
- 23 files changed, 1180 insertions(+), 340 deletions(-)
+ 23 files changed, 1105 insertions(+), 383 deletions(-)
  create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
  create mode 100644 client/src/theme/prepaint-entry.ts
  create mode 100644 client/src/theme/prepaint.ts
@@ -774,15 +777,14 @@ index 0000000..f57c2f5
 +    });
 +});
 diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
-index 8a8ccdf..46366de 100644
+index 8a8ccdf..8e2ae28 100644
 --- a/client/src/components/sidebar/footer/ThemeSettings.vue
 +++ b/client/src/components/sidebar/footer/ThemeSettings.vue
-@@ -17,13 +17,14 @@ import {
+@@ -17,13 +17,13 @@ import {
  } from "@/theme/presets";
  import {
      applyCustomVars,
 -    applySelection,
-+    applyViewerDarkVars,
      CUSTOM_SEED,
 -    clearCustomVars,
      loadCustomVars,
@@ -795,7 +797,7 @@ index 8a8ccdf..46366de 100644
      saveFreeformHue,
      selectCustom,
      selectSeed,
-@@ -31,6 +32,7 @@ import {
+@@ -31,6 +31,7 @@ import {
      selectTheme,
      type ThemeMode,
      type ThemeSelection,
@@ -803,7 +805,7 @@ index 8a8ccdf..46366de 100644
  } from "@/theme/store";
  
  // The theme UI is new UI, so its controls are the real material-web
-@@ -42,7 +44,6 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
+@@ -42,7 +43,6 @@ import "@/material-web/labs/gb/components/button/md-gb-button";
  import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
  import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
  import "@/material-web/labs/gb/components/slider/md-gb-slider";
@@ -811,7 +813,7 @@ index 8a8ccdf..46366de 100644
  
  // The slice of the md-dialog element API this component uses.
  interface MdDialogElement extends HTMLElement {
-@@ -84,6 +85,14 @@ const FALLBACK_PREVIEW: [string, string, string, string] = [
+@@ -84,6 +84,14 @@ const FALLBACK_PREVIEW: [string, string, string, string] = [
      "var(--md-sys-color-primary)",
  ];
  
@@ -826,7 +828,7 @@ index 8a8ccdf..46366de 100644
  const selection = ref<ThemeSelection>(loadSelection());
  const freeformHue = ref<number | null>(loadFreeformHue());
  const previews = ref<Record<string, [string, string, string, string]>>({});
-@@ -106,6 +115,7 @@ const showCustomOption = computed(
+@@ -106,6 +114,7 @@ const showCustomOption = computed(
  );
  
  async function refreshPreviews() {
@@ -834,7 +836,7 @@ index 8a8ccdf..46366de 100644
      const style = selection.value.style;
      const dark = effectiveDark.value;
  
-@@ -151,7 +161,9 @@ async function refreshPreviews() {
+@@ -151,7 +160,9 @@ async function refreshPreviews() {
  
  function onSystemDarkChange(e: MediaQueryListEvent) {
      systemDark.value = e.matches;
@@ -845,7 +847,7 @@ index 8a8ccdf..46366de 100644
  }
  
  // Preset circles.
-@@ -208,8 +220,9 @@ async function onPresetClick(preset: Preset) {
+@@ -208,8 +219,9 @@ async function onPresetClick(preset: Preset) {
          }
          return;
      }
@@ -856,15 +858,18 @@ index 8a8ccdf..46366de 100644
      await centreSelectedSeedOption();
  }
  
-@@ -222,6 +235,7 @@ async function onCustomClick() {
+@@ -222,21 +234,18 @@ async function onCustomClick() {
      if (cached !== null) {
          selectCustom(cached);
      } else if (freeformHue.value !== null) {
 +        const schemes = await ensureSchemes();
          selectCustom(
-             schemes.customVarsForHue(
-                 freeformHue.value,
-@@ -231,12 +245,12 @@ async function onCustomClick() {
+-            schemes.customVarsForHue(
+-                freeformHue.value,
+-                selection.value.style,
+-                effectiveDark.value,
+-            ),
++            schemes.customVarsForHue(freeformHue.value, selection.value.style),
          );
      }
      selection.value = loadSelection();
@@ -880,7 +885,7 @@ index 8a8ccdf..46366de 100644
  // scrolls only far enough to bring the selected option fully into
  // view. On fine pointers the row is a wrapping grid instead (see
  // _md-theme.scss), with nothing to scroll, and none of this runs.
-@@ -330,6 +344,7 @@ const styleDialogTitle = computed(
+@@ -330,6 +339,7 @@ const styleDialogTitle = computed(
  );
  
  function openStyleDialog() {
@@ -888,7 +893,7 @@ index 8a8ccdf..46366de 100644
      focusedStyle.value = undefined;
      void styleDialog.value?.show();
  }
-@@ -385,15 +400,14 @@ const hue = ref(180);
+@@ -385,15 +395,14 @@ const hue = ref(180);
  const spectrum = ref<string[]>([]);
  const rtl = ref(false);
  
@@ -907,34 +912,37 @@ index 8a8ccdf..46366de 100644
      };
  
      spectrum.value = schemes.hueSpectrumStops();
-@@ -419,7 +433,7 @@ async function openFreeform() {
+@@ -419,13 +428,9 @@ async function openFreeform() {
  }
  
  function applyPreview() {
 -    void Promise.resolve(schemes).then((schemes) => {
 +    void ensureSchemes().then((schemes) => {
          applyCustomVars(
-             schemes.customVarsForHue(
-                 hue.value,
-@@ -427,6 +441,9 @@ function applyPreview() {
-                 effectiveDark.value,
-             ),
+-            schemes.customVarsForHue(
+-                hue.value,
+-                selection.value.style,
+-                effectiveDark.value,
+-            ),
++            schemes.customVarsForHue(hue.value, selection.value.style),
          );
-+        applyViewerDarkVars(
-+            schemes.customVarsForHue(hue.value, selection.value.style, true),
-+        );
      });
  }
- 
-@@ -436,6 +453,7 @@ function onHueInput(e: Event) {
+@@ -436,11 +441,8 @@ function onHueInput(e: Event) {
  }
  
  async function onConfirmFreeform() {
+-    const vars = schemes.customVarsForHue(
+-        hue.value,
+-        selection.value.style,
+-        effectiveDark.value,
+-    );
 +    const schemes = await ensureSchemes();
-     const vars = schemes.customVarsForHue(
-         hue.value,
-         selection.value.style,
-@@ -459,12 +477,7 @@ async function onConfirmFreeform() {
++    const vars = schemes.customVarsForHue(hue.value, selection.value.style);
+     saveFreeformHue(hue.value);
+     freeformHue.value = hue.value;
+     selectCustom(vars);
+@@ -459,12 +461,7 @@ async function onConfirmFreeform() {
  // itself).
  function restoreFreeformSnapshot() {
      if (snapshot !== null) {
@@ -948,7 +956,7 @@ index 8a8ccdf..46366de 100644
          snapshot = null;
      }
  }
-@@ -496,23 +509,45 @@ const gradientImage = computed(() => {
+@@ -496,23 +493,45 @@ const gradientImage = computed(() => {
      return `linear-gradient(to right, ${parts.join(", ")})`;
  });
  
@@ -1145,7 +1153,7 @@ index 1dde79e..99726d5 100644
 -export const DEFAULT_SEED = "paper";
 -export const DEFAULT_STYLE: ThemeStyle = "soft";
 diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
-index f87496e..8dcde6a 100644
+index f87496e..d63731b 100644
 --- a/client/src/theme/schemes.ts
 +++ b/client/src/theme/schemes.ts
 @@ -16,13 +16,11 @@ import {
@@ -1167,22 +1175,69 @@ index f87496e..8dcde6a 100644
  
  function buildScheme(
      preset: Preset,
-@@ -214,3 +212,15 @@ export function customVarsForHue(
-         ...semanticColorVars(seedArgb, isDark),
-     };
+@@ -200,17 +198,56 @@ export function hueSpectrumStops(): string[] {
  }
+ 
+ export function seedHue(seedHex: string): number {
+-    return Hct.fromInt(argbFromHex(seedHex)).hue;
++    // Cached vars hold light-dark() pairs; the light value leads
++    const hex = seedHex.match(/#[0-9a-f]{6}/i)?.[0] ?? seedHex;
++    return Hct.fromInt(argbFromHex(hex)).hue;
++}
++
++// One var set for both schemes: each token is a light-dark() pair
++// and color-scheme on :root picks the side, so mode and system
++// flips never regenerate vars
++function lightDarkVars(
++    light: Record<string, string>,
++    dark: Record<string, string>,
++): Record<string, string> {
++    const vars: Record<string, string> = {};
++    for (const [name, value] of Object.entries(light)) {
++        vars[name] = `light-dark(${value}, ${dark[name]})`;
++    }
++    return vars;
+ }
+ 
+ export function customVarsForHue(
+     hue: number,
+     style: ThemeStyle,
+-    isDark: boolean,
+ ): Record<string, string> {
+     const seedArgb = hueSeedArgb(hue);
+-    return {
+-        ...schemeVars(buildCustomScheme(seedArgb, style, isDark)),
+-        ...semanticColorVars(seedArgb, isDark),
+-    };
++    return lightDarkVars(
++        {
++            ...schemeVars(buildCustomScheme(seedArgb, style, false)),
++            ...semanticColorVars(seedArgb, false),
++        },
++        {
++            ...schemeVars(buildCustomScheme(seedArgb, style, true)),
++            ...semanticColorVars(seedArgb, true),
++        },
++    );
++}
 +
 +export function presetVars(
 +    preset: Preset,
 +    style: ThemeStyle,
-+    isDark: boolean,
 +): Record<string, string> {
-+    const scheme = buildScheme(preset, style, isDark);
-+    return {
-+        ...schemeVars(scheme),
-+        ...semanticColorVars(scheme.sourceColorArgb, isDark),
-+    };
-+}
++    const light = buildScheme(preset, style, false);
++    const dark = buildScheme(preset, style, true);
++    return lightDarkVars(
++        {
++            ...schemeVars(light),
++            ...semanticColorVars(light.sourceColorArgb, false),
++        },
++        {
++            ...schemeVars(dark),
++            ...semanticColorVars(dark.sourceColorArgb, true),
++        },
++    );
+ }
 diff --git a/client/src/theme/selection.ts b/client/src/theme/selection.ts
 new file mode 100644
 index 0000000..b6cab65
@@ -1237,23 +1292,23 @@ index 3253d99..f2cd2e0 100644
      { type: "artist", source: "#7b1414" },
 diff --git a/client/src/theme/storage.ts b/client/src/theme/storage.ts
 new file mode 100644
-index 0000000..b45f21a
+index 0000000..c419ca0
 --- /dev/null
 +++ b/client/src/theme/storage.ts
 @@ -0,0 +1,44 @@
++// Var caches are versioned: v2 holds light-dark() pairs,
++// v1 plain hex for one scheme is ignored and regenerated
 +// localStorage keys for the theme state, shared by the theme store
 +// and the pre-paint entry so the two cannot drift apart
 +
 +export const SEED_STORAGE_KEY = "mochi.seed";
 +export const STYLE_STORAGE_KEY = "mochi.style";
 +export const THEME_STORAGE_KEY = "mochi.theme";
-+export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars2";
 +// Generated vars cache separately from the custom vars, so preset
 +// selection cannot overwrite the freeform colour
-+export const GENERATED_VARS_STORAGE_KEY = "mochi.generatedVars";
++export const GENERATED_VARS_STORAGE_KEY = "mochi.generatedVars2";
 +export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
-+// Viewer dark vars cache, so startup needs no MCU regeneration
-+export const VIEWER_DARK_VARS_STORAGE_KEY = "mochi.viewerDarkVars";
 +
 +// Parses a cached vars record, rejecting anything that is not a
 +// plain object of string values
@@ -1287,14 +1342,14 @@ index 0000000..b45f21a
 +}
 diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
 new file mode 100644
-index 0000000..ea2e931
+index 0000000..a4641e9
 --- /dev/null
 +++ b/client/src/theme/store.test.ts
-@@ -0,0 +1,252 @@
+@@ -0,0 +1,266 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { buildBaseThemeCss } from "../../tools/generate-css";
 +import { applyPrepaint } from "./prepaint";
 +import { ALL_PRESETS } from "./presets";
-+import { presetVars } from "./schemes";
 +import { SINGLE_STYLE_SEED_SLUGS } from "./selection";
 +import {
 +    applyCustomVars,
@@ -1308,6 +1363,7 @@ index 0000000..ea2e931
 +    selectCustom,
 +    selectSeed,
 +    selectStyle,
++    selectTheme,
 +} from "./store";
 +
 +const CUSTOM_VARS = { "--md-sys-color-primary": "#00ff00" };
@@ -1382,7 +1438,7 @@ index 0000000..ea2e931
 +        // correct, generated vars still the previous preset
 +        saveFreeformHue(120);
 +        selectCustom(CUSTOM_VARS);
-+        localStorage.setItem("mochi.generatedVars", JSON.stringify(STALE_VARS));
++        localStorage.setItem("mochi.generatedVars2", JSON.stringify(STALE_VARS));
 +
 +        clearInlineVars();
 +        runPrepaint();
@@ -1398,7 +1454,7 @@ index 0000000..ea2e931
 +        selectCustom(CUSTOM_VARS);
 +        await selectSeed("paper");
 +        const paperPrimary = primary();
-+        localStorage.removeItem("mochi.generatedVars");
++        localStorage.removeItem("mochi.generatedVars2");
 +
 +        clearInlineVars();
 +        runPrepaint();
@@ -1411,7 +1467,7 @@ index 0000000..ea2e931
 +
 +    it("corrupt generated cache regenerates instead of throwing", async () => {
 +        localStorage.setItem("mochi.seed", "paper");
-+        localStorage.setItem("mochi.generatedVars", "{not json");
++        localStorage.setItem("mochi.generatedVars2", "{not json");
 +        saveCustomVars(CUSTOM_VARS);
 +
 +        initTheme();
@@ -1478,7 +1534,7 @@ index 0000000..ea2e931
 +    it("cancelling the picker regenerates a preset with no cache", async () => {
 +        await selectSeed("paper");
 +        const paperPrimary = primary();
-+        localStorage.removeItem("mochi.generatedVars");
++        localStorage.removeItem("mochi.generatedVars2");
 +        const snapshot = {
 +            selection: loadSelection(),
 +            customVars: loadCustomVars(),
@@ -1491,63 +1547,76 @@ index 0000000..ea2e931
 +        await vi.waitFor(() => expect(primary()).toBe(paperPrimary));
 +    });
 +
-+    it("system dark flip regenerates the custom colour", async () => {
-+        let dark = false;
-+        const listeners = new Set<() => void>();
-+        const query = {
-+            get matches() {
-+                return dark;
-+            },
-+            media: "(prefers-color-scheme: dark)",
-+            addEventListener: (_type: string, listener: () => void) => {
-+                listeners.add(listener);
-+            },
-+            removeEventListener: (_type: string, listener: () => void) => {
-+                listeners.delete(listener);
-+            },
-+        };
-+        vi.stubGlobal("matchMedia", () => query);
-+
-+        saveFreeformHue(120);
-+        await selectSeed("custom");
-+        const lightPrimary = primary();
-+        initTheme();
-+
-+        dark = true;
-+        for (const listener of listeners) {
-+            listener();
++    it("vars are 73 light-dark pairs with exact paper values", async () => {
++        await selectSeed("paper");
++        const vars = loadGeneratedVars()!;
++        expect(Object.keys(vars)).toHaveLength(73);
++        for (const value of Object.values(vars)) {
++            expect(value).toMatch(
++                /^light-dark\(#[0-9a-f]{6}, #[0-9a-f]{6}\)$/,
++            );
 +        }
-+        await vi.waitFor(() => expect(primary()).not.toBe(lightPrimary));
-+        expect(loadCustomVars()?.["--md-sys-color-primary"]).toBe(primary());
-+        expect(loadGeneratedVars()).toEqual(loadCustomVars());
++        expect(vars["--md-sys-color-primary"]).toBe(
++            "light-dark(#5e598b, #c7c1ee)",
++        );
++        expect(vars["--md-sys-color-surface"]).toBe(
++            "light-dark(#fcf8fe, #0e0e12)",
++        );
++        expect(primary()).toBe("light-dark(#5e598b, #c7c1ee)");
 +    });
 +
-+    it("viewer dark scope holds the dark variant in light mode", async () => {
++    it("theme switch flips data-theme, vars byte-identical", async () => {
 +        await selectSeed("paper");
-+        const sheetText = [
-+            ...document.adoptedStyleSheets,
-+        ]
-+            .flatMap((sheet) => [...sheet.cssRules].map((r) => r.cssText))
-+            .join(" ");
-+        const styleText =
-+            document.getElementById("mochi-viewer-dark-vars")?.textContent ??
-+            "";
-+        const text = sheetText + styleText;
-+        const paper = ALL_PRESETS.find((p) => p.slug === "paper")!;
-+        const dark = presetVars(paper, "soft", true);
-+        expect(text).toContain(".mochi-viewer-dark");
-+        expect(text).toMatch(/color-scheme: (only dark|dark only)/);
-+        expect(text).toContain(
-+            `--md-sys-color-surface-container: ${dark["--md-sys-color-surface-container"]}`,
++        const before = primary();
++        await selectTheme("dark");
++        expect(document.documentElement.getAttribute("data-theme")).toBe(
++            "dark",
 +        );
-+        expect(text).toContain("--mochi-sys-color-artist:");
++        expect(primary()).toBe(before);
++        await selectTheme("light");
++        expect(document.documentElement.getAttribute("data-theme")).toBe(
++            "light",
++        );
++        expect(primary()).toBe(before);
++        await selectTheme("system");
++        expect(primary()).toBe(before);
++    });
++
++    it("fallback is paper soft while a new theme computes", async () => {
++        const base = buildBaseThemeCss();
++        expect(base.startsWith(":root {")).toBe(true);
++        expect(base).not.toContain("data-md-seed");
++        expect(base).toContain(
++            "--md-sys-color-primary: light-dark(#5e598b, #c7c1ee);",
++        );
++        expect(base).toContain(
++            "--md-sys-color-surface: light-dark(#fcf8fe, #0e0e12);",
++        );
++        await selectSeed("paper");
++        const pending = selectSeed("red");
++        // Compute window: inline vars cleared, base paper soft exact
++        expect(primary()).toBe("");
++        await pending;
++        expect(primary()).toMatch(/^light-dark\(#[0-9a-f]{6}, /);
++        expect(primary()).not.toBe("light-dark(#5e598b, #c7c1ee)");
++    });
++
++    it("prepaint applies cached pairs before init, no regeneration", async () => {
++        await selectSeed("paper");
++        const before = primary();
++        clearInlineVars();
++        runPrepaint();
++        expect(primary()).toBe(before);
++        expect(document.documentElement.getAttribute("data-theme")).toBe(
++            loadSelection().theme,
++        );
 +    });
 +});
 diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
-index b5528f1..665fa32 100644
+index b5528f1..0f7d997 100644
 --- a/client/src/theme/store.ts
 +++ b/client/src/theme/store.ts
-@@ -1,35 +1,44 @@
+@@ -1,35 +1,43 @@
  import {
 +    ALL_PRESETS,
 +    CUSTOM_SEED,
@@ -1564,19 +1633,9 @@ index b5528f1..665fa32 100644
 +    SEED_STORAGE_KEY,
 +    STYLE_STORAGE_KEY,
 +    THEME_STORAGE_KEY,
-+    VIEWER_DARK_VARS_STORAGE_KEY,
 +} from "./storage";
 +
 +export { CUSTOM_SEED };
-+
-+// Material Color Utilities loads lazily: scheme generation is
-+// only needed when the theme panel is first used or the cached
-+// vars are missing, so it stays out of the startup bundle
-+let schemesPromise: Promise<typeof import("./schemes")> | null = null;
-+export function loadSchemes(): Promise<typeof import("./schemes")> {
-+    schemesPromise ??= import("./schemes");
-+    return schemesPromise;
-+}
  
 -// Owns the theme state: which seed/style/mode is selected, persisted to
 -// local storage, and how that selection is reflected on <html> through
@@ -1592,6 +1651,15 @@ index b5528f1..665fa32 100644
 -const THEME_STORAGE_KEY = "mochi.theme";
 -const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
 -const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++// Material Color Utilities loads lazily: scheme generation is
++// only needed when the theme panel is first used or the cached
++// vars are missing, so it stays out of the startup bundle
++let schemesPromise: Promise<typeof import("./schemes")> | null = null;
++export function loadSchemes(): Promise<typeof import("./schemes")> {
++    schemesPromise ??= import("./schemes");
++    return schemesPromise;
++}
++
 +// Owns the theme state: which seed/style/mode is selected, persisted
 +// to local storage, and how that selection is reflected on <html>
 +// through the data-md-seed / data-md-style / data-theme attributes
@@ -1612,7 +1680,7 @@ index b5528f1..665fa32 100644
  export interface ThemeSelection {
      seed: string;
      style: ThemeStyle;
-@@ -70,15 +79,15 @@ export function applySelection(
+@@ -70,15 +78,15 @@ export function applySelection(
  }
  
  export function loadCustomVars(): Record<string, string> | null {
@@ -1637,93 +1705,7 @@ index b5528f1..665fa32 100644
  }
  
  export function applyCustomVars(
-@@ -90,6 +99,85 @@ export function applyCustomVars(
-     }
- }
- 
-+// Fixed dark variant for the viewer: the dark scheme of the
-+// current seed/style/hue, scoped to .mochi-viewer-dark so the
-+// viewer (and its teleported menus) stay dark in a light app.
-+// Tokens are plain hex, so color-scheme alone cannot do this.
-+let viewerDarkSheet: CSSStyleSheet | null = null;
-+
-+export function applyViewerDarkVars(
-+    vars: Record<string, string>,
-+    root: HTMLElement = document.documentElement,
-+): void {
-+    const doc = root.ownerDocument;
-+    const decls = Object.entries(vars)
-+        .map(([name, value]) => `${name}: ${value};`)
-+        .join(" ");
-+    const rule =
-+        `.mochi-viewer-dark { color-scheme: only dark; ` +
-+        `color: var(--md-sys-color-on-surface); ${decls} }`;
-+    // A constructed stylesheet, not a <style> element: the CSP
-+    // style-src hash list blocks runtime style elements, while
-+    // script-constructed sheets are allowed.
-+    if (typeof CSSStyleSheet !== "undefined" && "adoptedStyleSheets" in doc) {
-+        viewerDarkSheet ??= new CSSStyleSheet();
-+        viewerDarkSheet.replaceSync(rule);
-+        if (!doc.adoptedStyleSheets.includes(viewerDarkSheet)) {
-+            doc.adoptedStyleSheets = [
-+                ...doc.adoptedStyleSheets,
-+                viewerDarkSheet,
-+            ];
-+        }
-+        return;
-+    }
-+    let style = doc.getElementById(
-+        "mochi-viewer-dark-vars",
-+    ) as HTMLStyleElement | null;
-+    if (!style) {
-+        style = doc.createElement("style");
-+        style.id = "mochi-viewer-dark-vars";
-+        doc.head.append(style);
-+    }
-+    style.textContent = rule;
-+}
-+
-+async function darkVarsForSelection(
-+    selection: ThemeSelection,
-+): Promise<Record<string, string> | null> {
-+    const schemes = await loadSchemes();
-+    if (selection.seed === CUSTOM_SEED) {
-+        const hue = loadFreeformHue();
-+        return hue === null
-+            ? null
-+            : schemes.customVarsForHue(hue, selection.style, true);
-+    }
-+    const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
-+    return preset ? schemes.presetVars(preset, selection.style, true) : null;
-+}
-+
-+function refreshViewerDarkVars(
-+    selection: ThemeSelection,
-+    root: HTMLElement,
-+): void {
-+    // Cached dark vars apply synchronously; regeneration (and
-+    // the MCU load behind it) only happens on a cache miss or
-+    // a selection change through regenerateVars
-+    const cached = loadThemeVars(VIEWER_DARK_VARS_STORAGE_KEY);
-+    if (cached !== null) {
-+        applyViewerDarkVars(cached, root);
-+        return;
-+    }
-+    void darkVarsForSelection(selection).then((dark) => {
-+        if (dark) {
-+            localStorage.setItem(
-+                VIEWER_DARK_VARS_STORAGE_KEY,
-+                JSON.stringify(dark),
-+            );
-+            applyViewerDarkVars(dark, root);
-+        }
-+    });
-+}
-+
- export function saveCustomVars(vars: Record<string, string>): void {
-     localStorage.setItem(CUSTOM_VARS_STORAGE_KEY, JSON.stringify(vars));
- }
-@@ -110,12 +198,7 @@ export function saveFreeformHue(hue: number): void {
+@@ -110,12 +118,7 @@ export function saveFreeformHue(hue: number): void {
      localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
  }
  
@@ -1737,7 +1719,7 @@ index b5528f1..665fa32 100644
      const names: string[] = [];
      for (let i = 0; i < root.style.length; i++) {
          const name = root.style.item(i);
-@@ -129,20 +212,87 @@ export function clearCustomVars(
+@@ -129,20 +132,73 @@ export function clearCustomVars(
      for (const name of names) {
          root.style.removeProperty(name);
      }
@@ -1761,6 +1743,9 @@ index b5528f1..665fa32 100644
 +    selection: ThemeSelection,
 +    root: HTMLElement,
 +): Promise<void> {
++    // Paper soft base CSS shows while the new theme computes;
++    // generated vars then replace it in one synchronous pass
++    clearInlineVars(root);
 +    const schemes = await loadSchemes();
 +    let vars: Record<string, string> | null = null;
 +    if (selection.seed === CUSTOM_SEED) {
@@ -1774,28 +1759,19 @@ index b5528f1..665fa32 100644
 +            }
 +        }
 +        if (hue !== null) {
-+            vars = schemes.customVarsForHue(
-+                hue,
-+                selection.style,
-+                resolvesDark(selection.theme),
-+            );
++            vars = schemes.customVarsForHue(hue, selection.style);
 +        }
 +    } else {
 +        const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
 +        if (preset) {
-+            vars = schemes.presetVars(
-+                preset,
-+                selection.style,
-+                resolvesDark(selection.theme),
-+            );
++            vars = schemes.presetVars(preset, selection.style);
 +        }
 +    }
 +    const current = loadSelection();
 +    if (
 +        vars === null ||
 +        current.seed !== selection.seed ||
-+        current.style !== selection.style ||
-+        current.theme !== selection.theme
++        current.style !== selection.style
 +    ) {
 +        return;
 +    }
@@ -1804,14 +1780,6 @@ index b5528f1..665fa32 100644
 +        saveCustomVars(vars);
 +    }
 +    applyCustomVars(vars, root);
-+    const dark = await darkVarsForSelection(selection);
-+    if (dark) {
-+        localStorage.setItem(
-+            VIEWER_DARK_VARS_STORAGE_KEY,
-+            JSON.stringify(dark),
-+        );
-+        applyViewerDarkVars(dark, root);
-+    }
 +}
 +
 +export async function selectSeed(
@@ -1830,29 +1798,37 @@ index b5528f1..665fa32 100644
  }
  
  export async function selectStyle(
-@@ -165,36 +315,17 @@ function resolvesDark(theme: ThemeMode): boolean {
-     if (theme === "light") {
-         return false;
-     }
+@@ -153,48 +209,7 @@ export async function selectStyle(
+     selection.style = style;
+     saveSelection(selection);
+     applySelection(selection, root);
+-    await recomputeCustomVars(selection, root);
+-}
+-
+-// Whether a mode resolves to the dark scheme: dark outright, or
+-// system following the OS preference.
+-function resolvesDark(theme: ThemeMode): boolean {
+-    if (theme === "dark") {
+-        return true;
+-    }
+-    if (theme === "light") {
+-        return false;
+-    }
 -    return (
 -        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
 -    );
-+    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
- }
- 
+-}
+-
 -// Recomputes the freeform vars for the style and scheme the
 -// selection now resolves to and re-applies them, cache included,
 -// so the inline overrides and the pre-paint restore both follow.
 -// Preset selections carry no custom vars and are left alone. The
 -// scheme module is imported on demand: material-color-utilities
 -// stays out of the main bundle.
-+// Recomputes the vars for the style and scheme the selection now
-+// resolves to and re-applies them, caches included, so the inline
-+// overrides and the pre-paint restore both follow
- async function recomputeCustomVars(
-     selection: ThemeSelection,
-     root: HTMLElement,
- ): Promise<void> {
+-async function recomputeCustomVars(
+-    selection: ThemeSelection,
+-    root: HTMLElement,
+-): Promise<void> {
 -    if (selection.seed !== CUSTOM_SEED) {
 -        return;
 -    }
@@ -1872,7 +1848,18 @@ index b5528f1..665fa32 100644
  }
  
  export async function selectTheme(
-@@ -217,16 +348,94 @@ export function selectCustom(
+@@ -204,8 +219,9 @@ export async function selectTheme(
+     const selection = loadSelection();
+     selection.theme = theme;
+     saveSelection(selection);
++    // Vars are light-dark() pairs; data-theme only flips
++    // color-scheme, nothing regenerates
+     applySelection(selection, root);
+-    await recomputeCustomVars(selection, root);
+ }
+ 
+ export function selectCustom(
+@@ -217,16 +233,67 @@ export function selectCustom(
      saveSelection(selection);
      applySelection(selection, root);
      saveCustomVars(vars);
@@ -1880,19 +1867,17 @@ index b5528f1..665fa32 100644
 +    // the custom vars while custom is the active seed
 +    saveGeneratedVars(vars);
      applyCustomVars(vars, root);
-+    localStorage.removeItem(VIEWER_DARK_VARS_STORAGE_KEY);
-+    refreshViewerDarkVars(selection, root);
-+}
-+
-+export interface ThemeSnapshot {
-+    selection: ThemeSelection;
-+    customVars: Record<string, string> | null;
-+    generatedVars: Record<string, string> | null;
  }
  
 -// Applies the stored selection (and any cached freeform colors) to
 -// <html>. Runs once at startup; the pre-paint script in index.html has
 -// already applied the same state before first paint.
++export interface ThemeSnapshot {
++    selection: ThemeSelection;
++    customVars: Record<string, string> | null;
++    generatedVars: Record<string, string> | null;
++}
++
 +// Restores the state captured before the freeform picker previewed
 +// a hue inline. The custom cache is kept for reselection, but only
 +// applied when custom was the active seed
@@ -1919,31 +1904,8 @@ index b5528f1..665fa32 100644
 +            : snapshot.generatedVars;
 +    if (vars !== null) {
 +        applyCustomVars(vars, root);
-+        localStorage.removeItem(VIEWER_DARK_VARS_STORAGE_KEY);
-+        refreshViewerDarkVars(snapshot.selection, root);
 +    } else {
 +        void regenerateVars(snapshot.selection, root);
-+    }
-+}
-+
-+let systemQuery: MediaQueryList | null = null;
-+
-+// Inline vars are generated for one resolved scheme, so a system
-+// light/dark flip while the mode is System must regenerate them
-+function watchSystemTheme(): void {
-+    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
-+    if (!query || query === systemQuery) {
-+        return;
-+    }
-+    systemQuery?.removeEventListener("change", onSystemThemeChange);
-+    systemQuery = query;
-+    query.addEventListener("change", onSystemThemeChange);
-+}
-+
-+function onSystemThemeChange(): void {
-+    const selection = loadSelection();
-+    if (selection.theme === "system") {
-+        void regenerateVars(selection, document.documentElement);
 +    }
 +}
 +
@@ -1955,7 +1917,6 @@ index b5528f1..665fa32 100644
  export function initTheme(root: HTMLElement = document.documentElement): void {
 -    applySelection(loadSelection(), root);
 -    const vars = loadCustomVars();
-+    watchSystemTheme();
 +    const selection = loadSelection();
 +    applySelection(selection, root);
 +    const vars =
@@ -1967,16 +1928,15 @@ index b5528f1..665fa32 100644
 +            saveGeneratedVars(vars);
 +        }
          applyCustomVars(vars, root);
-+        refreshViewerDarkVars(selection, root);
 +    } else {
 +        void regenerateVars(selection, root);
      }
  }
 diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
-index e639247..2d22883 100644
+index e639247..496228a 100644
 --- a/client/tools/generate-css.ts
 +++ b/client/tools/generate-css.ts
-@@ -2,126 +2,49 @@ import {
+@@ -2,126 +2,47 @@ import {
      argbFromHex,
      hexFromArgb,
      Hct,
@@ -2016,7 +1976,19 @@ index e639247..2d22883 100644
 -        semanticColorVars(scheme.sourceColorArgb, scheme.isDark),
 -    )) {
 -        variables.push(`    ${name}: ${value};`);
--    }
++// The base stylesheet's scheme: paper soft, unconditional on
++// :root, generated at build time. It is the fallback theme
++// whenever no generated vars are applied: first paint, missing
++// cache, and while a new theme computes. Generated inline vars
++// replace it atomically. Every other scheme generates in the browser
++// from the same construction (src/theme/schemes.ts), so the colors
++// match exactly. Tokens are light-dark() pairs; color-scheme on
++// :root (theme-css-plugin) picks the side for every mode
++export function buildBaseThemeCss(): string {
++    const paper = STYLED_PRESETS.find((preset) => preset.slug === "paper");
++    if (paper === undefined) {
++        throw new Error("generate-css: paper preset missing");
+     }
 -    return variables.join("\n");
 -}
 -
@@ -2034,7 +2006,15 @@ index e639247..2d22883 100644
 -                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
 -            );
 -        }
--    }
++    const source = Hct.fromInt(argbFromHex(paper.seed));
++    const light = new STYLE_SCHEMES.soft(source, false, 0, SPEC_VERSION);
++    const dark = new STYLE_SCHEMES.soft(source, true, 0, SPEC_VERSION);
++    const vars: Record<string, string> = {};
++    for (const name of COLOR_TOKEN_NAMES) {
++        vars[`--md-sys-color-${kebabCase(name)}`] =
++            `light-dark(${hexFromArgb(DYNAMIC_COLORS[name].getArgb(light))}, ` +
++            `${hexFromArgb(DYNAMIC_COLORS[name].getArgb(dark))})`;
+     }
 -
 -    visit(
 -        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
@@ -2046,17 +2026,10 @@ index e639247..2d22883 100644
 -            `[data-md-seed="${preset.slug}"]`,
 -            schemeFor(SchemeFruitSalad, preset.seed, isDark),
 -        );
-+// The base stylesheet's scheme: paper soft, the default selection,
-+// generated at build time so first paint is themed before runtime
-+// generation runs. Every other scheme generates in the browser
-+// from the same construction (src/theme/schemes.ts), so the colors
-+// match exactly. Explicit light/dark apply outright; system applies
-+// under the matching prefers-color-scheme media query, so an
-+// explicit mode always overrides the OS preference
-+export function buildBaseThemeCss(): string {
-+    const paper = STYLED_PRESETS.find((preset) => preset.slug === "paper");
-+    if (paper === undefined) {
-+        throw new Error("generate-css: paper preset missing");
++    const lightSemantic = semanticColorVars(light.sourceColorArgb, false);
++    const darkSemantic = semanticColorVars(dark.sourceColorArgb, true);
++    for (const [name, value] of Object.entries(lightSemantic)) {
++        vars[name] = `light-dark(${value}, ${darkSemantic[name]})`;
      }
 -}
 -
@@ -2094,10 +2067,8 @@ index e639247..2d22883 100644
 -        dark: [],
 -    };
 -
-+    const source = Hct.fromInt(argbFromHex(paper.seed));
-+    const rules: string[] = [];
-     for (const isDark of [false, true]) {
-         const mode = isDark ? "dark" : "light";
+-    for (const isDark of [false, true]) {
+-        const mode = isDark ? "dark" : "light";
 -        eachScheme(isDark, (attributes, scheme) => {
 -            const declarations = schemeDeclarations(scheme);
 -            pinned.push(
@@ -2105,12 +2076,7 @@ index e639247..2d22883 100644
 -            );
 -            system[mode].push(
 -                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
-+        const scheme = new STYLE_SCHEMES.soft(source, isDark, 0, SPEC_VERSION);
-+        const vars: Record<string, string> = {};
-+        for (const name of COLOR_TOKEN_NAMES) {
-+            vars[`--md-sys-color-${kebabCase(name)}`] = hexFromArgb(
-+                DYNAMIC_COLORS[name].getArgb(scheme),
-             );
+-            );
 -        });
 -    }
 -
@@ -2118,19 +2084,14 @@ index e639247..2d22883 100644
 -    for (const mode of ["light", "dark"] as const) {
 -        blocks.push(
 -            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
-+        }
-+        Object.assign(vars, semanticColorVars(scheme.sourceColorArgb, isDark));
-+        const declarations = Object.entries(vars)
-+            .map(([name, value]) => `    ${name}: ${value};`)
-+            .join("\n");
-+        const attributes = `[data-md-seed="paper"][data-md-style="soft"]`;
-+        rules.push(
-+            `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
-+            `@media (prefers-color-scheme: ${mode}) {\n:root[data-theme="system"]${attributes} {\n${declarations}\n}\n}`,
-         );
-     }
+-        );
+-    }
 -
 -    return `${blocks.join("\n\n")}\n`;
++    const declarations = Object.entries(vars)
++        .map(([name, value]) => `    ${name}: ${value};`)
++        .join("\n");
++    const rules = [`:root {\n${declarations}\n}`];
 +    return `${rules.join("\n\n")}\n`;
  }
 diff --git a/client/tools/prepaint-plugin.test.ts b/client/tools/prepaint-plugin.test.ts
@@ -2281,10 +2242,10 @@ index 0000000..fed4ef2
 +    };
 +}
 diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
-index 404cbe6..af82ede 100644
+index 404cbe6..84457e7 100644
 --- a/client/tools/theme-css-plugin.ts
 +++ b/client/tools/theme-css-plugin.ts
-@@ -1,11 +1,16 @@
+@@ -1,11 +1,17 @@
  import type { Plugin } from "vite";
 -import { buildThemeCss } from "./generate-css.ts";
 +import { buildBaseThemeCss } from "./generate-css.ts";
@@ -2298,14 +2259,15 @@ index 404cbe6..af82ede 100644
  export const THEME_CSS_ID = "virtual:mochi-theme.css";
  
 +const BASE_CSS = `:root[data-theme="system"] { color-scheme: light dark; }
-+:root[data-theme="light"] { color-scheme: light; }
-+:root[data-theme="dark"] { color-scheme: dark; }
++:root[data-theme="light"] { color-scheme: only light; }
++:root[data-theme="dark"] { color-scheme: only dark; }
++.mochi-viewer-dark { color-scheme: only dark; color: var(--md-sys-color-on-surface); }
 +`;
 +
  export function themeCssPlugin(): Plugin {
      return {
          name: "mochi-theme-css",
-@@ -17,7 +22,7 @@ export function themeCssPlugin(): Plugin {
+@@ -17,7 +23,7 @@ export function themeCssPlugin(): Plugin {
          },
          load(id) {
              if (id === THEME_CSS_ID) {
