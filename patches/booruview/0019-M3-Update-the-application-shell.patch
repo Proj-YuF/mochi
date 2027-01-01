@@ -1,4 +1,4 @@
-From cd20b1ed5009eb97a79fa0a4c2d31d14d19e8f55 Mon Sep 17 00:00:00 2001
+From 6da23d522d5f09912a8224615dea73d89f5c0ba6 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -14,6 +14,7 @@ Assisted-By: Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
  client/src/App.vue                          | 130 +++++++++++---------
+ client/src/components/FallbackImage.vue     |  23 +++-
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 129 ++++++++++++++++++-
@@ -21,8 +22,8 @@ Assisted-By: Meta
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
- client/src/views/SearchResultsView.vue      |   1 +
- 10 files changed, 318 insertions(+), 137 deletions(-)
+ client/src/views/SearchResultsView.vue      |   6 +-
+ 11 files changed, 344 insertions(+), 139 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -250,6 +251,56 @@ index 4bd2dcf..1f59bd8 100644
      &:focus {
          outline: none;
      }
+diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
+index 6da7389..7695c44 100644
+--- a/client/src/components/FallbackImage.vue
++++ b/client/src/components/FallbackImage.vue
+@@ -1,9 +1,10 @@
+ <script setup lang="ts">
+-import { computed, useTemplateRef } from "vue";
++import { computed, onMounted, ref, useTemplateRef } from "vue";
+ import { useFilterMediaURLs } from "@/composable";
+ import store from "@/store";
+ 
+ const img = useTemplateRef("img");
++const loaded = ref(false);
+ const props = defineProps<{
+     media: { url: string; width: number; height: number }[];
+ }>();
+@@ -28,6 +29,12 @@ function onError() {
+     if (current.value) store.missingUrls.add(current.value.url);
+ }
+ 
++onMounted(() => {
++    if (img.value?.complete && img.value.naturalWidth) {
++        loaded.value = true;
++    }
++});
++
+ defineExpose({ img });
+ </script>
+ 
+@@ -37,6 +44,20 @@ defineExpose({ img });
+         :src="current?.url ?? ''"
+         :width="current?.width"
+         :height="current?.height"
++        :class="{ loaded }"
++        @load="loaded = true"
+         @error="onError"
+     />
+ </template>
++
++<style lang="scss" scoped>
++img {
++    @media (prefers-reduced-motion: no-preference) {
++        opacity: 0;
++        transition: opacity 50ms linear;
++        &.loaded {
++            opacity: 1;
++        }
++    }
++}
++</style>
 diff --git a/client/src/components/LoadingResults.vue b/client/src/components/LoadingResults.vue
 deleted file mode 100644
 index 7ea941c..0000000
@@ -718,10 +769,22 @@ index db813ee..e9042ed 100644
      </NoResults>
      <NoResults v-else-if="store.totalPostCount === 0">
 diff --git a/client/src/views/SearchResultsView.vue b/client/src/views/SearchResultsView.vue
-index 4043ed1..7dc8e28 100644
+index 4043ed1..a0439af 100644
 --- a/client/src/views/SearchResultsView.vue
 +++ b/client/src/views/SearchResultsView.vue
-@@ -32,6 +32,7 @@ useScrollRestoration();
+@@ -17,7 +17,10 @@ useScrollRestoration();
+ 
+ <template>
+     <PostContainer
+-        v-if="store.fetchingPosts && store.totalPostCount === 0"
++        v-if="
++            (store.fetchingPosts || !store.hasSearched) &&
++            store.totalPostCount === 0
++        "
+         :posts="[]"
+         :scroll-container="mainContainer"
+         :keyed="false"
+@@ -32,6 +35,7 @@ useScrollRestoration();
              :posts="store.postsForCurrentPage() || []"
              :scroll-container="mainContainer"
              :keyed="false"
