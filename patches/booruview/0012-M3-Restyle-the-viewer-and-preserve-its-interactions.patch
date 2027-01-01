@@ -1,4 +1,4 @@
-From 625d18f7d6d48561ab1e15b4100c74303c8fa952 Mon Sep 17 00:00:00 2001
+From c8c19927e4bc54638331a6efeecd72e1c35c8a2f Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -17,12 +17,13 @@ while drag-scrubbed, landing exactly on the tile.
 
 Assisted-By: Meta
 ---
- client/src/components/PostContent.vue         |   82 +-
+ client/src/components/PostContent.test.ts     |    5 +-
+ client/src/components/PostContent.vue         |   77 +-
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   55 +-
  client/src/components/ScreenCover.vue         |    2 +-
  .../fullscreen-view/ContentTab.test.ts        |  179 +-
- .../components/fullscreen-view/ContentTab.vue |  583 +++-
+ .../components/fullscreen-view/ContentTab.vue |  603 +++-
  .../fullscreen-view/FullscreenView.test.ts    |   82 +-
  .../fullscreen-view/FullscreenView.vue        |  481 +++-
  .../components/fullscreen-view/InfoTab.vue    |   47 +-
@@ -31,25 +32,46 @@ Assisted-By: Meta
  client/src/components/fullscreen-view/crop.ts |   64 +
  .../fullscreen-view/shared-element.test.ts    |  137 +
  .../fullscreen-view/shared-element.ts         |  505 ++++
- .../fullscreen-view/viewer-physics.ts         |  312 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1044 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2389 +++++++++++++++++
+ .../fullscreen-view/viewer-physics.test.ts    |   60 +
+ .../fullscreen-view/viewer-physics.ts         |  437 +++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1051 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2427 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 20 files changed, 5803 insertions(+), 380 deletions(-)
+ 22 files changed, 6049 insertions(+), 384 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.ts
+ create mode 100644 client/src/components/fullscreen-view/viewer-physics.test.ts
  create mode 100644 client/src/components/fullscreen-view/viewer-physics.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
  create mode 100644 client/src/opening-sample.ts
  create mode 100644 client/src/view-transition.ts
 
+diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
+index 83d6406..5c18304 100644
+--- a/client/src/components/PostContent.test.ts
++++ b/client/src/components/PostContent.test.ts
+@@ -161,11 +161,12 @@ describe("PostContent", () => {
+         expect(wrapper.find(".fav-icon").exists()).toBe(true);
+     });
+ 
+-    it("renders the crop icon when the cropped prop is true", async () => {
++    it("never renders a cropped indicator", async () => {
+         const wrapper = mountPost({}, { cropped: true });
+         await load(wrapper);
+ 
+-        expect(wrapper.find(".crop-icon").exists()).toBe(true);
++        expect(wrapper.find(".crop-icon").exists()).toBe(false);
++        expect(wrapper.text()).not.toContain("cropped");
+     });
+ 
+     it("renders the GIF label for gif posts", async () => {
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..cd39bb2 100644
+index 584571a..0172153 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,9 @@
@@ -90,7 +112,7 @@ index 584571a..cd39bb2 100644
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -79,35 +94,55 @@ onUnmounted(() => {
+@@ -79,35 +94,46 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -108,7 +130,7 @@ index 584571a..cd39bb2 100644
  
 -        <div class="icons" v-if="favorited || cropped || isGif">
 -            <IconHeartFill
-+        <span class="icons" v-if="favorited || cropped || isGif">
++        <span class="icons" v-if="favorited || isGif">
 +            <md-gb-icon
                  v-if="favorited"
 -                class="bi fav-icon"
@@ -116,21 +138,14 @@ index 584571a..cd39bb2 100644
                  title="favorited"
 -            />
 -            <IconCrop
+-                v-if="cropped"
+-                class="bi crop-icon"
+-                title="post is cropped (too tall)"
+-            />
 +                role="img"
 +                aria-label="favorited"
 +                aria-hidden="false"
 +                >favorite</md-gb-icon
-+            >
-+            <md-gb-icon
-                 v-if="cropped"
--                class="bi crop-icon"
-+                class="ui-icon crop-icon"
-                 title="post is cropped (too tall)"
--            />
-+                role="img"
-+                aria-label="post is cropped (too tall)"
-+                aria-hidden="false"
-+                >crop</md-gb-icon
 +            >
              <span v-if="isGif" class="gif-text">GIF</span>
 -        </div>
@@ -158,7 +173,7 @@ index 584571a..cd39bb2 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -129,14 +164,13 @@ onUnmounted(() => {
+@@ -129,14 +155,13 @@ onUnmounted(() => {
      opacity: 0.5;
      border-radius: 9999px;
      padding: 0.5em 0.5em;
@@ -176,7 +191,7 @@ index 584571a..cd39bb2 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -148,21 +182,19 @@ onUnmounted(() => {
+@@ -148,21 +173,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
@@ -578,7 +593,7 @@ index d98a10a..905bda8 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..108f0d2 100644
+index abd188a..89f923f 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,57 @@
@@ -650,7 +665,7 @@ index abd188a..108f0d2 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,54 +63,251 @@ const media = computed(() => [
+@@ -30,54 +63,271 @@ const media = computed(() => [
      },
  ]);
  
@@ -848,16 +863,17 @@ index abd188a..108f0d2 100644
 +                return viewer ? cancelViewerEnter(viewer) : null;
 +            },
 +            onDismissStart: () => {
-+                // Grid taps land around the flying image; the
-+                // image itself stays grabbable
++                // Non-blocking flight: viewer and flying image
++                // take no pointer events, grid is immediately
++                // interactive, another post can open instantly
 +                const viewer =
 +                    contentTab.value?.closest<HTMLElement>(
 +                        ".fullscreen-viewer",
 +                    );
 +                if (viewer) {
 +                    viewer.style.pointerEvents = "none";
-+                    el.style.pointerEvents = "auto";
 +                }
++                el.style.pointerEvents = "none";
 +            },
 +            onDismissCommit: () => {
 +                suppressNextLeaveAnimation();
@@ -936,10 +952,29 @@ index abd188a..108f0d2 100644
 +    { flush: "post" },
 +);
 +
++watch(
++    () => post.id,
++    () => {
++        // Opening another post during a dismiss flight
++        // supersedes it; restore input for the new post
++        zoomGestures?.cancelDismissFlight();
++        const viewer = contentTab.value?.closest<HTMLElement>(
++            ".fullscreen-viewer",
++        );
++        if (viewer) {
++            viewer.style.pointerEvents = "";
++        }
++        const el = imgRef.value?.img ?? videoWrapRef.value;
++        if (el) {
++            el.style.pointerEvents = "";
++        }
++    },
++);
++
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
      // overscrolling the page (refresh by pulling down)
-@@ -85,62 +315,113 @@ onMounted(() => {
+@@ -85,62 +335,113 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1103,7 +1138,7 @@ index abd188a..108f0d2 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +430,105 @@ onUnmounted(() => {
+@@ -149,33 +450,105 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1148,17 +1183,17 @@ index abd188a..108f0d2 100644
      height: 100%;
 +    width: 100%;
 +    position: relative;
- }
- 
--.hidden-nav-btn {
--    z-index: 1;
++}
++
 +/* 3-slide pager: neighbors sit one stride (stage width + 40px
 +   gap) either side; zoom-gestures translates the track. */
 +.content-tab,
 +.pager-track {
 +    touch-action: none;
-+}
-+
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
 +.pager-track {
      position: absolute;
 -    top: 0;
@@ -3091,12 +3126,78 @@ index 0000000..df9a38b
 +export function viewerLeaveCancelled(el: Element) {
 +    cleanupFlip(el);
 +}
+diff --git a/client/src/components/fullscreen-view/viewer-physics.test.ts b/client/src/components/fullscreen-view/viewer-physics.test.ts
+new file mode 100644
+index 0000000..e0def5c
+--- /dev/null
++++ b/client/src/components/fullscreen-view/viewer-physics.test.ts
+@@ -0,0 +1,60 @@
++import { describe, expect, it } from "vitest";
++import {
++    pageDirectionForRelease,
++    pagingSettleVelocity,
++    solveAnimatedPageScroll,
++    solvePaging,
++} from "./viewer-physics";
++
++// Astryx usePager release rule (motion/uikit/paging.ts):
++// flick >=300px/s one page, slower nearest half, back-velocity
++// cancels, max one page. Offset negative toward next.
++describe("Astryx pager release rule", () => {
++    const stride = 440;
++    it("short flick pages one page in velocity direction", () => {
++        expect(pageDirectionForRelease(-26, -600, stride, true, true)).toBe(1);
++        expect(pageDirectionForRelease(26, 600, stride, true, true)).toBe(-1);
++    });
++    it("slow release past half pages, before half stays", () => {
++        expect(pageDirectionForRelease(-300, 0, stride, true, true)).toBe(1);
++        expect(pageDirectionForRelease(-100, 0, stride, true, true)).toBe(0);
++    });
++    it("velocity back toward start cancels at any travel", () => {
++        expect(pageDirectionForRelease(-300, 600, stride, true, true)).toBe(0);
++    });
++    it("refused at ends springs back", () => {
++        expect(pageDirectionForRelease(-26, -600, stride, true, false)).toBe(0);
++        expect(pageDirectionForRelease(26, 600, stride, false, true)).toBe(0);
++    });
++    it("settle velocity floors below 225", () => {
++        expect(pagingSettleVelocity(200)).toBe(0);
++        expect(pagingSettleVelocity(-600)).toBe(-600);
++    });
++});
++
++describe("Astryx paging integrator", () => {
++    it("settles exactly on target, monotonic from rest", () => {
++        const curve = solvePaging(0, 0, -440);
++        expect(curve.at(0)).toBe(0);
++        expect(curve.at(curve.durationMs)).toBe(-440);
++        let prev = 0;
++        for (let ms = 0; ms <= curve.durationMs; ms += 16) {
++            const x = curve.at(ms);
++            expect(x).toBeLessThanOrEqual(prev + 0.001);
++            prev = x;
++        }
++        expect(curve.durationMs).toBeGreaterThan(200);
++        expect(curve.durationMs).toBeLessThan(600);
++    });
++    it("flick velocity settles faster than rest", () => {
++        expect(solvePaging(-26, -1200, -440).durationMs).toBeLessThan(
++            solvePaging(-26, 0, -440).durationMs,
++        );
++    });
++    it("animated scroll is 300ms sinusoid", () => {
++        const curve = solveAnimatedPageScroll(440, 0);
++        expect(curve.durationMs).toBe(300);
++        expect(curve.at(150)).toBeCloseTo(220, 0);
++        expect(curve.at(300)).toBe(0);
++    });
++});
 diff --git a/client/src/components/fullscreen-view/viewer-physics.ts b/client/src/components/fullscreen-view/viewer-physics.ts
 new file mode 100644
-index 0000000..9fb071c
+index 0000000..9ef4964
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.ts
-@@ -0,0 +1,312 @@
+@@ -0,0 +1,437 @@
 +// Viewer physics: Astryx Lightbox springs/coast curves and
 +// constants, pure functions shared by the recognizer module.
 +// Split from zoom-gestures.ts so a revamp can replace the
@@ -3409,12 +3510,137 @@ index 0000000..9fb071c
 +    };
 +}
 +
++
++// --- Astryx pager (hooks/usePager.ts + motion/paging.ts +
++// motion/uikit/paging.ts, measured UIKit paging scroll view) ---
++// Release: flick >=300px/s pages in velocity direction from any
++// position; slower settles nearest page (half-page commit);
++// velocity back toward start page cancels; max one page from
++// start (matches John's flick ruling, no conflict). Settle is
++// UIKit's integrator, not a spring: 960 steps/s,
++// v = (v + (target-x)*springPull) * friction.
++export const PAGING = {
++    springPull: 0.000284858,
++    friction: 0.970815,
++    stepsPerSecond: 960,
++    restDistance: 0.5,
++    restSpeed: 0.05,
++    advanceSpeed: 300,
++    velocityFloor: 225,
++    animatedScrollMs: 300,
++};
++
++export type PagingCurve = {
++    from: number;
++    to: number;
++    durationMs: number;
++    at: (elapsedMs: number) => number;
++    velocityAt: (elapsedMs: number) => number;
++};
++
++export function pagingSettleVelocity(velocity: number): number {
++    return Math.abs(velocity) < PAGING.velocityFloor ? 0 : velocity;
++}
++
++export function solvePaging(
++    from: number,
++    velocity: number,
++    to: number,
++): PagingCurve {
++    const { springPull, friction, restDistance, restSpeed, stepsPerSecond } =
++        PAGING;
++    const xs = [from];
++    const vs = [velocity / 1000];
++    let x = from;
++    let v = velocity / 1000;
++    let steps = 0;
++    while (steps < stepsPerSecond * 10) {
++        if (Math.abs(to - x) < restDistance && Math.abs(v) < restSpeed) {
++            break;
++        }
++        v = (v + (to - x) * springPull) * friction;
++        x += v;
++        steps += 1;
++        xs.push(x);
++        vs.push(v);
++    }
++    xs[xs.length - 1] = to;
++    vs[vs.length - 1] = 0;
++    const last = xs.length - 1;
++    const read = (table: number[], elapsedMs: number) => {
++        if (!(elapsedMs > 0)) return table[0];
++        const pos = (elapsedMs / 1000) * stepsPerSecond;
++        if (pos >= last) return table[last];
++        const i = Math.floor(pos);
++        const f = pos - i;
++        return table[i] + (table[i + 1] - table[i]) * f;
++    };
++    return {
++        from,
++        to,
++        durationMs: (steps / stepsPerSecond) * 1000,
++        at: (ms) => read(xs, ms),
++        velocityAt: (ms) => read(vs, ms) * stepsPerSecond,
++    };
++}
++
++// Astryx animated page scroll (button/keyboard): 300ms sinusoid
++export function solveAnimatedPageScroll(
++    from: number,
++    to: number,
++): PagingCurve {
++    const durationMs = PAGING.animatedScrollMs;
++    return {
++        from,
++        to,
++        durationMs,
++        at: (ms) => {
++            const u = Math.min(1, Math.max(0, ms / durationMs));
++            return from + ((to - from) * (1 - Math.cos(Math.PI * u))) / 2;
++        },
++        velocityAt: (ms) => {
++            const u = Math.min(1, Math.max(0, ms / durationMs));
++            return (
++                ((to - from) * Math.PI * Math.sin(Math.PI * u)) /
++                (2 * (durationMs / 1000))
++            );
++        },
++    };
++}
++
++// Direction a release pages: -1 prev, 0 stay, 1 next. Offset is
++// track translateX (negative toward next); velocity is track px/s.
++export function pageDirectionForRelease(
++    offset: number,
++    velocity: number,
++    stride: number,
++    canPrev: boolean,
++    canNext: boolean,
++): -1 | 0 | 1 {
++    if (!(stride > 0)) return 0;
++    // Content offset/velocity (Astryx signs): grows toward next
++    const position = -offset;
++    const contentVelocity = -velocity;
++    let target = 0;
++    if (Math.abs(contentVelocity) >= PAGING.advanceSpeed) {
++        target = contentVelocity > 0 ? 1 : -1;
++        // Velocity back toward start page cancels, any travel
++        if (position !== 0 && Math.sign(contentVelocity) !== Math.sign(position)) {
++            target = 0;
++        }
++    } else if (Math.abs(position) > stride / 2) {
++        target = position > 0 ? 1 : -1;
++    }
++    if (target === 1 && !canNext) return 0;
++    if (target === -1 && !canPrev) return 0;
++    return target as -1 | 0 | 1;
++}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..993e09e
+index 0000000..3a164b6
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1044 @@
+@@ -0,0 +1,1051 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -4266,7 +4492,7 @@ index 0000000..993e09e
 +        expect(onCommit).not.toHaveBeenCalled();
 +    });
 +
-+    it("grab during dismiss commit restores chrome and cancels commit", async () => {
++    it("cancelDismissFlight supersedes commit, chrome restores, no callback", async () => {
 +        fire("pointerdown", 1, 200, 300);
 +        for (const y of [340, 400, 470, 545]) {
 +            fire("pointermove", 1, 200, y);
@@ -4275,9 +4501,8 @@ index 0000000..993e09e
 +        fire("pointerup", 1, 200, 545);
 +        expect(gestures.isDismissing()).toBe(true);
 +        expect(bar.style.pointerEvents).toBe("none");
-+        // Grab the flying image: commit cancels, chrome returns
-+        fire("pointerdown", 1, 200, 500);
-+        fire("pointerup", 1, 200, 500);
++        // Opening another post supersedes the flight
++        gestures.cancelDismissFlight();
 +        await sleep(900);
 +        expect(onDismissCommit).not.toHaveBeenCalled();
 +        expect(gestures.isDismissing()).toBe(false);
@@ -4286,7 +4511,7 @@ index 0000000..993e09e
 +        expect(bar.style.pointerEvents).toBe("");
 +    });
 +
-+    it("dismiss drag scrubs toward the grid tile and hides it", async () => {
++    it("dismiss drag follows Astryx shrink, tile hidden, no scrub", async () => {
 +        gestures.dispose();
 +        const tile = document.createElement("img");
 +        document.body.append(tile);
@@ -4308,9 +4533,9 @@ index 0000000..993e09e
 +        fire("pointerdown", 1, 200, 300);
 +        fire("pointermove", 1, 200, 460);
 +        expect(tile.style.opacity).toBe("0");
-+        // travel 150 after hysteresis: halfway to tile model
-+        // (20, 450, 0.25) from (0, 0, 1)
-+        expect(gestures.getScale()).toBeCloseTo(0.625, 2);
++        // Astryx: travel 150 after hysteresis, scale
++        // 1 - 4.91e-6 * 150^2, centre follows finger
++        expect(gestures.getScale()).toBeCloseTo(1 - 4.91e-6 * 150 * 150, 3);
 +        fire("pointermove", 1, 200, 306);
 +        await sleep(80);
 +        fire("pointerup", 1, 200, 306);
@@ -4320,7 +4545,7 @@ index 0000000..993e09e
 +        tile.remove();
 +    });
 +
-+    it("upward swipe dismisses too", async () => {
++    it("upward swipe does not dismiss (Astryx downward only)", async () => {
 +        fire("pointerdown", 1, 200, 500);
 +        for (const y of [460, 400, 330, 255]) {
 +            fire("pointermove", 1, 200, y);
@@ -4328,6 +4553,18 @@ index 0000000..993e09e
 +        }
 +        fire("pointerup", 1, 200, 255);
 +        await sleep(800);
++        expect(onDismissCommit).not.toHaveBeenCalled();
++    });
++
++    it("commit with no tile in viewport exits to void, with tile returns to it", async () => {
++        // No tile: void exit, commit fires
++        fire("pointerdown", 1, 200, 300);
++        for (const y of [340, 400, 470, 545]) {
++            fire("pointermove", 1, 200, y);
++            await sleep(16);
++        }
++        fire("pointerup", 1, 200, 545);
++        await sleep(900);
 +        expect(onDismissCommit).toHaveBeenCalledOnce();
 +    });
 +
@@ -4367,7 +4604,7 @@ index 0000000..993e09e
 +        await sleep(900);
 +    });
 +
-+    it("dismiss scrub interpolates the cover crop toward a square tile", async () => {
++    it("dismiss drag has no crop; crop interpolates on commit flight to tile", async () => {
 +        gestures.dispose();
 +        const tile = document.createElement("img");
 +        document.body.append(tile);
@@ -4387,13 +4624,9 @@ index 0000000..993e09e
 +            }),
 +        });
 +        fire("pointerdown", 1, 200, 300);
-+        // Travel 150 after hysteresis: halfway. The square tile
-+        // cover-crops the 4:5 image top/bottom by 10% a side, so
-+        // halfway the clip inset is 5% and scale is halfway to
-+        // the cover scale 0.25.
 +        fire("pointermove", 1, 200, 460);
-+        expect(gestures.getScale()).toBeCloseTo(0.625, 2);
-+        expect(img.style.clipPath).toContain("5%");
++        expect(gestures.getScale()).toBeCloseTo(1 - 4.91e-6 * 150 * 150, 3);
++        expect(img.style.clipPath).toBe("");
 +        // Pull back and release: crop and chrome fully restore.
 +        fire("pointermove", 1, 200, 306);
 +        await sleep(80);
@@ -4461,10 +4694,10 @@ index 0000000..993e09e
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..d852067
+index 0000000..2127bfc
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2389 @@
+@@ -0,0 +1,2427 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -4502,19 +4735,28 @@ index 0000000..d852067
 +//   arena is the only pointer owner (background mouse tap is a
 +//   recognizer; button/keyboard call the same settle functions).
 +//   No WAAPI fill, no CSS transition writes beside it.
-+// - Pager (touch/pen, fitted size, horizontal): the 3-slide track
-+//   follows the finger 1:1 past the same 10px hysteresis, ends
-+//   rubber-band, and the release projects the offset at the 0.998
-+//   decay rate against half the stride (stage width + 40px gap)
-+//   to commit or spring back. A zoomed photo hands off to the
++// - Pager follows Astryx usePager/SnapPaging (UIKit paging
++//   scroll view): 3-slide track, neighbours kept mounted and
++//   frozen, finger 1:1 past 10px hysteresis, ends rubber-band
++//   (c=0.55, page width), release rule flick >=300px/s pages
++//   one page in velocity direction / slower nearest half-page /
++//   velocity back to start cancels / max one page, settle on
++//   UIKit's paging integrator (viewer-physics solvePaging),
++//   button/keyboard on Astryx 300ms animated scroll. A zoomed
++//   photo hands off to the
 +//   pager only when it already rests at the drag-side edge at
 +//   finger-down; reaching an edge mid-pan never pages. A pinch
 +//   interrupts paging (and dismiss) with a springback.
-+// - Drag-to-dismiss (touch presentation, fitted size, downward):
-+//   the photo follows the finger and shrinks quadratically, scrim
-+//   and toolbar fade by Photos' formulas, and the release is judged
-+//   by projecting the travel at the 0.998 rate against the 10px
-+//   commit point (a release moving back to the start cancels).
++// - Drag-to-dismiss follows Astryx Lightbox (Photos): downward
++//   only at fitted size, centre follows the finger, shrink and
++//   scrim/chrome fades are Photos' quadratic formulas, release
++//   judged by projecting travel at the 0.998 rate against the
++//   10px commit point. Difference from Astryx: on commit, if the
++//   source grid tile is in the viewport at release the photo
++//   springs back to that tile (cover crop interpolating);
++//   otherwise it stays in the void, exiting downward. The commit
++//   flight is non-blocking: no pointer events, grid input is
++//   immediate, opening another post supersedes the flight.
 +// - Velocity is fed ONE sample per pointer event, timestamped by
 +//   the event: coalesced samples would change the tracker's timing.
 +// - Recognizers (tap, pan, pinch, dismiss, pager) compete in
@@ -4612,6 +4854,9 @@ index 0000000..d852067
 +    isDismissing: () => boolean;
 +    getPageOffset: () => number;
 +    restoreChrome: () => void;
++    // Opening another post supersedes a dismiss flight: cancel
++    // it cleanly, no commit callback for the old post
++    cancelDismissFlight: () => void;
 +    zoomBy: (factor: number) => void;
 +    resetZoom: () => void;
 +    panBy: (dx: number, dy: number) => void;
@@ -4660,6 +4905,11 @@ index 0000000..d852067
 +    panVelocity,
 +    type Point,
 +    VelocityTracker,
++    solvePaging,
++    solveAnimatedPageScroll,
++    pagingSettleVelocity,
++    pageDirectionForRelease,
++    type PagingCurve,
 +} from "./viewer-physics";
 +
 +export function createZoomGestures(opts: ZoomGesturesOptions): ZoomGestures {
@@ -4686,6 +4936,7 @@ index 0000000..d852067
 +            isDismissing: () => false,
 +            getPageOffset: () => 0,
 +            restoreChrome: () => {},
++            cancelDismissFlight: () => {},
 +            zoomBy: () => {},
 +            resetZoom: () => {},
 +            panBy: () => {},
@@ -5569,7 +5820,22 @@ index 0000000..d852067
 +            return;
 +        }
 +        const g = geom;
-+        const target = gesture?.dismissTarget ?? null;
++        // Tile presence judged at release, not drag start
++        const tile = opts.dismissTile?.() ?? null;
++        const target =
++            tile && geom
++                ? coverCrop(tile, {
++                      left: g.fitX,
++                      top: g.fitY,
++                      width: g.fitW,
++                      height: g.fitH,
++                  })
++                : null;
++        if (tile?.tile) {
++            heldTile = tile.tile;
++            tileHidden = true;
++            render();
++        }
 +        if (reduced()) {
 +            restoreChrome();
 +            opts.onDismissCommit?.();
@@ -5648,7 +5914,7 @@ index 0000000..d852067
 +    // gesture begin until settle end via onActivity.
 +
 +    let pageOffset = 0;
-+    let pageCurve: SpringCurve | null = null;
++    let pageCurve: (PagingCurve & { t0: number }) | null = null;
 +    let pageCommitFired = false;
 +    let pendingReturnPage = false;
 +    let pageActive = false;
@@ -5683,7 +5949,7 @@ index 0000000..d852067
 +        }
 +        const curve = pageCurve;
 +        cancelPageAnim();
-+        renderPage(evaluateCurve(curve, performance.now()).value);
++        renderPage(curve.at(performance.now() - curve.t0));
 +    }
 +
 +    function settlePage(target: number, vel: number, onDone?: () => void) {
@@ -5703,22 +5969,22 @@ index 0000000..d852067
 +            finish();
 +            return;
 +        }
-+        const curve: SpringCurve = {
-+            kind: "spring",
-+            from: pageOffset,
-+            vel,
-+            target,
-+            ...SETTLE,
-+            t0: performance.now(),
-+        };
++        const base =
++            vel === 0 && Math.abs(pageOffset - target) >= pageStride() - 1
++                ? solveAnimatedPageScroll(pageOffset, target)
++                : solvePaging(
++                      pageOffset,
++                      pagingSettleVelocity(vel),
++                      target,
++                  );
++        const curve = { ...base, t0: performance.now() };
 +        pageCurve = curve;
-+        const total =
-+            springSettleTime(curve.from, vel, target, SETTLE.k, 0.05) * 1000;
++        const total = curve.durationMs;
 +        registry.run(
 +            "page",
 +            Number.isFinite(total) ? total : 0,
 +            (_progress, now) => {
-+                renderPage(evaluateCurve(curve, now).value);
++                renderPage(curve.at(now - curve.t0));
 +            },
 +            (completed) => {
 +                if (pageCurve !== curve) {
@@ -5771,12 +6037,15 @@ index 0000000..d852067
 +        if (pageCurve || pageOffset === 0) {
 +            return;
 +        }
-+        const stride = pageStride();
-+        const projected = pageOffset + vel / DECAY_LAMBDA;
-+        const dir = projected > 0 ? -1 : 1;
-+        const can = dir < 0 ? opts.page?.canPrev() : opts.page?.canNext();
-+        if (can && Math.abs(projected) > stride / 2) {
-+            commitPage(dir as -1 | 1, vel);
++        const dir = pageDirectionForRelease(
++            pageOffset,
++            vel,
++            pageStride(),
++            opts.page?.canPrev() ?? false,
++            opts.page?.canNext() ?? false,
++        );
++        if (dir !== 0) {
++            commitPage(dir, vel);
 +        } else {
 +            settlePage(0, vel, () => {
 +                if (pageCommitFired) {
@@ -5788,17 +6057,18 @@ index 0000000..d852067
 +    }
 +
 +    function releasePage(ended: boolean, now: number) {
-+        const stride = pageStride();
-+        // Current smoothed velocity, not scrollVelocity: its
-+        // previous-pan weighting lets the drag's start outvote a
-+        // flick back the other way.
 +        const vel = ended ? panTracker.velocity(now).x : 0;
-+        // Project at the 0.998/ms decay rate, as the coast does.
-+        const projected = pageOffset + vel / DECAY_LAMBDA;
-+        const dir = projected > 0 ? -1 : 1;
-+        const can = dir < 0 ? opts.page?.canPrev() : opts.page?.canNext();
-+        if (ended && can && Math.abs(projected) > stride / 2) {
-+            commitPage(dir as -1 | 1, vel);
++        const dir = ended
++            ? pageDirectionForRelease(
++                  pageOffset,
++                  vel,
++                  pageStride(),
++                  opts.page?.canPrev() ?? false,
++                  opts.page?.canNext() ?? false,
++              )
++            : 0;
++        if (dir !== 0) {
++            commitPage(dir, vel);
 +        } else {
 +            settlePage(0, ended ? vel : 0, () => {
 +                if (pageCommitFired) {
@@ -6155,8 +6425,8 @@ index 0000000..d852067
 +                        return (
 +                            (coarse() ||
 +                                gesture.firstPointerType !== "mouse") &&
-+                            total.y !== 0 &&
-+                            Math.abs(total.y) >= Math.abs(total.x)
++                            total.y > 0 &&
++                            total.y >= Math.abs(total.x)
 +                        );
 +                    },
 +                    onBegin: (ae) => {
@@ -6197,9 +6467,8 @@ index 0000000..d852067
 +                            return;
 +                        }
 +                        const vel = panTracker.velocity(eventTime(ae.event));
-+                        const travel = Math.abs(gesture.lastDismissTrans.y);
-+                        const velAlong =
-+                            vel.y * Math.sign(gesture.lastDismissTrans.y || 1);
++                        const travel = gesture.lastDismissTrans.y;
++                        const velAlong = vel.y;
 +                        if (dismissCommits(travel, velAlong)) {
 +                            commitDismiss(vel);
 +                        } else {
@@ -6543,29 +6812,17 @@ index 0000000..d852067
 +            y: virtual.y - gesture.dismissAnchor.y,
 +        };
 +        gesture.lastDismissTrans = trans;
-+        const travel = Math.abs(trans.y);
-+        const target = gesture.dismissTarget;
-+        if (target) {
-+            // Gesture-scrubbed shared element: progress from
-+            // travel, model and cover crop interpolate together
-+            // fitted rect -> grid tile, following the cursor
-+            // sideways while far from the tile
-+            const p = Math.min(1, travel / 300);
-+            const scrubbed = interpolateCrop(gesture.dismissStart, target, p);
-+            model = {
-+                x: scrubbed.x + (1 - p) * trans.x,
-+                y: scrubbed.y,
-+                s: scrubbed.s,
-+            };
-+            clip = { clipX: scrubbed.clipX, clipY: scrubbed.clipY };
-+        } else {
-+            const scale = Math.max(0, 1 - 4.91e-6 * travel * travel);
-+            model = {
-+                x: trans.x + ((1 - scale) * geom.fitW) / 2,
-+                y: trans.y + ((1 - scale) * geom.fitH) / 2,
-+                s: scale,
-+            };
-+        }
++        const travel = Math.max(0, trans.y);
++        // Astryx dismissTransform: centre follows finger, shrink
++        // 1 - 4.91e-6 * travel^2 about the centre. No tile scrub
++        // during drag; crop interpolates only on commit flight.
++        const scale = Math.max(0, 1 - 4.91e-6 * travel * travel);
++        model = {
++            x: trans.x + ((1 - scale) * geom.fitW) / 2,
++            y: trans.y + ((1 - scale) * geom.fitH) / 2,
++            s: scale,
++        };
++        clip = { clipX: 0, clipY: 0 };
 +        render();
 +        applyDismissChrome(travel);
 +    }
@@ -6784,6 +7041,20 @@ index 0000000..d852067
 +        },
 +        restoreChrome() {
 +            restoreChrome();
++        },
++        cancelDismissFlight() {
++            if (!dismissCommitting) {
++                return;
++            }
++            // Superseded by opening another post: generation
++            // bump makes the flight completion inert
++            dismissGeneration += 1;
++            dismissCommitting = false;
++            cancelAnimations();
++            model = { x: 0, y: 0, s: 1 };
++            clip = { clipX: 0, clipY: 0 };
++            restoreChrome();
++            render();
 +        },
 +        zoomBy(factor: number) {
 +            if (
