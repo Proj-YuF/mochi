@@ -1,4 +1,4 @@
-From 0bda7ead13ef9bf2221c9aa005cd39c647a74d21 Mon Sep 17 00:00:00 2001
+From 0af305df12c451018ee34a05cf703aa7359444c5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -8,14 +8,14 @@ Provide reusable component styles and system tokens for the interface.
 Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
 ---
  client/src/assets/_buttons.scss          |  30 +-
- client/src/assets/_document.scss         |  61 +++-
+ client/src/assets/_document.scss         |  87 +++++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
  client/src/assets/_md-button.scss        | 211 ++++++++++++++
  client/src/assets/_md-card.scss          |  36 +++
  client/src/assets/_md-chip.scss          | 127 +++++++++
- client/src/assets/_md-dialog.scss        |  94 ++++++
- client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
+ client/src/assets/_md-dialog.scss        |  94 +++++++
+ client/src/assets/_md-form.scss          | 344 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
  client/src/assets/_md-menu.scss          | 134 +++++++++
@@ -25,7 +25,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
  client/src/components/DropdownMenu.vue   |   2 +
- 18 files changed, 2040 insertions(+), 38 deletions(-)
+ 18 files changed, 2065 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -127,7 +127,7 @@ index c923003..db73721 100644
 +// Material 3 button styles; they override the classes above.
 +@import "./md-button";
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index 4384b70..f412dac 100644
+index 4384b70..3294af4 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
 @@ -3,10 +3,15 @@
@@ -147,9 +147,36 @@ index 4384b70..f412dac 100644
  }
  
  html,
-@@ -16,8 +21,8 @@ body {
+@@ -15,9 +20,35 @@ body {
+     height: 100%;
  }
  
++// Scrollbar colours as tokens (Modern Web Guidance:
++// scrollbar-color on the scroll container, variables for
++// thumb/track). Gutter stays stable so opening the viewer
++// or a dialog never shifts layout by a scrollbar width
++:root {
++    --scrollbar-thumb-color: color-mix(in srgb, #fff 40%, transparent);
++    --scrollbar-thumb-active-color: color-mix(in srgb, #fff 90%, transparent);
++    --scrollbar-thumb-hover-color: color-mix(in srgb, #fff 90%, transparent);
++    --toggle-track-color: var(--md-sys-color-secondary-fixed-dim);
++    scrollbar-gutter: stable;
++    scrollbar-color: var(--scrollbar-thumb-color) transparent;
++}
++
++main {
++    scrollbar-gutter: stable;
++    scrollbar-color: var(--scrollbar-thumb-color) transparent;
++
++    &:hover {
++        scrollbar-color: var(--scrollbar-thumb-hover-color) transparent;
++    }
++
++    &:active {
++        scrollbar-color: var(--scrollbar-thumb-active-color) transparent;
++    }
++}
++
  body {
 -    background-color: $color-bg;
 -    color: #ccc;
@@ -158,7 +185,7 @@ index 4384b70..f412dac 100644
      margin: 0;
  }
  
-@@ -45,7 +50,7 @@ h3,
+@@ -45,7 +76,7 @@ h3,
  h4,
  h5 {
      margin: 1rem 0;
@@ -167,7 +194,7 @@ index 4384b70..f412dac 100644
  
      &:first-child {
          margin-top: 0;
-@@ -69,27 +74,52 @@ li {
+@@ -69,27 +100,52 @@ li {
      margin-bottom: 0.2rem;
  }
  
@@ -185,11 +212,7 @@ index 4384b70..f412dac 100644
 +    border-radius: var(--md-sys-shape-corner-xs);
 +    caret-color: var(--md-sys-color-primary);
 +    color: var(--md-sys-color-on-surface);
- 
--.mobile-noscroll {
--    /* Only targets touch devices */
--    @media (pointer: coarse) {
--        overflow-y: hidden;
++
 +    &:hover {
 +        border-color: var(--md-sys-color-on-surface);
 +    }
@@ -200,7 +223,11 @@ index 4384b70..f412dac 100644
 +        // keeps its resting width so focus never moves content.
 +        box-shadow: inset 0 0 0 2px var(--md-sys-color-primary);
 +    }
-+
+ 
+-.mobile-noscroll {
+-    /* Only targets touch devices */
+-    @media (pointer: coarse) {
+-        overflow-y: hidden;
 +    &:disabled {
 +        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
 +        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
@@ -230,7 +257,7 @@ index 4384b70..f412dac 100644
  .noscript {
      display: flex;
      justify-content: center;
-@@ -99,13 +129,14 @@ select {
+@@ -99,13 +155,14 @@ select {
  }
  
  .text-pink {
@@ -804,10 +831,10 @@ index 0000000..ced3447
 +}
 diff --git a/client/src/assets/_md-form.scss b/client/src/assets/_md-form.scss
 new file mode 100644
-index 0000000..5d78c16
+index 0000000..cf15778
 --- /dev/null
 +++ b/client/src/assets/_md-form.scss
-@@ -0,0 +1,345 @@
+@@ -0,0 +1,344 @@
 +// Material 3 form controls: .text-input -> outlined text field,
 +// the settings checkboxes -> switch, the settings ranges -> slider.
 +// labs/gb has no text field or select, so the field values come from
@@ -819,7 +846,6 @@ index 0000000..5d78c16
 +// The field container takes the filled field's container colour
 +// (the client's fields are solid-filled; their outlines follow the
 +// outlined tokens) and keeps its 40px height.
-+
 +
 +// Token mixins, from _md-comp-outlined-text-field.scss.
 +
@@ -875,7 +901,7 @@ index 0000000..5d78c16
 +}
 +
 +@mixin md-switch-selected {
-+    --track-color: var(--md-sys-color-primary);
++    --track-color: var(--toggle-track-color);
 +    --track-outline-color: transparent;
 +    --handle-color: var(--md-sys-color-on-primary);
 +    --handle-size: 24px;
@@ -1042,8 +1068,8 @@ index 0000000..5d78c16
 +        cursor: pointer;
 +
 +        --_active-track-end: calc(
-+            var(--slider-fill, 50%) - var(--handle-width) / 2 -
-+                var(--active-handle-leading-space)
++            var(--slider-fill, 50%) - var(--handle-width) /
++                2 - var(--active-handle-leading-space)
 +        );
 +        --_inactive-track-start: calc(
 +            var(--slider-fill, 50%) + var(--handle-width) / 2 +

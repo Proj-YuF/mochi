@@ -1,4 +1,4 @@
-From 41c56477847bad0632d315df5c9ed2bb809c88c2 Mon Sep 17 00:00:00 2001
+From e792f39044c2e116c94499cd9c4d7c7e39baf086 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -13,13 +13,13 @@ Assisted-By: OpenAI, Meta, Xiaomi
  client/src/components/DropdownMenu.test.ts    |  27 ++
  client/src/components/DropdownMenu.vue        | 186 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
- client/src/components/tag-chip/Chip.test.ts   |  93 +++++
- client/src/components/tag-chip/Chip.vue       | 199 ++++++----
+ client/src/components/tag-chip/Chip.test.ts   | 104 +++++
+ client/src/components/tag-chip/Chip.vue       | 220 +++++++----
  client/src/components/tag-chip/ChipMenu.vue   |   6 +
  .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
  .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
  client/src/types.ts                           |   4 +
- 11 files changed, 1294 insertions(+), 216 deletions(-)
+ 11 files changed, 1326 insertions(+), 216 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -810,10 +810,10 @@ index 39a08d3..52cda8e 100644
              <SearchFooterButtons />
 diff --git a/client/src/components/tag-chip/Chip.test.ts b/client/src/components/tag-chip/Chip.test.ts
 new file mode 100644
-index 0000000..67fb5f3
+index 0000000..3acbf0d
 --- /dev/null
 +++ b/client/src/components/tag-chip/Chip.test.ts
-@@ -0,0 +1,93 @@
+@@ -0,0 +1,104 @@
 +import { mount } from "@vue/test-utils";
 +import { beforeEach, describe, expect, it, vi } from "vitest";
 +import { nextTick } from "vue";
@@ -899,6 +899,17 @@ index 0000000..67fb5f3
 +        expect(checkIcon(wrapper)).toBe(false);
 +    });
 +
++    it("activates on Enter and Space, toggling the menu", async () => {
++        const wrapper = mountChip("default");
++        const link = wrapper.find("a");
++        await link.trigger("keydown", { key: "Enter" });
++        expect(store.chipMenu?.tag.name).toBe("dog");
++        await link.trigger("keydown", { key: " " });
++        expect(store.chipMenu).toBeNull();
++        await link.trigger("keydown", { key: " " });
++        expect(store.chipMenu?.tag.name).toBe("dog");
++    });
++
 +    it("shows visibility_off for a hidden tag", () => {
 +        const wrapper = mountChip("blacklist");
 +
@@ -908,7 +919,7 @@ index 0000000..67fb5f3
 +    });
 +});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..ba42495 100644
+index 5929345..9be09f2 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,16 +1,14 @@
@@ -971,7 +982,25 @@ index 5929345..ba42495 100644
  }));
  
  const router = useRouter();
-@@ -75,30 +91,37 @@ function onClickLink(e: MouseEvent) {
+@@ -63,6 +79,17 @@ function onClick() {
+     }
+ }
+ 
++// The chip is a link wrapping a clickable div: Enter fires
++// click on the link (prevented below) and Space scrolls, so
++// neither reached the div handler. Activate explicitly
++function onKeydown(e: KeyboardEvent) {
++    if (actions.static || (e.key !== "Enter" && e.key !== " ")) {
++        return;
++    }
++    e.preventDefault();
++    onClick();
++}
++
+ function onClickLink(e: MouseEvent) {
+     if (actions.static) {
+         e.preventDefault();
+@@ -75,30 +102,38 @@ function onClickLink(e: MouseEvent) {
          e.preventDefault();
      }
  }
@@ -996,6 +1025,7 @@ index 5929345..ba42495 100644
 +        :href="actions.static ? undefined : openInNewTabLink"
 +        target="_blank"
 +        @click="onClickLink"
++        @keydown="onKeydown"
 +    >
 +        <div
 +            class="chip"
@@ -1028,34 +1058,33 @@ index 5929345..ba42495 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +131,95 @@ onMounted(() => {
+@@ -108,87 +143,104 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
 -@import "@/assets/colors";
 +@import "@/assets/md-chip";
  
- .chip {
+-.chip {
 -    padding: 0.5rem 0.6rem;
 -    border: none;
 -    border-radius: 0.5rem;
 -    display: inline-block;
-+    @include md-chip-root;
-+    @include md-chip-base;
-     word-break: break-all;
-     cursor: pointer;
+-    word-break: break-all;
+-    cursor: pointer;
 -    color: #fff;
 -    text-shadow: 0 0 2px black;
 -    box-shadow: 0 0 10px rgba(0, 0, 0, 0.2);
++a:focus-visible {
++    outline: none;
  
 -    .warning {
 -        color: #f44;
--    }
--}
-+    // A collapsed icons span takes no gap before the label; the
-+    // deprecated warning keeps its spacing from the margin.
-+    &:has(> .icons:empty) {
-+        --gap-horizontal: 0px;
++    .chip {
++        outline: 2px solid var(--md-sys-color-primary);
++        outline-offset: 2px;
+     }
+ }
  
 -.icons:not(:empty) {
 -    display: inline-flex;
@@ -1065,25 +1094,37 @@ index 5929345..ba42495 100644
 -    position: relative;
 -    vertical-align: middle;
 -}
--
++.chip {
++    @include md-chip-root;
++    @include md-chip-base;
++    word-break: break-all;
++    cursor: pointer;
+ 
 -.strikethrough {
 -    filter: brightness(0.85);
 -    text-decoration: line-through;
 -}
-+        .warning {
-+            margin-inline-start: var(--md-sys-space-100);
-+        }
-+    }
++    // A collapsed icons span takes no gap before the label; the
++    // deprecated warning keeps its spacing from the margin.
++    &:has(> .icons:empty) {
++        --gap-horizontal: 0px;
  
 -@keyframes jiggle-anim {
 -    0% {
 -        transform: scale(0.9);
-+    &.selected {
-+        @include md-chip-selected;
++        .warning {
++            margin-inline-start: var(--md-sys-space-100);
++        }
      }
  
 -    33% {
 -        transform: scale(1.1);
++    &.selected {
++        @include md-chip-selected;
+     }
+ 
+-    66% {
+-        transform: scale(0.95);
 +    // Semantic tag types carry their harmonized type color on
 +    // the label and outline until selected, when the type's
 +    // container pair takes over. Excluded semantic chips dim
@@ -1102,44 +1143,45 @@ index 5929345..ba42495 100644
 +        }
      }
  
--    66% {
--        transform: scale(0.95);
-+    &:active {
-+        @include md-chip-pressed;
-     }
- 
 -    100% {
 -        transform: scale(1);
-+    &:has(> .icons:not(:empty)) {
-+        @include md-chip-with-leading-icon;
++    &:active {
++        @include md-chip-pressed;
      }
 -}
  
 -.jiggle {
 -    animation: 300ms linear 0s jiggle-anim;
 -}
-+    &:is(:disabled, .disabled, [aria-disabled="true"]) {
-+        @include md-chip-disabled;
++    &:has(> .icons:not(:empty)) {
++        @include md-chip-with-leading-icon;
++    }
  
 -.fav-heart {
 -    font-size: 0.8em;
+-}
++    &:is(:disabled, .disabled, [aria-disabled="true"]) {
++        @include md-chip-disabled;
+ 
+-.tag-deprecated,
+-.tag-tag {
+-    background-color: #303030;
+-    color: hsl(208, 56%, 75%);
 -}
 +        &.selected {
 +            @include md-chip-disabled-selected;
 +        }
 +    }
  
--.tag-deprecated,
--.tag-tag {
--    background-color: #303030;
--    color: hsl(208, 56%, 75%);
+-.tag-artist {
+-    background-color: #7b1414;
 +    .warning {
 +        color: var(--md-sys-color-error);
 +    }
  }
  
--.tag-artist {
--    background-color: #7b1414;
+-.tag-copyright {
+-    background-color: #721d72;
 -}
 +.icons {
 +    color: var(--leading-icon-color);
@@ -1153,16 +1195,13 @@ index 5929345..ba42495 100644
 +    flex: none;
 +    overflow: hidden;
  
--.tag-copyright {
--    background-color: #721d72;
--}
+-.tag-character {
+-    background-color: #126112;
 +    // With no icon the span holds only v-if comments: collapse
 +    // it, or as a flex item it still takes the chip's gap and
 +    // pushes the label off-centre.
 +    width: 0;
- 
--.tag-character {
--    background-color: #126112;
++
 +    &:not(:empty) {
 +        width: auto;
 +    }
