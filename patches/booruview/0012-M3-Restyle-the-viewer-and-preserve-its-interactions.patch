@@ -1,4 +1,4 @@
-From d5947bbc927a4243460f743d96c50e7c76259f8d Mon Sep 17 00:00:00 2001
+From 4db28ec0696e8455bf9622c744317d068f9812f7 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -35,16 +35,16 @@ Assisted-By: Meta
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
  .../fullscreen-view/shared-element.test.ts    |  149 +
- .../fullscreen-view/shared-element.ts         |  525 ++++
+ .../fullscreen-view/shared-element.ts         |  528 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  462 +++
  .../fullscreen-view/zoom-gestures.test.ts     | 1163 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2755 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2758 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 27 files changed, 6977 insertions(+), 429 deletions(-)
+ 27 files changed, 6983 insertions(+), 429 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -3176,10 +3176,10 @@ index 0000000..1d895d9
 +});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..057de93
+index 0000000..3d641f9
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,525 @@
+@@ -0,0 +1,528 @@
 +import {
 +    createAnimationRegistry,
 +    type AnimationRegistry,
@@ -3231,7 +3231,10 @@ index 0000000..057de93
 +    return state;
 +}
 +
-+function cleanupFlip(el: Element) {
++// Leaving cleanup must not reset scrim/bar opacity or
++// unhide the dest image: the element paints one more frame
++// before Vue removes it, flashing scrim + double image
++function cleanupFlip(el: Element, leaving = false) {
 +    const state = states.get(el);
 +    if (!state) {
 +        return;
@@ -3247,14 +3250,14 @@ index 0000000..057de93
 +        img.style.transform = "";
 +        img.style.clipPath = "";
 +        img.style.objectFit = "";
-+        img.style.visibility = "";
++        img.style.visibility = leaving ? "hidden" : "";
 +        img.style.translate = "";
 +        img.style.scale = "";
 +    }
-+    if (state.scrim) {
++    if (state.scrim && !leaving) {
 +        state.scrim.style.opacity = "";
 +    }
-+    if (state.bar) {
++    if (state.bar && !leaving) {
 +        state.bar.style.opacity = "";
 +        for (const child of state.bar.children) {
 +            (child as HTMLElement).style.opacity = "";
@@ -3498,7 +3501,7 @@ index 0000000..057de93
 +        if (finished) return;
 +        finished = true;
 +        state.done = undefined;
-+        cleanupFlip(el);
++        cleanupFlip(el, chrome.scrimTo === 0);
 +        done();
 +    };
 +    // Watchdog: flight always completes/cleans up, no stranded
@@ -3633,7 +3636,7 @@ index 0000000..057de93
 +    (el as HTMLElement).style.pointerEvents = "none";
 +    if (suppressNextLeave) {
 +        suppressNextLeave = false;
-+        cleanupFlip(el);
++        cleanupFlip(el, true);
 +        done();
 +        return;
 +    }
@@ -3659,7 +3662,7 @@ index 0000000..057de93
 +    if (!img || !box || !tile || !fit || !from) {
 +        // Source tile offscreen: jump cut, no fade (gesture
 +        // dismiss-to-void is the only void exit).
-+        cleanupFlip(el);
++        cleanupFlip(el, true);
 +        done();
 +        return;
 +    }
@@ -5437,10 +5440,10 @@ index 0000000..304bb0d
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..a5156ee
+index 0000000..9f8b27a
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2755 @@
+@@ -0,0 +1,2758 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6734,9 +6737,12 @@ index 0000000..a5156ee
 +                    return;
 +                }
 +                dismissCommitting = false;
-+                restoreTile();
 +                setDismissActive(false);
 +                opts.onDismissCommit?.();
++                // Tile unhide after viewer removal paints:
++                // unhiding same frame double-paints tile +
++                // flying image at the end position (flash)
++                requestAnimationFrame(() => restoreTile());
 +            },
 +            clipSpringCurves(endClip, DISMISS_SIZE),
 +        );

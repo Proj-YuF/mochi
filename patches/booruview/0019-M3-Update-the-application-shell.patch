@@ -1,4 +1,4 @@
-From e016a5172cebd6c67f26a9240319a7f0a76c89d7 Mon Sep 17 00:00:00 2001
+From 130005525640dd6f31a0263d30bc34fd2469e11a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -14,18 +14,18 @@ Assisted-By: Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
  client/src/App.vue                          | 130 +++++++++++---------
- client/src/components/FallbackImage.vue     |  23 +++-
+ client/src/components/FallbackImage.vue     |  28 ++++-
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
  client/src/components/PostContainer.vue     | 129 ++++++++++++++++++-
- client/src/components/PostContent.vue       |  58 ++++++++-
+ client/src/components/PostContent.vue       |  73 ++++++++++-
  client/src/router.ts                        |   7 +-
  client/src/searchable-route.ts              |   1 +
  client/src/store.ts                         |   4 +-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 13 files changed, 351 insertions(+), 140 deletions(-)
+ 13 files changed, 370 insertions(+), 141 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -254,10 +254,10 @@ index 4bd2dcf..1f59bd8 100644
          outline: none;
      }
 diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
-index 6da7389..7695c44 100644
+index 6da7389..528266e 100644
 --- a/client/src/components/FallbackImage.vue
 +++ b/client/src/components/FallbackImage.vue
-@@ -1,9 +1,10 @@
+@@ -1,9 +1,15 @@
  <script setup lang="ts">
 -import { computed, useTemplateRef } from "vue";
 +import { computed, onMounted, ref, useTemplateRef } from "vue";
@@ -266,28 +266,33 @@ index 6da7389..7695c44 100644
  
  const img = useTemplateRef("img");
 +const loaded = ref(false);
++const emit = defineEmits<{ load: [] }>();
++function onLoad() {
++    loaded.value = true;
++    emit("load");
++}
  const props = defineProps<{
      media: { url: string; width: number; height: number }[];
  }>();
-@@ -28,6 +29,12 @@ function onError() {
+@@ -28,6 +34,12 @@ function onError() {
      if (current.value) store.missingUrls.add(current.value.url);
  }
  
 +onMounted(() => {
 +    if (img.value?.complete && img.value.naturalWidth) {
-+        loaded.value = true;
++        onLoad();
 +    }
 +});
 +
  defineExpose({ img });
  </script>
  
-@@ -37,6 +44,20 @@ defineExpose({ img });
+@@ -37,6 +49,20 @@ defineExpose({ img });
          :src="current?.url ?? ''"
          :width="current?.width"
          :height="current?.height"
 +        :class="{ loaded }"
-+        @load="loaded = true"
++        @load="onLoad"
          @error="onError"
      />
  </template>
@@ -603,13 +608,14 @@ index dc28d18..87d56dd 100644
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..c8fe1df 100644
+index 017ee31..a172589 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -39,6 +39,10 @@ const media = computed(() => [
+@@ -39,6 +39,11 @@ const media = computed(() => [
  ]);
  
  const showImage = ref(false);
++const imageLoaded = ref(false);
 +// Global shimmer phase: negative delay from the shared clock
 +// modulo the 1.2s cycle, so every tile sweeps in sync even
 +// when its image arrives on a different frame
@@ -617,7 +623,7 @@ index 017ee31..c8fe1df 100644
  const containerRef = useTemplateRef("container");
  
  let downAt: { x: number; y: number; t: number } | null = null;
-@@ -78,7 +82,21 @@ function openPost() {
+@@ -78,7 +83,21 @@ function openPost() {
                }
              : null;
      // Opening a post supersedes any dismiss flight in progress
@@ -640,9 +646,19 @@ index 017ee31..c8fe1df 100644
      store.fullscreenPostIndex = index;
  }
  
-@@ -122,7 +140,11 @@ onUnmounted(() => {
+@@ -108,6 +127,7 @@ watch(
+         }
+ 
+         showImage.value = false;
++        imageLoaded.value = false;
+         scrollObserver.observe(containerRef.value!);
+     },
+ );
+@@ -121,14 +141,24 @@ onUnmounted(() => {
+     <button
          type="button"
          class="post"
++        :class="{ loaded: imageLoaded }"
          :aria-label="`Open post ${post.id}`"
 -        :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
 +        :style="{
@@ -653,7 +669,19 @@ index 017ee31..c8fe1df 100644
          @click="openPost"
          @pointerdown="onPointerDown"
          @pointerup="onPointerUp"
-@@ -159,7 +181,26 @@ onUnmounted(() => {
+         ref="container"
+     >
+-        <FallbackImage v-if="showImage" class="content" :media="media" />
++        <FallbackImage
++            v-if="showImage"
++            class="content"
++            :media="media"
++            @load="imageLoaded = true"
++        />
+ 
+         <span class="icons" v-if="favorited || isGif">
+             <md-gb-icon
+@@ -159,7 +189,31 @@ onUnmounted(() => {
      width: 100%;
      padding: 0;
      border: 0;
@@ -678,10 +706,15 @@ index 017ee31..c8fe1df 100644
 +        background-attachment: fixed;
 +        animation: post-shimmer 1.2s linear infinite;
 +    }
++    &.loaded {
++        animation: none;
++        background-image: none;
++        background-color: transparent;
++    }
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -220,3 +261,14 @@ onUnmounted(() => {
+@@ -220,3 +274,14 @@ onUnmounted(() => {
      opacity: 0.6;
  }
  </style>
