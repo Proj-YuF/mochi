@@ -1,4 +1,4 @@
-From 88909d1918dc3aa7127c5f5d5eaf162d8ce140d5 Mon Sep 17 00:00:00 2001
+From 1a70a67d0b0cdcb28c5556f61882aaa674379c5b Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -24,19 +24,19 @@ Assisted-By: Meta
  .../fullscreen-view/ContentTab.test.ts        |  175 +-
  .../components/fullscreen-view/ContentTab.vue |  573 +++-
  .../fullscreen-view/FullscreenView.test.ts    |   81 +-
- .../fullscreen-view/FullscreenView.vue        |  496 ++-
+ .../fullscreen-view/FullscreenView.vue        |  503 +++-
  .../components/fullscreen-view/InfoTab.vue    |   47 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   57 +
  client/src/components/fullscreen-view/crop.ts |   64 +
  .../fullscreen-view/shared-element.test.ts    |  137 +
  .../fullscreen-view/shared-element.ts         |  505 ++++
- .../fullscreen-view/zoom-gestures.test.ts     | 1013 +++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1016 +++++++
  .../fullscreen-view/zoom-gestures.ts          | 2665 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 19 files changed, 5738 insertions(+), 378 deletions(-)
+ 19 files changed, 5748 insertions(+), 378 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -1326,7 +1326,7 @@ index 67b84cb..413c969 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..dec5174 100644
+index 3341518..7b36759 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,25 +1,30 @@
@@ -1735,26 +1735,33 @@ index 3341518..dec5174 100644
      wasClosedFromBackButton.value = true;
      close();
  }
-@@ -206,6 +384,18 @@ const downloadUrl = useDownloadURL(() => post.value);
+@@ -206,6 +384,25 @@ const downloadUrl = useDownloadURL(() => post.value);
  
  onMounted(() => {
      document.addEventListener("keydown", onKeyDown, { capture: true });
 +    if (motionFlags.viewer && tabRef.value) {
-+        backgroundArena = createGestureArena(tabRef.value, [
-+            {
-+                name: "background-tap",
-+                winsOnUp: (ae) =>
-+                    ae.firstPointerType === "mouse" &&
-+                    Math.hypot(ae.translation.x, ae.translation.y) < 12 &&
-+                    ae.event.target === tabRef.value,
-+                onEnd: () => close(),
-+            },
-+        ]);
++        // Never capture: the content tab arena inside owns the
++        // pointer; capturing here would steal it and cancel
++        // pager/dismiss. Wins-on-up needs no capture.
++        backgroundArena = createGestureArena(
++            tabRef.value,
++            [
++                {
++                    name: "background-tap",
++                    winsOnUp: (ae) =>
++                        ae.firstPointerType === "mouse" &&
++                        Math.hypot(ae.translation.x, ae.translation.y) < 12 &&
++                        ae.event.target === tabRef.value,
++                    onEnd: () => close(),
++                },
++            ],
++            { captureOnBegin: true },
++        );
 +    }
  
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
-@@ -223,6 +413,8 @@ onMounted(() => {
+@@ -223,6 +420,8 @@ onMounted(() => {
  
  onUnmounted(() => {
      document.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -1763,7 +1770,7 @@ index 3341518..dec5174 100644
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
  
-@@ -235,24 +427,38 @@ onUnmounted(() => {
+@@ -235,24 +434,38 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1809,7 +1816,7 @@ index 3341518..dec5174 100644
                  </KeepAlive>
              </div>
  
-@@ -262,22 +468,32 @@ onUnmounted(() => {
+@@ -262,22 +475,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1844,7 +1851,7 @@ index 3341518..dec5174 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +501,30 @@ onUnmounted(() => {
+@@ -285,14 +508,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1879,7 +1886,7 @@ index 3341518..dec5174 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +532,44 @@ onUnmounted(() => {
+@@ -300,29 +539,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1927,7 +1934,7 @@ index 3341518..dec5174 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +580,7 @@ onUnmounted(() => {
+@@ -333,6 +587,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1935,7 +1942,7 @@ index 3341518..dec5174 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +597,7 @@ onUnmounted(() => {
+@@ -349,6 +604,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1943,7 +1950,7 @@ index 3341518..dec5174 100644
  }
  
  .tab {
-@@ -364,51 +613,49 @@ onUnmounted(() => {
+@@ -364,51 +620,49 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2026,7 +2033,7 @@ index 3341518..dec5174 100644
  }
  
  @keyframes fav-thump {
-@@ -424,20 +671,17 @@ onUnmounted(() => {
+@@ -424,20 +678,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -3071,10 +3078,10 @@ index 0000000..df9a38b
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..4dd6eb2
+index 0000000..e64d5f8
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1013 @@
+@@ -0,0 +1,1016 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
@@ -3322,16 +3329,19 @@ index 0000000..4dd6eb2
 +
 +    it("a diagonal fling bounces each axis at its own edge contact without teleporting the other axis", async () => {
 +        await doubleTap(200, 400);
-+        fire("pointerdown", 1, 200, 400);
-+        for (const [x, y] of [
++        // Synthetic timestamps: real sleeps stretch under load
++        // and dilute the fling velocity this test is about.
++        const t0 = performance.now();
++        fire("pointerdown", 1, 200, 400, "touch", t0);
++        const moves: [number, number][] = [
 +            [232, 404],
 +            [264, 408],
 +            [296, 412],
 +            [328, 416],
-+        ]) {
-+            fire("pointermove", 1, x, y);
-+            await sleep(16);
-+        }
++        ];
++        moves.forEach(([x, y], i) => {
++            fire("pointermove", 1, x, y, "touch", t0 + 16 * (i + 1));
++        });
 +        // Sample the rendered transform every frame of the coast.
 +        // The x axis reaches its edge long before y; the frame
 +        // right after x first reaches the edge must still show y
@@ -3345,11 +3355,11 @@ index 0000000..4dd6eb2
 +            }
 +        };
 +        requestAnimationFrame(sample);
-+        fire("pointerup", 1, 328, 416);
-+        await until(() => parseFrame(img.style.transform).x >= -0.5, 4000);
++        fire("pointerup", 1, 328, 416, "touch", t0 + 64);
++        await until(() => parseFrame(img.style.transform).x >= -0.5, 10000);
 +        await until(
 +            () => Math.abs(parseFrame(img.style.transform).y + 300) < 0.1,
-+            4000,
++            10000,
 +        );
 +        await sleep(200);
 +        sampling = false;
@@ -3359,7 +3369,7 @@ index 0000000..4dd6eb2
 +        // Resting at the y edge (model y=-150 at scale 2 renders
 +        // translate y = 150 - 150 - 150*2 = -300).
 +        expect(parseFrame(img.style.transform).y).toBeCloseTo(-300, 0);
-+    });
++    }, 30000);
 +
 +    it("one pointermove event with coalesced samples flings by the event's own timing, not a burst", async () => {
 +        await doubleTap(200, 400);

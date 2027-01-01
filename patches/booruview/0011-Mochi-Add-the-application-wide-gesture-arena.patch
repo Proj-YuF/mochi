@@ -1,4 +1,4 @@
-From aadb8b1ae5a340245284ad14e374adeadbc3e2d7 Mon Sep 17 00:00:00 2001
+From 1079ad42569afd441afeb4b577ddf38372543e6a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -22,10 +22,10 @@ Assisted-By: Meta
 ---
  client/src/animation-registry.test.ts |  77 ++++
  client/src/animation-registry.ts      | 130 +++++++
- client/src/gesture-arena.test.ts      | 261 ++++++++++++++
- client/src/gesture-arena.ts           | 485 ++++++++++++++++++++++++++
+ client/src/gesture-arena.test.ts      | 282 +++++++++++++++
+ client/src/gesture-arena.ts           | 496 ++++++++++++++++++++++++++
  client/src/motion-flags.ts            |  29 ++
- 5 files changed, 982 insertions(+)
+ 5 files changed, 1014 insertions(+)
  create mode 100644 client/src/animation-registry.test.ts
  create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
@@ -253,10 +253,10 @@ index 0000000..717d35f
 +}
 diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
 new file mode 100644
-index 0000000..20780fc
+index 0000000..3fdab09
 --- /dev/null
 +++ b/client/src/gesture-arena.test.ts
-@@ -0,0 +1,261 @@
+@@ -0,0 +1,282 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { createGestureArena, type GestureRecognizer } from "./gesture-arena";
 +
@@ -377,6 +377,27 @@ index 0000000..20780fc
 +        fire(el, "lostpointercapture", 1, 0, 0);
 +        expect(tap.onCancel).not.toHaveBeenCalled();
 +        expect(captured.has(1)).toBe(false);
++    });
++
++    it("child lost capture is a transfer, not a cancel", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => Math.abs(e.translation.x) > 10),
++        });
++        const { el } = setup([pan]);
++        const child = document.createElement("div");
++        el.append(child);
++
++        // Implicit touch capture sits on the child; the arena
++        // stealing it to the surface fires lostpointercapture on
++        // the child, bubbling through the arena. The gesture
++        // must survive it.
++        fire(child, "pointerdown", 1, 0, 0);
++        fire(child, "lostpointercapture", 1, 0, 0);
++        fire(child, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).toHaveBeenCalledOnce();
++        expect(pan.onCancel).not.toHaveBeenCalled();
++        fire(child, "pointerup", 1, 30, 0);
++        expect(pan.onEnd).toHaveBeenCalledOnce();
 +    });
 +
 +    it("capture is released on up", () => {
@@ -520,10 +541,10 @@ index 0000000..20780fc
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..1e24a8a
+index 0000000..8c5f410
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,485 @@
+@@ -0,0 +1,496 @@
 +// Application-wide gesture arena, modelled on Astryx's GestureHost:
 +// a surface registers recognizers, the arena owns pointer tracking
 +// and capture, and recognizers compete for each gesture. The first
@@ -945,11 +966,22 @@ index 0000000..1e24a8a
 +        settleIdle();
 +    }
 +
++    // Touch pointers get implicit capture on their target; when
++    // this arena steals capture to its surface, the target's
++    // lostpointercapture bubbles here. That is a transfer, not
++    // a cancel: only losing capture from the surface itself
++    // (another arena stealing it, removal) settles as cancel.
++    function onLostPointerCapture(e: PointerEvent) {
++        if (e.target === el) {
++            onPointerUp(e);
++        }
++    }
++
 +    el.addEventListener("pointerdown", onPointerDown);
 +    el.addEventListener("pointermove", onPointerMove);
 +    el.addEventListener("pointerup", onPointerUp);
 +    el.addEventListener("pointercancel", onPointerUp);
-+    el.addEventListener("lostpointercapture", onPointerUp);
++    el.addEventListener("lostpointercapture", onLostPointerCapture);
 +
 +    function cancelBegun() {
 +        const now = performance.now();
@@ -973,7 +1005,7 @@ index 0000000..1e24a8a
 +            el.removeEventListener("pointermove", onPointerMove);
 +            el.removeEventListener("pointerup", onPointerUp);
 +            el.removeEventListener("pointercancel", onPointerUp);
-+            el.removeEventListener("lostpointercapture", onPointerUp);
++            el.removeEventListener("lostpointercapture", onLostPointerCapture);
 +            for (const id of pointers.keys()) {
 +                releaseCapture(id);
 +            }
