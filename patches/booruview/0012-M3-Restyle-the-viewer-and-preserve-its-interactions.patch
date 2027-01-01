@@ -1,50 +1,58 @@
-From 79c18eea6a891b8d5fc8da0c0c472dd8c41d4c4b Mon Sep 17 00:00:00 2001
+From e92299ecef06dca59c4de9a80094ecb659a952ef Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:29:54 -0500
+Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
 
 One viewer state (model, cover-crop clip, page offset,
 chrome opacity) and one render function writing
 transform/opacity/clip-path; settles run through the
 animation registry, so no WAAPI fill, CSS transition, or
-Vue transition writes beside it. Neighbor identity
-freezes for the pager gesture and settle and commits
-when the post swap lands; image source swaps defer
-until motion ends. Dismiss and shared-element travel
-interpolate the cover crop continuously between the
-grid tile and the fitted image, both directions and
-while drag-scrubbed, landing exactly on the tile.
+Vue transition writes beside it. Pager slots are keyed
+by post at absolute offsets, identity commits early in
+the settle, and the settle runs on the compositor.
+Dismiss and shared-element travel interpolate the cover
+crop continuously between the grid tile and the fitted
+image, both directions and while drag-scrubbed, landing
+exactly on the tile. Closing with the tile offscreen
+fades out on the dismiss flight's duration and easing.
+Tap toggles chrome interruptibly with velocity
+continuity, and the info tab returns to a pulsing
+skeleton on post change instead of showing stale tags.
 
 Assisted-By: Meta
 ---
  client/src/App.vue                            |   13 +
  client/src/assets/_md-icon-button.scss        |    5 +-
  client/src/assets/_md-toolbar.scss            |    4 +-
+ client/src/assets/_skeleton.scss              |   41 +
  client/src/components/PostContent.test.ts     |    5 +-
  client/src/components/PostContent.vue         |  103 +-
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    2 +-
- .../fullscreen-view/ContentTab.test.ts        |  179 +-
- .../components/fullscreen-view/ContentTab.vue |  682 +++-
+ .../fullscreen-view/ContentTab.test.ts        |  185 +-
+ .../components/fullscreen-view/ContentTab.vue |  636 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
- .../fullscreen-view/FullscreenView.vue        |  640 +++-
- .../fullscreen-view/InfoTab.test.ts           |    8 +
- .../components/fullscreen-view/InfoTab.vue    |  107 +-
+ .../fullscreen-view/FullscreenView.vue        |  638 +++-
+ .../fullscreen-view/InfoTab.test.ts           |   29 +
+ .../components/fullscreen-view/InfoTab.vue    |  132 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
  .../fullscreen-view/shared-element.test.ts    |  149 +
- .../fullscreen-view/shared-element.ts         |  528 ++++
+ .../fullscreen-view/shared-element.ts         |  558 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  462 +++
  .../fullscreen-view/zoom-gestures.test.ts     | 1163 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2758 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2906 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
+ client/src/skeleton-wave.test.ts              |   27 +
+ client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 27 files changed, 6984 insertions(+), 429 deletions(-)
+ 30 files changed, 7251 insertions(+), 432 deletions(-)
+ create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -54,6 +62,8 @@ Assisted-By: Meta
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.test.ts
  create mode 100644 client/src/components/fullscreen-view/zoom-gestures.ts
  create mode 100644 client/src/opening-sample.ts
+ create mode 100644 client/src/skeleton-wave.test.ts
+ create mode 100644 client/src/skeleton-wave.ts
  create mode 100644 client/src/view-transition.ts
 
 diff --git a/client/src/App.vue b/client/src/App.vue
@@ -111,6 +121,53 @@ index 5bda697..516fe3f 100644
      user-select: none;
  
      > :focus-within {
+diff --git a/client/src/assets/_skeleton.scss b/client/src/assets/_skeleton.scss
+new file mode 100644
+index 0000000..37b05db
+--- /dev/null
++++ b/client/src/assets/_skeleton.scss
+@@ -0,0 +1,41 @@
++// Skeleton placeholders: surface base, on-surface pulse layer.
++// Tailwind animate-pulse timing at 2x speed (1s cycle). The
++// per-tile wave stagger arrives as --skeleton-delay (see
++// skeleton-wave.ts); opacity is the only animated property.
++.skeleton-surface {
++    position: relative;
++    background-color: var(--md-sys-color-surface);
++
++    &::after {
++        content: "";
++        position: absolute;
++        inset: 0;
++        background-color: color-mix(
++            in oklab,
++            var(--md-sys-color-on-surface) 15%,
++            transparent
++        );
++        pointer-events: none;
++
++        @media (prefers-reduced-motion: no-preference) {
++            animation: skeleton-pulse 1s cubic-bezier(0.4, 0, 0.6, 1) infinite;
++            animation-delay: var(--skeleton-delay, 0ms);
++        }
++
++        @media (forced-colors: active) {
++            forced-color-adjust: none;
++            background-color: GrayText;
++            animation: none;
++        }
++    }
++}
++
++@keyframes skeleton-pulse {
++    0%,
++    100% {
++        opacity: 1;
++    }
++    50% {
++        opacity: 0.5;
++    }
++}
 diff --git a/client/src/components/PostContent.test.ts b/client/src/components/PostContent.test.ts
 index 83d6406..5c18304 100644
 --- a/client/src/components/PostContent.test.ts
@@ -470,7 +527,7 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..19e56f1 100644
+index d98a10a..e69b113 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
 @@ -1,21 +1,10 @@
@@ -626,7 +683,7 @@ index d98a10a..19e56f1 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
-@@ -206,4 +212,77 @@ describe("ContentTab", () => {
+@@ -206,4 +212,83 @@ describe("ContentTab", () => {
              "https://example.com/anim.gif",
          );
      });
@@ -661,54 +718,60 @@ index d98a10a..19e56f1 100644
 +        expect(w.emitted("dismiss")).toBeUndefined();
 +    });
 +
-+    it("freezes neighbor identity during a pager gesture and settle", async () => {
-+        const w = mountContentTab(makePost(2), {
-+            prevPost: makePost(1, "https://example.com/prev.jpg", {
-+                lowres_url_optimized: "https://example.com/prev.webp",
++    it("keys slides by post id across identity commit", async () => {
++        const posts = [1, 2, 3, 4].map((id) =>
++            makePost(id, `https://example.com/${id}.jpg`, {
++                lowres_url_optimized: `https://example.com/${id}.webp`,
 +            }),
-+            nextPost: makePost(3, "https://example.com/next.jpg", {
-+                lowres_url_optimized: "https://example.com/next.webp",
-+            }),
++        );
++        const w = mountContentTab(posts[1], {
++            prevPost: posts[0],
++            nextPost: posts[2],
++            windowPosts: [
++                null,
++                null,
++                posts[0],
++                posts[1],
++                posts[2],
++                posts[3],
++                null,
++            ],
 +            canPrev: true,
 +            canNext: true,
 +        });
 +        await w.vm.$nextTick();
-+        const img = w.find("img.fullscreen-content").element;
-+        const fire = (type: string, x: number) =>
-+            img.dispatchEvent(
-+                new PointerEvent(type, {
-+                    pointerId: 1,
-+                    pointerType: "touch",
-+                    clientX: x,
-+                    clientY: 400,
-+                    bubbles: true,
-+                }),
-+            );
-+        fire("pointerdown", 300);
-+        fire("pointermove", 270);
-+        // Neighbors change under the gesture: the slides must not.
++        const slide3 = w.find('[data-post-id="3"]').element;
++        expect(slide3.classList.contains("pager-slide-next")).toBe(true);
++
++        // Identity commits early: post 3 becomes current and its
++        // DOM node moves with it, no source rotation
 +        await w.setProps({
-+            nextPost: makePost(9, "https://example.com/other.jpg", {
-+                lowres_url_optimized: "https://example.com/other.webp",
-+            }),
++            post: posts[2],
++            prevPost: posts[1],
++            nextPost: posts[3],
++            windowPosts: [
++                null,
++                posts[0],
++                posts[1],
++                posts[2],
++                posts[3],
++                null,
++                null,
++            ],
 +        });
-+        expect(w.find(".pager-slide-next img").attributes("src")).toContain(
-+            "next.webp",
-+        );
-+        fire("pointerup", 270);
-+        // Settle finishes, freeze releases, identity commits.
-+        await new Promise((r) => setTimeout(r, 900));
 +        await w.vm.$nextTick();
-+        expect(w.find(".pager-slide-next img").attributes("src")).toContain(
-+            "other.webp",
++        const slide3After = w.find('[data-post-id="3"]').element;
++        expect(slide3After).toBe(slide3);
++        expect(slide3After.classList.contains("pager-slide-current")).toBe(
++            true,
 +        );
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..7da8614 100644
+index abd188a..88ad9fa 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,59 @@
+@@ -1,24 +1,66 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -741,12 +804,20 @@ index abd188a..7da8614 100644
 +} from "./shared-element";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
  
-+const gestureHost = inject(gestureHostKey)!;
- const imgRef = useTemplateRef("imgRef");
+-const imgRef = useTemplateRef("imgRef");
 -const leftNavBtn = useTemplateRef("leftNavBtn");
 -const rightNavBtn = useTemplateRef("rightNavBtn");
 -const { post } = defineProps<{ post: Post }>();
-+const videoWrapRef = useTemplateRef("videoWrapRef");
++const gestureHost = inject(gestureHostKey)!;
++// Function ref: the current slide lives inside the slot v-for
++const imgRef = ref<{ img: HTMLImageElement | null } | null>(null);
++function setImgRef(el: unknown) {
++    imgRef.value = el as { img: HTMLImageElement | null } | null;
++}
++const videoWrapRef = ref<HTMLElement | null>(null);
++function setVideoWrapRef(el: unknown) {
++    videoWrapRef.value = el as HTMLElement | null;
++}
 +const trackRef = useTemplateRef("trackRef");
 +const {
 +    post,
@@ -779,7 +850,7 @@ index abd188a..7da8614 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +65,136 @@ const media = computed(() => [
+@@ -30,6 +72,125 @@ const media = computed(() => [
      },
  ]);
  
@@ -810,34 +881,34 @@ index abd188a..7da8614 100644
 +}
 +const prevNeighbor = neighborData(() => prevPost);
 +const nextNeighbor = neighborData(() => nextPost);
-+// Recycling window slots +-2/+-3: decoded ahead offscreen so
-+// rapid swipes never wait for the 3-slide pool to rotate.
-+const slotM3 = neighborData(() => windowPosts[0] ?? null);
-+const slotM2 = neighborData(() => windowPosts[1] ?? null);
-+const slotP2 = neighborData(() => windowPosts[5] ?? null);
-+const slotP3 = neighborData(() => windowPosts[6] ?? null);
-+const extraSlots = computed(() => [
-+    { offset: -3, data: slotM3.value },
-+    { offset: -2, data: slotM2.value },
-+    { offset: 2, data: slotP2.value },
-+    { offset: 3, data: slotP3.value },
-+]);
-+
-+// Neighbor identity freezes for the whole pager gesture/settle
-+// and commits only when the post swap lands (or the settle
-+// springs back): a commit re-rendering the slides mid-settle is
-+// the duplicated/cropped neighbor in John's video. Source swaps
-+// defer with it (holdSource below).
-+const frozenNeighbors = ref<{
-+    prev: ReturnType<typeof neighborData>["value"];
-+    next: ReturnType<typeof neighborData>["value"];
-+} | null>(null);
-+const displayedPrev = computed(() =>
-+    frozenNeighbors.value ? frozenNeighbors.value.prev : prevNeighbor.value,
++// Astryx-faithful slots: one window of slides keyed by post id
++// at absolute offsets -3..+3. Identity commits early (two
++// frames into the settle); Vue moves each post's DOM node to
++// its new offset instead of rotating sources through fixed
++// slots, so no visible slide ever changes identity.
++const slotOffsets = [-3, -2, -1, 0, 1, 2, 3];
++const slotData = slotOffsets.map((offset, i) =>
++    neighborData(
++        () =>
++            windowPosts[i] ??
++            (offset === -1
++                ? prevPost
++                : offset === 1
++                  ? nextPost
++                  : offset === 0
++                    ? post
++                    : null),
++    ),
 +);
-+const displayedNext = computed(() =>
-+    frozenNeighbors.value ? frozenNeighbors.value.next : nextNeighbor.value,
++const slots = computed(() =>
++    slotOffsets.map((offset, i) => ({
++        offset,
++        data: slotData[i].value,
++        key: slotData[i].value?.post.id ?? `empty${offset}`,
++    })),
 +);
++const displayedPrev = prevNeighbor;
++const displayedNext = nextNeighbor;
 +const activeKinds = new Set<string>();
 +const motionActive = ref(false);
 +function onMotionActivity(kind: "page" | "dismiss", active: boolean) {
@@ -847,15 +918,6 @@ index abd188a..7da8614 100644
 +        activeKinds.delete(kind);
 +    }
 +    motionActive.value = activeKinds.size > 0;
-+    if (kind === "page" && active && !frozenNeighbors.value) {
-+        frozenNeighbors.value = {
-+            prev: prevNeighbor.value,
-+            next: nextNeighbor.value,
-+        };
-+    }
-+    if (kind === "page" && !active && !commitPending) {
-+        frozenNeighbors.value = null;
-+    }
 +}
 +
 +// A gesture commit settles the track onto the neighbor slide,
@@ -871,8 +933,6 @@ index abd188a..7da8614 100644
 +        zoomGestures?.reset(commitPending ? commitDir : 0, interruptedDismiss);
 +        if (commitPending) {
 +            commitPending = false;
-+            // Identity commits in the same frame the track reset
-+            frozenNeighbors.value = null;
 +            return;
 +        }
 +        if (interruptedDismiss) {
@@ -916,7 +976,7 @@ index abd188a..7da8614 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,46 +202,190 @@ const previewUrls = computed(() => {
+@@ -37,46 +198,186 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -1046,7 +1106,8 @@ index abd188a..7da8614 100644
 +                        viewer?.querySelector<HTMLElement>(".screen-cover") ??
 +                        null,
 +                    bar:
-+                        viewer?.querySelector<HTMLElement>(".viewer-chrome") ?? null,
++                        viewer?.querySelector<HTMLElement>(".viewer-chrome") ??
++                        null,
 +                };
 +            },
 +        });
@@ -1078,9 +1139,7 @@ index abd188a..7da8614 100644
 +              }
 +            : null,
 +    );
-+    const viewer = contentTab.value?.closest<HTMLElement>(
-+        ".fullscreen-viewer",
-+    );
++    const viewer = contentTab.value?.closest<HTMLElement>(".fullscreen-viewer");
 +    if (viewer) {
 +        viewer.style.pointerEvents = "";
 +        viewer.classList.remove("viewer-dismissing");
@@ -1098,9 +1157,7 @@ index abd188a..7da8614 100644
      }
  }
 +onMounted(() => window.addEventListener("mochi-open-post", onOpenPost));
-+onUnmounted(() =>
-+    window.removeEventListener("mochi-open-post", onOpenPost),
-+);
++onUnmounted(() => window.removeEventListener("mochi-open-post", onOpenPost));
  
 -// Allows stationary clicks to "pass-through" the image and hit the nav buttons
 -const onImageStationaryClick = useStationaryClick((e: MouseEvent) => {
@@ -1118,12 +1175,11 @@ index abd188a..7da8614 100644
 +        // Opening another post during a dismiss flight
 +        // supersedes it; restore input for the new post
 +        zoomGestures?.cancelDismissFlight();
-+        const viewer = contentTab.value?.closest<HTMLElement>(
-+            ".fullscreen-viewer",
-+        );
++        const viewer =
++            contentTab.value?.closest<HTMLElement>(".fullscreen-viewer");
 +        if (viewer) {
 +            viewer.style.pointerEvents = "";
-+        viewer.classList.remove("viewer-dismissing");
++            viewer.classList.remove("viewer-dismissing");
          }
 -        const r = el.getBoundingClientRect();
 -        if (x >= r.left && x <= r.right && y >= r.top && y <= r.bottom) {
@@ -1140,7 +1196,7 @@ index abd188a..7da8614 100644
  
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
-@@ -85,62 +394,137 @@ onMounted(() => {
+@@ -85,62 +386,103 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1206,121 +1262,87 @@ index abd188a..7da8614 100644
 +
 +        <div ref="trackRef" class="pager-track">
 +            <div
-+                v-for="slot in extraSlots"
-+                :key="slot.offset"
-+                class="pager-slide pager-slide-extra"
++                v-for="slot in slots"
++                :key="slot.key"
++                class="pager-slide"
++                :class="{
++                    'pager-slide-current': slot.offset === 0,
++                    'pager-slide-prev': slot.offset === -1,
++                    'pager-slide-next': slot.offset === 1,
++                    'pager-slide-empty': !slot.data,
++                }"
++                :data-post-id="slot.data?.post.id"
 +                :style="{
 +                    transform: `translateX(calc(${slot.offset * 100}% + ${slot.offset * 40}px))`,
 +                }"
-+                aria-hidden="true"
-+                inert
++                :aria-hidden="slot.offset !== 0"
++                :inert="slot.offset !== 0"
 +            >
-+                <img
-+                    v-if="slot.data?.isVideo && slot.data.poster"
-+                    class="pager-neighbor-media"
-+                    :src="slot.data.poster"
-+                    alt=""
-+                    decoding="async"
-+                />
-+                <ProgressiveImage
-+                    v-else-if="slot.data && !slot.data.isVideo"
-+                    class="pager-neighbor-media"
-+                    :media="slot.data.media"
-+                    :previewUrls="slot.data.previewUrls"
-+                    alt=""
-+                />
-+            </div>
-+            <div
-+                class="pager-slide pager-slide-prev"
-+                :class="{ 'pager-slide-empty': !displayedPrev }"
-+                aria-hidden="true"
-+                inert
-+            >
-+                <div
-+                    v-if="!displayedPrev && canPrev"
-+                    class="pager-loading"
-+                    aria-hidden="true"
-+                ></div>
-+                <img
-+                    v-else-if="displayedPrev?.isVideo && displayedPrev.poster"
-+                    class="pager-neighbor-media"
-+                    :src="displayedPrev.poster"
-+                    alt=""
-+                />
-+                <ProgressiveImage
-+                    v-else-if="displayedPrev && !displayedPrev.isVideo"
-+                    class="pager-neighbor-media"
-+                    :media="displayedPrev.media"
-+                    :previewUrls="displayedPrev.previewUrls"
-+                    :hold-source="!!frozenNeighbors"
-+                    alt=""
-+                />
-+            </div>
-+
-+            <div class="pager-slide pager-slide-current">
-+                <div
-+                    v-if="isVideo"
-+                    ref="videoWrapRef"
-+                    class="fullscreen-video-box"
-+                >
-+                    <FallbackVideo
-+                        class="fullscreen-content"
-+                        :media="media"
-+                        :posterUrls="[post.lowres_url_optimized]"
-+                        :autoplay="store.settings.autoplayVideo"
-+                        :muted="store.settings.muteVideo"
-+                        :key="`video-${post.id}`"
-+                        controls
-+                        loop
++                <template v-if="slot.offset === 0">
++                    <div
++                        v-if="isVideo"
++                        :ref="setVideoWrapRef"
++                        class="fullscreen-video-box"
++                    >
++                        <FallbackVideo
++                            class="fullscreen-content"
++                            :media="media"
++                            :posterUrls="[post.lowres_url_optimized]"
++                            :autoplay="store.settings.autoplayVideo"
++                            :muted="store.settings.muteVideo"
++                            :key="`video-${post.id}`"
++                            controls
++                            loop
++                        />
++                    </div>
++                    <div v-else class="fullscreen-image-box">
++                        <ProgressiveImage
++                            :ref="setImgRef"
++                            class="fullscreen-content"
++                            :media="media"
++                            :previewUrls="previewUrls"
++                            :openingSample="
++                                openingSample?.id === post.id
++                                    ? openingSample.url
++                                    : undefined
++                            "
++                            :holdSample="
++                                openingSample?.id === post.id &&
++                                openingSample.held
++                            "
++                            :hold-source="motionActive"
++                            :width="content.width"
++                            :height="content.height"
++                            :alt="imageAlt"
++                        />
++                    </div>
++                </template>
++                <template v-else>
++                    <div
++                        v-if="
++                            !slot.data &&
++                            ((slot.offset === -1 && canPrev) ||
++                                (slot.offset === 1 && canNext))
++                        "
++                        class="pager-loading"
++                        aria-hidden="true"
++                    ></div>
++                    <img
++                        v-else-if="slot.data?.isVideo && slot.data.poster"
++                        class="pager-neighbor-media"
++                        :src="slot.data.poster"
++                        alt=""
++                        decoding="async"
 +                    />
-+                </div>
-+                <div v-else class="fullscreen-image-box">
 +                    <ProgressiveImage
-+                        ref="imgRef"
-+                        class="fullscreen-content"
-+                        :media="media"
-+                        :previewUrls="previewUrls"
-+                        :openingSample="
-+                            openingSample?.id === post.id
-+                                ? openingSample.url
-+                                : undefined
-+                        "
-+                        :holdSample="
-+                            openingSample?.id === post.id && openingSample.held
-+                        "
++                        v-else-if="slot.data && !slot.data.isVideo"
++                        class="pager-neighbor-media"
++                        :media="slot.data.media"
++                        :previewUrls="slot.data.previewUrls"
 +                        :hold-source="motionActive"
-+                        :width="content.width"
-+                        :height="content.height"
-+                        :alt="imageAlt"
++                        alt=""
 +                    />
-+                </div>
-+            </div>
-+
-+            <div
-+                class="pager-slide pager-slide-next"
-+                :class="{ 'pager-slide-empty': !displayedNext }"
-+                aria-hidden="true"
-+                inert
-+            >
-+                <div
-+                    v-if="!displayedNext && canNext"
-+                    class="pager-loading"
-+                    aria-hidden="true"
-+                ></div>
-+                <img
-+                    v-else-if="displayedNext?.isVideo && displayedNext.poster"
-+                    class="pager-neighbor-media"
-+                    :src="displayedNext.poster"
-+                    alt=""
-+                />
-+                <ProgressiveImage
-+                    v-else-if="displayedNext && !displayedNext.isVideo"
-+                    class="pager-neighbor-media"
-+                    :media="displayedNext.media"
-+                    :previewUrls="displayedNext.previewUrls"
-+                    :hold-source="!!frozenNeighbors"
-+                    alt=""
-+                />
++                </template>
 +            </div>
          </div>
 -    </template>
@@ -1328,7 +1350,7 @@ index abd188a..7da8614 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +533,109 @@ onUnmounted(() => {
+@@ -149,33 +491,103 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1376,40 +1398,35 @@ index abd188a..7da8614 100644
      height: 100%;
 +    width: 100%;
 +    position: relative;
-+}
-+
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
 +/* 3-slide pager: neighbors sit one stride (stage width + 40px
 +   gap) either side; zoom-gestures translates the track. */
 +.content-tab,
 +.pager-track {
 +    touch-action: none;
- }
- 
--.hidden-nav-btn {
--    z-index: 1;
++}
++
 +.pager-track {
      position: absolute;
 -    top: 0;
 -    bottom: 0;
 +    inset: 0;
++    /* Permanent layer (Astryx): toggling will-change at offset 0
++       demotes/re-rasters seven full-screen slides per swipe. */
++    will-change: transform;
++}
++
++.pager-slide:not(.pager-slide-current) {
++    overflow: hidden;
  }
  
 -.hidden-nav-left-btn {
 -    /* left button takes up 33% of the screen */
 -    left: 0;
 -    right: 67%;
-+.pager-slide-prev,
-+.pager-slide-next,
-+.pager-slide-extra {
-+    overflow: hidden;
- }
- 
--.hidden-nav-right-btn {
--    /* right button takes up 67% of the screen. this allows users to click either
--       the right side of the viewport or the center
--    */
--    left: 33%;
--    right: 0;
 +.pager-loading {
 +    position: absolute;
 +    inset: 0;
@@ -1425,8 +1442,14 @@ index abd188a..7da8614 100644
 +        border-top-color: var(--md-sys-color-primary);
 +        animation: pager-spin 800ms linear infinite;
 +    }
-+}
-+
+ }
+ 
+-.hidden-nav-right-btn {
+-    /* right button takes up 67% of the screen. this allows users to click either
+-       the right side of the viewport or the center
+-    */
+-    left: 33%;
+-    right: 0;
 +@keyframes pager-spin {
 +    to {
 +        transform: rotate(360deg);
@@ -1436,14 +1459,7 @@ index abd188a..7da8614 100644
 +.pager-slide {
 +    position: absolute;
 +    inset: 0;
-+}
-+
-+.pager-slide-prev {
-+    transform: translateX(calc(-100% - 40px));
-+}
-+
-+.pager-slide-next {
-+    transform: translateX(calc(100% + 40px));
++    will-change: transform;
 +}
 +
 +.fullscreen-video-box {
@@ -1456,7 +1472,7 @@ index abd188a..7da8614 100644
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..92cc359 100644
+index 67b84cb..a01239d 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1513,7 +1529,7 @@ index 67b84cb..92cc359 100644
 +        const wrapper = mountView(0);
 +        expect(store.tagsForPost).not.toHaveBeenCalled();
 +        const back = wrapper.find('md-gb-icon-button[title="back"]');
-+        expect((back.element as unknown as { color: string }).color).toBe("tonal");
++        expect(back.attributes("color")).toBeUndefined();
 +        // Phone tap focus: focusin without :focus-visible.
 +        const btn = wrapper.find('button[title="view tags"]');
 +        btn.element.dispatchEvent(
@@ -1659,7 +1675,7 @@ index 67b84cb..92cc359 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..805cf55 100644
+index 3341518..1f7d116 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,29 +1,50 @@
@@ -2139,7 +2155,7 @@ index 3341518..805cf55 100644
      document.removeEventListener("keydown", onKeyDown, { capture: true });
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
-@@ -235,49 +463,121 @@ onUnmounted(() => {
+@@ -235,49 +463,120 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -2202,7 +2218,6 @@ index 3341518..805cf55 100644
 +            >
 +                <md-gb-icon-button
 +                    class="chrome-btn chrome-back"
-+                    color="tonal"
 +                    type="button"
 +                    @click="close()"
 +                    title="back"
@@ -2270,7 +2285,7 @@ index 3341518..805cf55 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,46 +585,33 @@ onUnmounted(() => {
+@@ -285,46 +584,33 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -2337,7 +2352,7 @@ index 3341518..805cf55 100644
          </div>
      </div>
  </template>
-@@ -333,6 +620,7 @@ onUnmounted(() => {
+@@ -333,6 +619,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -2345,7 +2360,7 @@ index 3341518..805cf55 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +637,7 @@ onUnmounted(() => {
+@@ -349,6 +636,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -2353,7 +2368,7 @@ index 3341518..805cf55 100644
  }
  
  .tab {
-@@ -364,53 +653,102 @@ onUnmounted(() => {
+@@ -364,53 +652,101 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2437,10 +2452,9 @@ index 3341518..805cf55 100644
 +    /* Container colour on the tonal button itself (not a host
 +       background), so container, ripple and bounds coincide.
 +       Host keeps only the blur + circular clip. */
-+    /* 50% surface-container, on-surface-variant icon */
 +    --container-color: color-mix(
 +        in oklab,
-+        var(--md-sys-color-surface-container) 50%,
++        var(--md-sys-color-surface) 70%,
 +        transparent
 +    );
 +    --icon-color: var(--md-sys-color-on-surface-variant);
@@ -2486,7 +2500,7 @@ index 3341518..805cf55 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +762,4 @@ onUnmounted(() => {
+@@ -424,20 +760,4 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -2508,15 +2522,19 @@ index 3341518..805cf55 100644
 -}
  </style>
 diff --git a/client/src/components/fullscreen-view/InfoTab.test.ts b/client/src/components/fullscreen-view/InfoTab.test.ts
-index af1e073..c83603e 100644
+index af1e073..08663ad 100644
 --- a/client/src/components/fullscreen-view/InfoTab.test.ts
 +++ b/client/src/components/fullscreen-view/InfoTab.test.ts
-@@ -42,6 +42,14 @@ describe("InfoTab", () => {
+@@ -42,6 +42,18 @@ describe("InfoTab", () => {
          vi.useRealTimers();
      });
  
 +    it("skeleton mirrors tag sections and chip groups", () => {
-+        globalThis.fetch = vi.fn().mockResolvedValue(okJson({ results: [] })) as unknown as typeof globalThis.fetch;
++        globalThis.fetch = vi
++            .fn()
++            .mockResolvedValue(
++                okJson({ results: [] }),
++            ) as unknown as typeof globalThis.fetch;
 +        const w = mountInfoTab(makePost({ id: 1, tags: ["dog"] }));
 +        expect(w.findAll(".skeleton-heading")).toHaveLength(5);
 +        expect(w.findAll(".info-skeleton .tag-group")).toHaveLength(5);
@@ -2526,17 +2544,42 @@ index af1e073..c83603e 100644
      it("fetches tags once per post even when the request fails", async () => {
          // A 429 body has no results field, so loadTags throws and caches
          // nothing. The watcher must not refetch on its own afterwards.
+@@ -74,6 +86,23 @@ describe("InfoTab", () => {
+         expect(searchCache.cachedTags.get("dog")).toEqual(dog);
+     });
+ 
++    it("returns to skeleton on post change, never stale tags", async () => {
++        globalThis.fetch = vi
++            .fn()
++            .mockResolvedValue(
++                okJson({ results: [makeTag("dog")] }),
++            ) as unknown as typeof globalThis.fetch;
++
++        const w = mountInfoTab(makePost({ id: 1, tags: ["dog"] }));
++        await vi.advanceTimersByTimeAsync(TAG_FETCH_DEBOUNCE_MS);
++        expect(w.find(".info-skeleton").exists()).toBe(false);
++
++        await w.setProps({ post: makePost({ id: 2, tags: ["cat"] }) });
++        // Before the new fetch lands the skeleton is back
++        expect(w.find(".info-skeleton").exists()).toBe(true);
++        expect(w.find(".tag-list-stub").exists()).toBe(false);
++    });
++
+     it("refetches when the post changes", async () => {
+         const fetchMock = vi
+             .fn()
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index 59d32c5..750851d 100644
+index 59d32c5..15e78e9 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
-@@ -2,22 +2,40 @@
+@@ -2,55 +2,89 @@
  import { type CSSProperties, computed, ref, watch } from "vue";
  import { useDownloadURL } from "@/composable";
  import store from "@/store";
 -import IconDownload from "~icons/bi/download";
  import TagList from "../TagList.vue";
  import ViewSourceButton from "./ViewSourceButton.vue";
++import { skeletonDelay } from "@/skeleton-wave";
  
  const tags = ref<Tag[]>([]);
 -const { post } = defineProps<{ post: Post }>();
@@ -2552,28 +2595,47 @@ index 59d32c5..750851d 100644
 +// list replaces the skeleton with minimal layout shift.
 +// Mirror TagList exactly: section headings (h3, 1rem margins)
 +// then .tag-group rows of 32px corner-sm chips, 0.3rem gap.
-+const pulseDelay = `${-(performance.now() % 1200)}ms`;
 +const skeletonSections = [
 +    { heading: 52, chips: [96, 120] },
 +    { heading: 84, chips: [88, 132, 72] },
 +    { heading: 88, chips: [116] },
-+    { heading: 40, chips: [72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92, 108, 60, 124] },
++    {
++        heading: 40,
++        chips: [
++            72, 120, 56, 148, 88, 104, 64, 132, 80, 96, 56, 116, 144, 68, 92,
++            108, 60, 124,
++        ],
++    },
 +    { heading: 72, chips: [104, 80, 128] },
 +];
 +
++let loadToken = 0;
  watch(
-     () => post.tags,
+-    () => post.tags,
++    () => post.id,
      () => {
-+        loading.value = tags.value.length === 0;
++        // Post change: back to skeleton at once, never stale
++        // tags from the previous post while the new ones load
++        const token = ++loadToken;
++        tags.value = [];
++        loading.value = true;
          store
              .tagsForPost(post)
              .then((val) => {
++                if (token !== loadToken) {
++                    return;
++                }
                  tags.value = val;
 +                loading.value = false;
              })
              // loadTags logs the lookup failure
-             .catch(() => {});
-@@ -25,32 +43,30 @@ watch(
+-            .catch(() => {});
++            .catch(() => {
++                if (token === loadToken) {
++                    loading.value = false;
++                }
++            });
+     },
      { immediate: true },
  );
  
@@ -2620,7 +2682,7 @@ index 59d32c5..750851d 100644
  
  const styledTags = computed(() =>
      tags.value.map((t) => {
-@@ -63,9 +79,7 @@ const styledTags = computed(() =>
+@@ -63,9 +97,7 @@ const styledTags = computed(() =>
              ret.style = "checkmark";
          } else if (store.query.isExcluded(t.name)) {
              ret.style = "strikethrough";
@@ -2631,7 +2693,7 @@ index 59d32c5..750851d 100644
              ret.style = "blacklist";
          }
  
-@@ -77,14 +91,30 @@ const styledTags = computed(() =>
+@@ -77,14 +109,41 @@ const styledTags = computed(() =>
  <template>
      <div class="tag-list" :style="containerStyle">
          <div class="header-btns">
@@ -2650,13 +2712,24 @@ index 59d32c5..750851d 100644
 -        <TagList :jiggle="false" :tags="styledTags" />
 +        <div v-if="loading" class="info-skeleton" aria-hidden="true">
 +            <template v-for="(section, s) in skeletonSections" :key="s">
-+                <h3 class="skeleton-heading" :style="{ inlineSize: `${section.heading}px`, animationDelay: pulseDelay }"></h3>
++                <h3
++                    class="skeleton-heading skeleton-surface"
++                    :style="{
++                        inlineSize: `${section.heading}px`,
++                        '--skeleton-delay': skeletonDelay(s * 160),
++                    }"
++                ></h3>
 +                <div class="tag-group">
 +                    <div
 +                        v-for="(w, n) in section.chips"
 +                        :key="n"
-+                        class="skeleton-chip"
-+                        :style="{ inlineSize: `${w}px`, animationDelay: pulseDelay }"
++                        class="skeleton-chip skeleton-surface"
++                        :style="{
++                            inlineSize: `${w}px`,
++                            '--skeleton-delay': skeletonDelay(
++                                s * 160 + Math.floor(n / 3) * 37,
++                            ),
++                        }"
 +                    ></div>
 +                </div>
 +            </template>
@@ -2665,7 +2738,13 @@ index 59d32c5..750851d 100644
      </div>
  </template>
  
-@@ -97,6 +127,8 @@ const styledTags = computed(() =>
+@@ -92,11 +151,14 @@ const styledTags = computed(() =>
+ @import "@/assets/breakpoints";
+ @import "@/assets/buttons";
+ @import "@/assets/mixin";
++@import "@/assets/skeleton";
+ 
+ .tag-list {
      max-width: 800px;
      overflow-y: auto;
      max-height: 100%;
@@ -2674,7 +2753,7 @@ index 59d32c5..750851d 100644
  
      @include hide-scrollbar;
  }
-@@ -108,4 +140,31 @@ const styledTags = computed(() =>
+@@ -108,4 +170,22 @@ const styledTags = computed(() =>
      gap: 10px;
      float: right;
  }
@@ -2687,24 +2766,15 @@ index 59d32c5..750851d 100644
 +    gap: 0.3rem;
 +}
 +.skeleton-heading {
-+    @media (prefers-reduced-motion: no-preference) {
-+        animation: info-pulse 1.2s ease-in-out infinite;
-+    }
 +    block-size: 1.2em;
 +    border-radius: var(--md-sys-shape-corner-sm);
-+    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 12%, var(--md-sys-color-surface));
 +}
 +.skeleton-chip {
 +    block-size: 32px;
 +    border-radius: var(--md-sys-shape-corner-sm);
 +    outline: 1px solid var(--md-sys-color-outline-variant);
 +    outline-offset: -1px;
-+    background-color: color-mix(in oklab, var(--md-sys-color-on-surface) 8%, var(--md-sys-color-surface));
-+    @media (prefers-reduced-motion: no-preference) {
-+        animation: info-pulse 1.2s ease-in-out infinite;
-+    }
 +}
-+@keyframes info-pulse { 0%, 100% { opacity: 0.55; } 50% { opacity: 1; } }
  </style>
 diff --git a/client/src/components/fullscreen-view/ViewSourceButton.vue b/client/src/components/fullscreen-view/ViewSourceButton.vue
 index 9f464b0..f10c05a 100644
@@ -3177,10 +3247,10 @@ index 0000000..1d895d9
 +});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..3d641f9
+index 0000000..a97f5e9
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
-@@ -0,0 +1,528 @@
+@@ -0,0 +1,558 @@
 +import {
 +    createAnimationRegistry,
 +    type AnimationRegistry,
@@ -3242,7 +3312,13 @@ index 0000000..3d641f9
 +    }
 +    state.registry.dispose();
 +    if (state.tile) {
-+        state.tile.style.opacity = "";
++        // Tile img carries a 100ms load fade transition; restoring
++        // opacity through it dips for a frame after settle (blink).
++        // Swap instantly, restore transition next frame.
++        const tile = state.tile;
++        tile.style.transition = "none";
++        tile.style.opacity = "";
++        requestAnimationFrame(() => { tile.style.transition = ""; });
 +    }
 +    (el as HTMLElement).style.pointerEvents = "";
 +    (el as HTMLElement).style.opacity = "";
@@ -3252,6 +3328,7 @@ index 0000000..3d641f9
 +        img.style.clipPath = "";
 +        img.style.objectFit = "";
 +        img.style.visibility = leaving ? "hidden" : "";
++        if (!leaving) img.style.opacity = "";
 +        img.style.translate = "";
 +        img.style.scale = "";
 +    }
@@ -3487,6 +3564,8 @@ index 0000000..3d641f9
 +        barTo: number;
 +        barDelay: number;
 +        barRate?: number;
++        imgFrom?: number;
++        imgTo?: number;
 +    },
 +    done: () => void,
 +) {
@@ -3537,6 +3616,9 @@ index 0000000..3d641f9
 +            );
 +            if (state.scrim) {
 +                state.scrim.style.opacity = `${chrome.scrimFrom + (chrome.scrimTo - chrome.scrimFrom) * eased}`;
++            }
++            if (img && chrome.imgFrom !== undefined && chrome.imgTo !== undefined) {
++                img.style.opacity = `${chrome.imgFrom + (chrome.imgTo - chrome.imgFrom) * eased}`;
 +            }
 +            if (state.bar) {
 +                // Opacity on chrome children, never the ancestor:
@@ -3613,6 +3695,7 @@ index 0000000..3d641f9
 +        return;
 +    }
 +    state.tile = tile.img;
++    tile.img.style.transition = "none";
 +    tile.img.style.opacity = "0";
 +    state.destImg = img;
 +    runFlight(
@@ -3661,13 +3744,30 @@ index 0000000..3d641f9
 +    const fit = img && box ? fitInStage(box, img) : null;
 +    const from = shown;
 +    if (!img || !box || !tile || !fit || !from) {
-+        // Source tile offscreen: jump cut, no fade (gesture
-+        // dismiss-to-void is the only void exit).
-+        cleanupFlip(el, true);
-+        done();
++        // Source tile offscreen: fade out over the same duration
++        // and easing as the dismiss shared-element flight
++        // (runFlight motion tokens), image + scrim + bar together.
++        state.destImg = img ?? undefined;
++        runFlight(
++            el,
++            from ?? REST,
++            from ?? REST,
++            {
++                scrimFrom: 1,
++                barFrom: 1,
++                scrimTo: 0,
++                barTo: 0,
++                barDelay: 0,
++                barRate: 2,
++                imgFrom: 1,
++                imgTo: 0,
++            },
++            done,
++        );
 +        return;
 +    }
 +    state.tile = tile.img;
++    tile.img.style.transition = "none";
 +    tile.img.style.opacity = "0";
 +    state.destImg = img;
 +    runFlight(
@@ -5441,10 +5541,10 @@ index 0000000..304bb0d
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..9f8b27a
+index 0000000..61e4744
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2758 @@
+@@ -0,0 +1,2906 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -5542,13 +5642,16 @@ index 0000000..9f8b27a
 +    // included). Wheel/double-click still wait for enter to settle.
 +    isEntering?: () => boolean;
 +    // Grab during enter: returns the caught model, if any
-+    onGrab?: () => {
-+        x: number;
-+        y: number;
-+        s: number;
-+        clipX?: number;
-+        clipY?: number;
-+    } | null | undefined;
++    onGrab?: () =>
++        | {
++              x: number;
++              y: number;
++              s: number;
++              clipX?: number;
++              clipY?: number;
++          }
++        | null
++        | undefined;
 +    // Stationary mouse tap on the background (arena recognizer)
 +    onBackgroundTap?: () => void;
 +    isBackgroundTarget?: (target: Element) => boolean;
@@ -5604,12 +5707,14 @@ index 0000000..9f8b27a
 +    restoreChrome: () => void;
 +    // Opening another post supersedes a dismiss flight: cancel
 +    // it cleanly, no commit callback for the old post
-+    cancelDismissFlight: (originTile?: {
-+        left: number;
-+        top: number;
-+        width: number;
-+        height: number;
-+    } | null) => void;
++    cancelDismissFlight: (
++        originTile?: {
++            left: number;
++            top: number;
++            width: number;
++            height: number;
++        } | null,
++    ) => void;
 +    zoomBy: (factor: number) => void;
 +    resetZoom: () => void;
 +    panBy: (dx: number, dy: number) => void;
@@ -6004,12 +6109,7 @@ index 0000000..9f8b27a
 +    // Every other function updates state and calls render().
 +
 +    type ChromeState =
-+        | "rest"
-+        | "drag"
-+        | "fading-rest"
-+        | "fading-gone"
-+        | "gone"
-+        | "hidden";
++        "rest" | "drag" | "fading-rest" | "fading-gone" | "gone" | "hidden";
 +    // Null opacity means the rest state (CSS owns the value)
 +    let chromeOpacity: { scrim: number | null; bar: number | null } = {
 +        scrim: null,
@@ -6018,18 +6118,38 @@ index 0000000..9f8b27a
 +    // Persistent chrome visibility: only tap (and fine-pointer
 +    // mouse move) changes it; zoom/pan/pager/dismiss never do.
 +    let chromeHidden = false;
++    // Fade velocity for interruptible tap toggle (ReFra): a tap
++    // mid-fade reverses from current opacity AND velocity.
++    let chromeVelocity = { scrim: 0, bar: 0 };
 +    let chromeState: ChromeState = "rest";
 +    let tileHidden = false;
 +
-+    function render() {
++    function render(trackOnly = false) {
++        if (trackOnly) {
++            const t = opts.page?.track;
++            if (t) {
++                t.style.willChange = "transform";
++                t.style.transform =
++                    pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
++            }
++            return;
++        }
 +        if (geom) {
 +            const g = geom;
 +            el.style.transform = `translate(${g.fitX + model.x - g.fitX * model.s}px, ${g.fitY + model.y - g.fitY * model.s}px) scale(${model.s})`;
-+            el.style.clipPath = clipPathFor(clip, g.fitX, g.fitY, g.fitW, g.fitH, g.stageW, g.stageH);
++            el.style.clipPath = clipPathFor(
++                clip,
++                g.fitX,
++                g.fitY,
++                g.fitW,
++                g.fitH,
++                g.stageW,
++                g.stageH,
++            );
 +        }
 +        const track = opts.page?.track;
 +        if (track) {
-+            track.style.willChange = pageOffset === 0 ? "" : "transform";
++            track.style.willChange = "transform";
 +            track.style.transform =
 +                pageOffset === 0 ? "" : `translateX(${pageOffset}px)`;
 +        }
@@ -6042,8 +6162,7 @@ index 0000000..9f8b27a
 +            // chromeHidden is the persistent source of truth:
 +            // no gesture/render path may resurrect the bar by
 +            // clearing opacity to the CSS rest value.
-+            const barOpacity =
-+                chromeOpacity.bar ?? (chromeHidden ? 0 : null);
++            const barOpacity = chromeOpacity.bar ?? (chromeHidden ? 0 : null);
 +            // Children, never the ancestor: ancestor opacity
 +            // creates a backdrop root and backdrop blur on the
 +            // toolbar/back button disappears mid-fade. Blur is
@@ -6062,6 +6181,9 @@ index 0000000..9f8b27a
 +            chrome.bar.inert = !enabled;
 +        }
 +        if (heldTile) {
++            // No load-fade transition on tile hide/unhide: it
++            // dips opacity for a frame after dismissal settles.
++            heldTile.style.transition = "none";
 +            heldTile.style.opacity = tileHidden ? "0" : "";
 +        }
 +    }
@@ -6116,9 +6238,9 @@ index 0000000..9f8b27a
 +            x: evaluateCurve(curves.x, now).value,
 +            y: evaluateCurve(curves.y, now).value,
 +            s: Math.max(
-+                    DISMISS_SCALE_FLOOR,
-+                    evaluateCurve(curves.s, now).value,
-+                ),
++                DISMISS_SCALE_FLOOR,
++                evaluateCurve(curves.s, now).value,
++            ),
 +        };
 +        if (clipCurves) {
 +            clip = {
@@ -6181,9 +6303,9 @@ index 0000000..9f8b27a
 +                    x: evaluateCurve(curves.x, now).value,
 +                    y: evaluateCurve(curves.y, now).value,
 +                    s: Math.max(
-+                    DISMISS_SCALE_FLOOR,
-+                    evaluateCurve(curves.s, now).value,
-+                ),
++                        DISMISS_SCALE_FLOOR,
++                        evaluateCurve(curves.s, now).value,
++                    ),
 +                };
 +                if (clipCurves) {
 +                    clip = {
@@ -6535,7 +6657,10 @@ index 0000000..9f8b27a
 +        if (!preserveHidden) {
 +            chromeHidden = false;
 +        }
-+        if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++        if (tapToggleTimer) {
++            clearTimeout(tapToggleTimer);
++            tapToggleTimer = null;
++        }
 +        dismissGeneration += 1;
 +        dismissCommitting = false;
 +        registry.cancel("chrome");
@@ -6543,6 +6668,7 @@ index 0000000..9f8b27a
 +        dismissChromeStart = null;
 +        chromeState = "rest";
 +        chromeOpacity = { scrim: null, bar: null };
++        chromeVelocity = { scrim: 0, bar: 0 };
 +        render();
 +        dismissChrome = null;
 +        restoreTile();
@@ -6585,10 +6711,17 @@ index 0000000..9f8b27a
 +            scrim: readOpacity("scrim", chrome.scrim, toScrim),
 +            bar: readOpacity("bar", chrome.bar, toBar),
 +        };
++        const vel = { ...chromeVelocity };
 +        const durationMs =
 +            Math.max(
-+                springSettleTime(from.scrim, 0, toScrim, spring.k, 0.001),
-+                springSettleTime(from.bar, 0, toBar, spring.k, 0.001),
++                springSettleTime(
++                    from.scrim,
++                    vel.scrim,
++                    toScrim,
++                    spring.k,
++                    0.001,
++                ),
++                springSettleTime(from.bar, vel.bar, toBar, spring.k, 0.001),
 +            ) * 1000;
 +        const fadeStart = performance.now();
 +        // Apply interactivity change synchronously at fade start
@@ -6599,8 +6732,30 @@ index 0000000..9f8b27a
 +            (_progress, now) => {
 +                const t = Math.max(0, (now - fadeStart) / 1000);
 +                chromeOpacity = {
-+                    scrim: springValueAt(from.scrim, 0, toScrim, spring.k, t),
-+                    bar: springValueAt(from.bar, 0, toBar, spring.k, t),
++                    scrim: springValueAt(
++                        from.scrim,
++                        vel.scrim,
++                        toScrim,
++                        spring.k,
++                        t,
++                    ),
++                    bar: springValueAt(from.bar, vel.bar, toBar, spring.k, t),
++                };
++                chromeVelocity = {
++                    scrim: springVelocityAt(
++                        from.scrim,
++                        vel.scrim,
++                        toScrim,
++                        spring.k,
++                        t,
++                    ),
++                    bar: springVelocityAt(
++                        from.bar,
++                        vel.bar,
++                        toBar,
++                        spring.k,
++                        t,
++                    ),
 +                };
 +                render();
 +            },
@@ -6641,6 +6796,16 @@ index 0000000..9f8b27a
 +        }
 +    }
 +    function scheduleTapToggle() {
++        // Mid-fade tap reverses immediately (interruptible);
++        // the 280ms wait only disambiguates double-tap at rest.
++        if (chromeState === "fading-rest" || chromeState === "fading-gone") {
++            if (tapToggleTimer) {
++                clearTimeout(tapToggleTimer);
++                tapToggleTimer = null;
++            }
++            toggleChrome();
++            return;
++        }
 +        if (tapToggleTimer) clearTimeout(tapToggleTimer);
 +        tapToggleTimer = setTimeout(() => {
 +            tapToggleTimer = null;
@@ -6781,7 +6946,10 @@ index 0000000..9f8b27a
 +
 +    let pageOffset = 0;
 +    let pageCurve: (PagingCurve & { t0: number }) | null = null;
++    let pageAnim: Animation | null = null;
++    let pageSettleGen = 0;
 +    let pageCommitFired = false;
++    let lastCommitDir: -1 | 0 | 1 = 0;
 +    let pendingReturnPage = false;
 +    let pageActive = false;
 +
@@ -6798,12 +6966,24 @@ index 0000000..9f8b27a
 +
 +    function renderPage(offset: number) {
 +        pageOffset = offset;
-+        render();
++        // Pager frames write track transform only (Astryx
++        // SnapPaging): rewriting image clip-path + chrome
++        // children per frame is paint work that janks fast swipes.
++        render(true);
 +    }
 +
 +    function cancelPageAnim() {
++        pageSettleGen += 1;
++        pageAnim?.cancel();
++        pageAnim = null;
 +        registry.cancel("page");
 +        pageCurve = null;
++    }
++
++    function currentPageOffset(): number {
++        return pageCurve
++            ? pageCurve.at(performance.now() - pageCurve.t0)
++            : pageOffset;
 +    }
 +
 +    // Catch a settling track at its shown offset; a caught commit
@@ -6838,14 +7018,36 @@ index 0000000..9f8b27a
 +        const base =
 +            vel === 0 && Math.abs(pageOffset - target) >= pageStride() - 1
 +                ? solveAnimatedPageScroll(pageOffset, target)
-+                : solvePaging(
-+                      pageOffset,
-+                      pagingSettleVelocity(vel),
-+                      target,
-+                  );
++                : solvePaging(pageOffset, pagingSettleVelocity(vel), target);
 +        const curve = { ...base, t0: performance.now() };
 +        pageCurve = curve;
 +        const total = curve.durationMs;
++        const track = opts.page?.track;
++        if (track && typeof track.animate === "function") {
++            // Compositor settle (Astryx): the curve is baked
++            // into WAAPI keyframes; no per-frame JS writes.
++            // Catch/reset read the shown offset from the curve.
++            const gen = pageSettleGen;
++            const frames = Array.from({ length: 25 }, (_, i) => ({
++                transform: `translateX(${curve.at((total * i) / 24)}px)`,
++            }));
++            pageAnim = track.animate(frames, {
++                duration: total,
++                easing: "linear",
++                fill: "forwards",
++            });
++            pageAnim.finished
++                .then(() => {
++                    if (gen !== pageSettleGen || pageCurve !== curve) {
++                        return;
++                    }
++                    pageAnim?.cancel();
++                    pageAnim = null;
++                    finish();
++                })
++                .catch(() => {});
++            return;
++        }
 +        registry.run(
 +            "page",
 +            Number.isFinite(total) ? total : 0,
@@ -6891,10 +7093,36 @@ index 0000000..9f8b27a
 +        // Across a page boundary the slide is empty: hold partway
 +        // with the loading slide showing instead of settling blank
 +        const target = (dir < 0 ? stride : -stride) * (hasNeighbor ? 1 : 0.55);
-+        settlePage(target, vel, () => {
++        let fired = false;
++        const fire = () => {
++            if (fired) {
++                return;
++            }
++            fired = true;
++            // Early commit already reported this page; a catch
++            // and re-judge in the same direction must not
++            // navigate twice. reset() clears this on identity
++            // landing, so the next swipe commits normally.
++            if (pageCommitFired && lastCommitDir === dir) {
++                return;
++            }
 +            pageCommitFired = true;
++            lastCommitDir = dir;
 +            opts.page?.onCommit(dir);
-+        });
++        };
++        settlePage(target, vel, fire);
++        // Early identity commit (Astryx): report the page two
++        // frames after the settle starts, once it is running on
++        // the compositor, not when it rests. A catch before then
++        // cancels the generation and the report never fires.
++        const gen = pageSettleGen;
++        requestAnimationFrame(() =>
++            requestAnimationFrame(() => {
++                if (gen === pageSettleGen && pageCurve) {
++                    fire();
++                }
++            }),
++        );
 +    }
 +
 +    // A caught settle re-judges on release/idle: nearest of
@@ -6916,6 +7144,7 @@ index 0000000..9f8b27a
 +            settlePage(0, vel, () => {
 +                if (pageCommitFired) {
 +                    pageCommitFired = false;
++                    lastCommitDir = 0;
 +                    opts.page?.onCommitCancel?.();
 +                }
 +            });
@@ -6939,6 +7168,7 @@ index 0000000..9f8b27a
 +            settlePage(0, ended ? vel : 0, () => {
 +                if (pageCommitFired) {
 +                    pageCommitFired = false;
++                    lastCommitDir = 0;
 +                    opts.page?.onCommitCancel?.();
 +                }
 +            });
@@ -7186,7 +7416,10 @@ index 0000000..9f8b27a
 +        geom = measure();
 +        if (caughtModel) {
 +            model = { x: caughtModel.x, y: caughtModel.y, s: caughtModel.s };
-+            clip = { clipX: caughtModel.clipX ?? 0, clipY: caughtModel.clipY ?? 0 };
++            clip = {
++                clipX: caughtModel.clipX ?? 0,
++                clipY: caughtModel.clipY ?? 0,
++            };
 +            beginPromotion();
 +            render();
 +        }
@@ -7419,9 +7652,7 @@ index 0000000..9f8b27a
 +                        // hasGive only governs drag overscroll,
 +                        // gating momentum on it dead-stopped
 +                        // pans released inside the bounds.
-+                        coast(
-+                            panTracker.scrollVelocity(eventTime(ae.event)),
-+                        );
++                        coast(panTracker.scrollVelocity(eventTime(ae.event)));
 +                    },
 +                    onCancel: () => {
 +                        // Preempted by pinch: mode already moved on,
@@ -7456,7 +7687,10 @@ index 0000000..9f8b27a
 +                            !opts.isBusy()
 +                        ) {
 +                            lastTapUp = null;
-+                            if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++                            if (tapToggleTimer) {
++                                clearTimeout(tapToggleTimer);
++                                tapToggleTimer = null;
++                            }
 +                            toggleZoomAt(stagePoint(e), e.pointerType, now);
 +                        } else if (gesture.caught) {
 +                            lastTapUp = {
@@ -7731,7 +7965,10 @@ index 0000000..9f8b27a
 +    }
 +
 +    function onDblClick(e: MouseEvent) {
-+        if (tapToggleTimer) { clearTimeout(tapToggleTimer); tapToggleTimer = null; }
++        if (tapToggleTimer) {
++            clearTimeout(tapToggleTimer);
++            tapToggleTimer = null;
++        }
 +        if (performance.now() - lastToggleAt < 400) {
 +            return;
 +        }
@@ -7862,8 +8099,7 @@ index 0000000..9f8b27a
 +        if (
 +            !chromeHidden ||
 +            e.pointerType !== "mouse" ||
-+            !window.matchMedia("(hover: hover) and (pointer: fine)")
-+                .matches
++            !window.matchMedia("(hover: hover) and (pointer: fine)").matches
 +        ) {
 +            return;
 +        }
@@ -7876,10 +8112,7 @@ index 0000000..9f8b27a
 +
 +    return {
 +        dispose() {
-+            window.removeEventListener(
-+                "pointermove",
-+                onMouseMoveShowChrome,
-+            );
++            window.removeEventListener("pointermove", onMouseMoveShowChrome);
 +            arena?.dispose();
 +            arena = null;
 +            pointers.clear();
@@ -7944,13 +8177,11 @@ index 0000000..9f8b27a
 +            // identity back.
 +            const compensated =
 +                commitDir !== 0 && pageCommitFired
-+                    ? pageOffset + commitDir * pageStride()
++                    ? currentPageOffset() + commitDir * pageStride()
 +                    : 0;
 +            if (compensated !== 0) {
 +                const curveVel = pageCurve
-+                    ? pageCurve.velocityAt(
-+                          performance.now() - pageCurve.t0,
-+                      )
++                    ? pageCurve.velocityAt(performance.now() - pageCurve.t0)
 +                    : 0;
 +                cancelPageAnim();
 +                renderPage(compensated);
@@ -7958,19 +8189,36 @@ index 0000000..9f8b27a
 +                    gesture.pageBase += commitDir * pageStride();
 +                }
 +                pageCommitFired = false;
++                lastCommitDir = 0;
 +                if (pointers.size === 0) {
-+                    const backDir = (commitDir * -1) as -1 | 1;
-+                    settlePage(commitDir * pageStride(), curveVel, () => {
-+                        pageCommitFired = true;
-+                        opts.page?.onCommit(backDir);
-+                    });
++                    // Rebase the settle into the new identity's
++                    // coordinates: the old target is 0 now. Only
++                    // a reversal past the release rule settles
++                    // back onto the old post and commits back.
++                    const dir = pageDirectionForRelease(
++                        compensated,
++                        curveVel,
++                        pageStride(),
++                        opts.page?.canPrev() ?? false,
++                        opts.page?.canNext() ?? false,
++                    );
++                    if (dir !== 0 && dir === -commitDir) {
++                        settlePage(commitDir * pageStride(), curveVel, () => {
++                            pageCommitFired = true;
++                            opts.page?.onCommit(dir);
++                        });
++                    } else {
++                        settlePage(0, curveVel);
++                    }
 +                }
 +            } else if (!inFlight) {
 +                cancelPageAnim();
 +                renderPage(0);
 +                pageCommitFired = false;
++                lastCommitDir = 0;
 +            } else {
 +                pageCommitFired = false;
++                lastCommitDir = 0;
 +            }
 +            // Post change (pager commit) must not resurrect
 +            // chrome the user hid.
@@ -8227,6 +8475,65 @@ index 0000000..e0c2ade
 +import { shallowRef } from "vue";
 +
 +export const openingSample = shallowRef<{ id: number; url: string; held: boolean } | null>(null);
+diff --git a/client/src/skeleton-wave.test.ts b/client/src/skeleton-wave.test.ts
+new file mode 100644
+index 0000000..8a5db0a
+--- /dev/null
++++ b/client/src/skeleton-wave.test.ts
+@@ -0,0 +1,27 @@
++import { describe, expect, it } from "vitest";
++import { skeletonDelay } from "./skeleton-wave";
++
++describe("skeletonDelay", () => {
++    it("is a negative delay within one pulse cycle", () => {
++        const delay = Number.parseFloat(skeletonDelay(0, 1234));
++        expect(delay).toBeLessThanOrEqual(0);
++        expect(delay).toBeGreaterThan(-1000);
++    });
++
++    it("staggers lower tiles behind the wavefront", () => {
++        // Same clock: a tile 500px down is 300ms behind the top
++        const top = Number.parseFloat(skeletonDelay(0, 5000));
++        const lower = Number.parseFloat(skeletonDelay(500, 5000));
++        expect((-lower % 1000) - (-top % 1000)).toBe(700); // 300ms behind, modulo cycle
++    });
++
++    it("joins the same wave regardless of mount frame", () => {
++        // Mounting 250ms later at the same position advances the
++        // phase by exactly the elapsed time
++        const early = Number.parseFloat(skeletonDelay(200, 1000));
++        const late = Number.parseFloat(skeletonDelay(200, 1250));
++        expect(
++            ((((-late % 1000) - (-early % 1000)) % 1000) + 1000) % 1000,
++        ).toBe(250);
++    });
++});
+diff --git a/client/src/skeleton-wave.ts b/client/src/skeleton-wave.ts
+new file mode 100644
+index 0000000..ec50ffe
+--- /dev/null
++++ b/client/src/skeleton-wave.ts
+@@ -0,0 +1,20 @@
++// Skeleton pulse wave: Tailwind animate-pulse at 2x speed
++// (1s cycle, opacity 1 -> .5 -> 1), staggered top to bottom.
++// The delay is a negative offset against the shared clock, so
++// tiles mounting on different frames join the same wave; the
++// vertical position sets how far behind the wavefront a tile
++// sits. Recompute on layout/resize only, never per frame.
++export const SKELETON_PULSE_MS = 1000;
++// Wavefront speed: 0.6ms of phase per px of vertical travel
++const PHASE_PER_PX = 0.6;
++
++export function skeletonDelay(
++    offsetTopPx: number,
++    now: number = performance.now(),
++): string {
++    const phase =
++        (((now - offsetTopPx * PHASE_PER_PX) % SKELETON_PULSE_MS) +
++            SKELETON_PULSE_MS) %
++        SKELETON_PULSE_MS;
++    return `${-phase}ms`;
++}
 diff --git a/client/src/store.ts b/client/src/store.ts
 index b407d78..b191e74 100644
 --- a/client/src/store.ts

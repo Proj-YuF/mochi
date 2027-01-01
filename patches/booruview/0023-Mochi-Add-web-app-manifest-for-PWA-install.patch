@@ -1,9 +1,11 @@
-From 447f0acf3725ef4248ac8673a8d9be48e3d1858e Mon Sep 17 00:00:00 2001
+From c94d36855fff640d903c2dcec5157a14da5d35d1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Fri, 1 Jan 2027 09:04:41 +0000
-Subject: [PATCH] Add web app manifest for PWA install
+Date: Fri, 1 Jan 2027 19:55:56 +0000
+Subject: [PATCH] [Mochi] Add web app manifest for PWA install
 
-Manifest-only: Chrome no longer requires a service worker fetch handler for installability (108 Android / 112 desktop); no offline support added.
+Manifest-only: Chrome no longer requires a service
+worker fetch handler for installability (108 Android /
+112 desktop); no offline support added.
 
 Assisted-By: Meta
 ---

@@ -1,4 +1,4 @@
-From db45274c01e66e39ec8f55c0abdcb40e8ab48c5c Mon Sep 17 00:00:00 2001
+From 554279623571a52f5b2356f84b9906316bb78fda Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH] [M3] Restyle search controls and saved searches
@@ -7,10 +7,6 @@ Use a Material submit button and retain native search actions and focus
 restoration.
 
 Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
-
-fold:search
-
-Assisted-By: Meta
 ---
  .../src/components/search/QuickTagsButton.vue | 111 ++++++++++++-----
  .../search/SearchFooterButtons.test.ts        |   8 +-

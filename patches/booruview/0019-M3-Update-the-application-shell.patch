@@ -1,24 +1,22 @@
-From d775953533530de152bd6e6a7b9736ca1b3b8dde Mon Sep 17 00:00:00 2001
+From aa6f68f82dd534b40885753084ec5b99ebfafa5a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
-Date: Thu, 10 Dec 2026 13:32:05 -0500
+Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
 
-Preserve the streamlined loading experience and adapt the shell to the
-Material controls.
+Preserve the streamlined loading experience and adapt
+the shell to the Material controls. Grid skeleton tiles
+pulse with a top-to-bottom wave stagger and crossfade
+into loaded images instead of jump-cutting away.
 
 Assisted-By: OpenAI, Meta
-
-fold:shell
-
-Assisted-By: Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
  client/src/App.vue                          | 130 +++++++++++---------
  client/src/components/FallbackImage.vue     |  28 ++++-
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 118 +++++++++++++++++-
- client/src/components/PostContent.vue       |  72 ++++++++++-
+ client/src/components/PostContainer.vue     | 101 ++++++++++++++-
+ client/src/components/PostContent.vue       |  96 ++++++++++++++-
  client/src/router.test.ts                   |  17 +--
  client/src/router.ts                        |  16 ++-
  client/src/searchable-route.ts              |   1 +
@@ -26,7 +24,7 @@ Assisted-By: Meta
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   6 +-
- 14 files changed, 376 insertions(+), 149 deletions(-)
+ 14 files changed, 382 insertions(+), 150 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -255,7 +253,7 @@ index 4bd2dcf..1f59bd8 100644
          outline: none;
      }
 diff --git a/client/src/components/FallbackImage.vue b/client/src/components/FallbackImage.vue
-index 6da7389..528266e 100644
+index 6da7389..24de890 100644
 --- a/client/src/components/FallbackImage.vue
 +++ b/client/src/components/FallbackImage.vue
 @@ -1,9 +1,15 @@
@@ -302,7 +300,7 @@ index 6da7389..528266e 100644
 +img {
 +    @media (prefers-reduced-motion: no-preference) {
 +        opacity: 0;
-+        transition: opacity 50ms linear;
++        transition: opacity 100ms linear;
 +        &.loaded {
 +            opacity: 1;
 +        }
@@ -432,10 +430,10 @@ index a70d397..e24814c 100644
 +    });
  });
 diff --git a/client/src/components/PostContainer.vue b/client/src/components/PostContainer.vue
-index dc28d18..9da30cb 100644
+index dc28d18..eb1b2cf 100644
 --- a/client/src/components/PostContainer.vue
 +++ b/client/src/components/PostContainer.vue
-@@ -1,5 +1,12 @@
+@@ -1,7 +1,15 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, ref, useTemplateRef } from "vue";
 +import {
@@ -448,8 +446,11 @@ index dc28d18..9da30cb 100644
 +} from "vue";
  import store from "@/store";
  import PostContent from "./PostContent.vue";
++import { skeletonDelay } from "@/skeleton-wave";
  
-@@ -16,18 +23,24 @@ type ColumnDimensions = {
+ type CroppedPost = {
+     post: Post;
+@@ -16,18 +24,24 @@ type ColumnDimensions = {
      width: number;
  };
  
@@ -477,7 +478,7 @@ index dc28d18..9da30cb 100644
  
  const theme = {
      colGap: `${colGap}px`,
-@@ -126,8 +139,40 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
+@@ -126,8 +140,43 @@ const orderedPosts = computed<CroppedPost[][]>(() => {
      return ordered;
  });
  
@@ -485,19 +486,22 @@ index dc28d18..9da30cb 100644
 +// the same columns and gaps as the post grid, so the layout does
 +// not shift when posts arrive. Aspect ratios cycle per tile and
 +// offset per column, like the masonry heights they stand in for.
-+// Global pulse phase, shared with per-item tiles
-+const pulseDelay = `${-(performance.now() % 1200)}ms`;
 +const skeletonAspectRatios = ["3 / 4", "1 / 1", "4 / 5", "2 / 3"];
 +const showSkeleton = computed(() => loading && posts.length === 0);
-+const skeletonColumns = computed<string[][]>(() => {
++const skeletonColumns = computed(() => {
 +    const count = columnDimensions.value?.count ?? 1;
-+    return Array.from({ length: count }, (_, col) =>
-+        Array.from(
-+            { length: 4 },
-+            (_, row) =>
-+                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length],
-+        ),
-+    );
++    const colWidth = columnDimensions.value?.width ?? 180;
++    return Array.from({ length: count }, (_, col) => {
++        let offsetTop = 0;
++        return Array.from({ length: 4 }, (_, row) => {
++            const ratio =
++                skeletonAspectRatios[(col + row) % skeletonAspectRatios.length];
++            const [w, h] = ratio.split(" / ").map(Number);
++            const tile = { ratio, offsetTop };
++            offsetTop += (colWidth * h) / w + postGap;
++            return tile;
++        });
++    });
 +});
 +
  const obs = new ResizeObserver(onResize);
@@ -518,7 +522,7 @@ index dc28d18..9da30cb 100644
  onMounted(() => {
      obs.observe(container.value!);
      // This needs to be called so we can calculate the layout in time for
-@@ -141,7 +186,31 @@ onUnmounted(() => {
+@@ -141,7 +190,34 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -540,10 +544,13 @@ index dc28d18..9da30cb 100644
 +            :key="colIndex"
 +        >
 +            <div
-+                class="skeleton-tile"
-+                v-for="(ratio, rowIndex) in col"
++                class="skeleton-tile skeleton-surface"
++                v-for="(tile, rowIndex) in col"
 +                :key="rowIndex"
-+                :style="{ aspectRatio: ratio, animationDelay: pulseDelay }"
++                :style="{
++                    aspectRatio: tile.ratio,
++                    '--skeleton-delay': skeletonDelay(tile.offsetTop),
++                }"
 +            ></div>
 +        </div>
 +    </div>
@@ -551,10 +558,11 @@ index dc28d18..9da30cb 100644
          <div class="post-column" v-for="col in orderedPosts">
              <PostContent
                  v-for="post in col"
-@@ -158,6 +227,45 @@ onUnmounted(() => {
+@@ -158,6 +234,21 @@ onUnmounted(() => {
  </template>
  
  <style lang="scss" scoped>
++@import "@/assets/skeleton";
 +.loading-status {
 +    position: absolute;
 +    width: 1px;
@@ -565,55 +573,65 @@ index dc28d18..9da30cb 100644
 +}
 +
 +.skeleton-tile {
-+    border-radius: var(--md-sys-shape-corner-sm);
-+    background-color: color-mix(
-+        in oklab,
-+        var(--md-sys-color-on-surface) 8%,
-+        var(--md-sys-color-surface)
-+    );
-+
-+    // Opacity pulse, globally synced; reduced motion flat
-+    @media (prefers-reduced-motion: no-preference) {
-+        animation: skeleton-pulse 1.2s ease-in-out infinite;
-+    }
-+
-+    @media (forced-colors: active) {
-+        forced-color-adjust: none;
-+        background-color: GrayText;
-+        background-image: none;
-+    }
-+}
-+
-+@keyframes skeleton-pulse {
-+    0%,
-+    100% {
-+        opacity: 0.55;
-+    }
-+    50% {
-+        opacity: 1;
-+    }
++    // Square like the grid tiles it stands in for
++    border-radius: 0;
 +}
 +
  .post-container {
      display: flex;
      flex-direction: row;
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 017ee31..c886963 100644
+index 017ee31..2cae142 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
-@@ -39,6 +39,11 @@ const media = computed(() => [
+@@ -1,9 +1,18 @@
+ <script setup lang="ts">
+-import { computed, nextTick, onUnmounted, ref, useTemplateRef, watch } from "vue";
++import {
++    computed,
++    nextTick,
++    onMounted,
++    onUnmounted,
++    ref,
++    useTemplateRef,
++    watch,
++} from "vue";
+ import FallbackImage from "@/components/FallbackImage.vue";
+ import { openingSample } from "@/opening-sample";
+ import { useIsVideo } from "@/composable";
+ import store from "@/store";
++import { skeletonDelay } from "@/skeleton-wave";
+ 
+ const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
+     defineProps<{
+@@ -39,7 +48,26 @@ const media = computed(() => [
  ]);
  
  const showImage = ref(false);
 +const imageLoaded = ref(false);
-+// Global pulse phase: negative delay from the shared clock
-+// modulo the 1.2s cycle, so every tile sweeps in sync even
-+// when its image arrives on a different frame
-+const pulseDelay = `${-(performance.now() % 1200)}ms`;
++// Skeleton stays through the 100ms crossfade, then leaves the
++// DOM so transparent images never show it underneath
++const skeletonGone = ref(false);
++let skeletonTimer: ReturnType<typeof setTimeout> | null = null;
++function onImageLoad() {
++    imageLoaded.value = true;
++    skeletonTimer = setTimeout(() => {
++        skeletonGone.value = true;
++    }, 120);
++}
++// Wave stagger from vertical position, set on layout only
++const waveDelay = ref("0ms");
  const containerRef = useTemplateRef("container");
++function measureWave() {
++    if (containerRef.value) {
++        waveDelay.value = skeletonDelay(containerRef.value.offsetTop);
++    }
++}
++onMounted(measureWave);
  
  let downAt: { x: number; y: number; t: number } | null = null;
-@@ -78,7 +83,21 @@ function openPost() {
+ let lastOpenedAt = -Infinity;
+@@ -78,7 +106,21 @@ function openPost() {
                }
              : null;
      // Opening a post supersedes any dismiss flight in progress
@@ -636,15 +654,30 @@ index 017ee31..c886963 100644
      store.fullscreenPostIndex = index;
  }
  
-@@ -108,6 +127,7 @@ watch(
+@@ -108,12 +150,22 @@ watch(
          }
  
          showImage.value = false;
 +        imageLoaded.value = false;
++        skeletonGone.value = false;
++        if (skeletonTimer) {
++            clearTimeout(skeletonTimer);
++            skeletonTimer = null;
++        }
++        measureWave();
          scrollObserver.observe(containerRef.value!);
      },
  );
-@@ -121,14 +141,24 @@ onUnmounted(() => {
+ 
+ onUnmounted(() => {
+     scrollObserver.disconnect();
++    if (skeletonTimer) {
++        clearTimeout(skeletonTimer);
++    }
+ });
+ </script>
+ 
+@@ -121,14 +173,30 @@ onUnmounted(() => {
      <button
          type="button"
          class="post"
@@ -654,7 +687,7 @@ index 017ee31..c886963 100644
 +        :style="{
 +            maxHeight: maxHeight + 'px',
 +            height: renderHeight + 'px',
-+            animationDelay: pulseDelay,
++            '--skeleton-delay': waveDelay,
 +        }"
          @click="openPost"
          @pointerdown="onPointerDown"
@@ -662,62 +695,61 @@ index 017ee31..c886963 100644
          ref="container"
      >
 -        <FallbackImage v-if="showImage" class="content" :media="media" />
++        <span
++            v-if="!skeletonGone"
++            class="tile-skeleton skeleton-surface"
++            :class="{ fading: imageLoaded }"
++            aria-hidden="true"
++        ></span>
 +        <FallbackImage
 +            v-if="showImage"
 +            class="content"
 +            :media="media"
-+            @load="imageLoaded = true"
++            @load="onImageLoad"
 +        />
  
          <span class="icons" v-if="favorited || isGif">
              <md-gb-icon
-@@ -159,7 +189,21 @@ onUnmounted(() => {
+@@ -153,13 +221,13 @@ onUnmounted(() => {
+ 
+ <style lang="scss" scoped>
+ @import "@/assets/colors";
++@import "@/assets/skeleton";
+ 
+ .post {
+     display: block;
      width: 100%;
      padding: 0;
      border: 0;
 -    background: transparent;
-+    background-color: color-mix(
-+        in oklab,
-+        var(--md-sys-color-on-surface) 8%,
-+        var(--md-sys-color-surface)
-+    );
-+    // Per-item loading pulse behind the image, synced
-+    // globally; removed entirely once loaded
-+    @media (prefers-reduced-motion: no-preference) {
-+        animation: post-pulse 1.2s ease-in-out infinite;
-+    }
-+    &.loaded {
-+        animation: none;
-+        background-image: none;
-+        background-color: transparent;
-+    }
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -220,3 +264,23 @@ onUnmounted(() => {
-     opacity: 0.6;
- }
- </style>
-+
-+<style lang="scss" scoped>
-+@keyframes post-pulse {
-+    0%,
-+    100% {
-+        background-color: color-mix(
-+            in oklab,
-+            var(--md-sys-color-on-surface) 8%,
-+            var(--md-sys-color-surface)
-+        );
-+    }
-+    50% {
-+        background-color: color-mix(
-+            in oklab,
-+            var(--md-sys-color-on-surface) 18%,
-+            var(--md-sys-color-surface)
-+        );
-+    }
+@@ -170,6 +238,24 @@ onUnmounted(() => {
+     width: 100%;
+     height: 100%;
+     object-fit: cover;
++    position: relative;
 +}
-+</style>
++
++// Crossfade: image fades in (FallbackImage, 100ms) while the
++// skeleton fades out over the same 100ms, then unmounts
++.tile-skeleton {
++    position: absolute;
++    inset: 0;
++    opacity: 1;
++    transition: opacity 100ms linear;
++
++    &.fading {
++        opacity: 0;
++    }
++
++    @media (prefers-reduced-motion: reduce) {
++        transition: none;
++    }
+ }
+ 
+ .icons {
 diff --git a/client/src/router.test.ts b/client/src/router.test.ts
 index 919d1b5..d0811a5 100644
 --- a/client/src/router.test.ts

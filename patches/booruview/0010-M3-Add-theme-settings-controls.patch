@@ -1,15 +1,11 @@
-From 20735ff67d9de202e8042878751535d7932fae9f Mon Sep 17 00:00:00 2001
+From c7f53cdbef7fb426cef009a638d04684219a112f Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:26 -0500
 Subject: [PATCH] [M3] Add theme settings controls
 
 Expose presets, modes, styles and the freeform hue picker in settings.
 
-Assisted-By: OpenAI
-
-fold:theme
-
-Assisted-By: Meta
+Assisted-By: OpenAI, Meta
 ---
  .../components/sidebar/footer/Blacklist.vue   |   8 +-
  .../components/sidebar/footer/SettingsTab.vue | 645 ++++++++------

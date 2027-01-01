@@ -1,7 +1,10 @@
-From b7f9be7dd58db641a0bbd39aef55edb8d7c78f45 Mon Sep 17 00:00:00 2001
+From 39affd28faa3424490c69578b781a0718955d987 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:41:03 -0500
 Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
+
+Decouple the client build and runtime from the Material
+3 layer so each can change without breaking the other.
 
 Assisted-By: OpenAI
 ---

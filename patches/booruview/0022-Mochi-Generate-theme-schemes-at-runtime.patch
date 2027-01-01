@@ -1,10 +1,11 @@
-From 610a4beba17f05d9fca74076fa38230a0306c3e4 Mon Sep 17 00:00:00 2001
+From d8ae380fe4ac556039cc93e2cf439ac0c7a9f8d8 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
 
 Material Color Utilities loads lazily on first theme panel
-use and schemes generate in the browser for presets and freeform hues alike. Generated
+use and schemes generate in the browser for presets and freeform hues
+alike. Generated
 vars cache in localStorage for pre-paint, with the custom
 vars cache kept separate so preset selection cannot overwrite
 the freeform colour, and paper soft stays in the base CSS.
