@@ -1,4 +1,4 @@
-From df3b92df2b2b75beadacee794b2678475d8f2768 Mon Sep 17 00:00:00 2001
+From b117718ec01d93ee1a551fea0dff8a2825c66d24 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -25,7 +25,7 @@ Assisted-By: Meta
  .../fullscreen-view/ContentTab.test.ts        |  179 +-
  .../components/fullscreen-view/ContentTab.vue |  613 ++++-
  .../fullscreen-view/FullscreenView.test.ts    |   82 +-
- .../fullscreen-view/FullscreenView.vue        |  481 +++-
+ .../fullscreen-view/FullscreenView.vue        |  567 ++--
  .../components/fullscreen-view/InfoTab.vue    |   47 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   57 +
@@ -39,7 +39,7 @@ Assisted-By: Meta
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 22 files changed, 6089 insertions(+), 380 deletions(-)
+ 22 files changed, 6141 insertions(+), 414 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -619,7 +619,7 @@ index d98a10a..905bda8 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..4c5c93d 100644
+index abd188a..e091c25 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,57 @@
@@ -938,7 +938,7 @@ index abd188a..4c5c93d 100644
 +                        viewer?.querySelector<HTMLElement>(".screen-cover") ??
 +                        null,
 +                    bar:
-+                        viewer?.querySelector<HTMLElement>(".tab-menu") ?? null,
++                        viewer?.querySelector<HTMLElement>(".viewer-chrome") ?? null,
 +                };
 +            },
 +        });
@@ -1443,7 +1443,7 @@ index 67b84cb..32217bd 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..de8a129 100644
+index 3341518..dfd0956 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,26 +1,30 @@
@@ -1859,7 +1859,7 @@ index 3341518..de8a129 100644
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
      // can't override the back button behavior
-@@ -235,24 +410,38 @@ onUnmounted(() => {
+@@ -235,49 +410,112 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1905,7 +1905,48 @@ index 3341518..de8a129 100644
                  </KeepAlive>
              </div>
  
-@@ -262,22 +451,32 @@ onUnmounted(() => {
++            <!-- Astryx Lightbox chrome: close top-end, prev/next
++                 mid-edge, ghost buttons on a translucent backing,
++                 disabled (never unmounted) at the boundaries.
++                 The layer passes clicks through; buttons take
++                 their own. Chrome fade writes this layer. -->
++            <div class="viewer-chrome">
++                <button
++                    class="menu-btn chrome-btn chrome-close"
++                    @click="close()"
++                    title="close"
++                    aria-label="close"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >close</md-gb-icon
++                    >
++                </button>
++                <button
++                    class="menu-btn chrome-btn chrome-prev"
++                    title="previous image"
++                    aria-label="previous image"
++                    @click="showPrevPost"
++                    :disabled="prevPost === null"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >chevron_left</md-gb-icon
++                    >
++                </button>
++                <button
++                    class="menu-btn chrome-btn chrome-next"
++                    title="next image"
++                    aria-label="next image"
++                    @click="showNextPost"
++                    :disabled="nextPost === null"
++                >
++                    <md-gb-icon class="ui-icon" aria-hidden="true"
++                        >chevron_right</md-gb-icon
++                    >
++                </button>
++
+             <footer
+                 class="tab-menu"
+                 :class="{ flipped: store.settings.fullscreenViewMenuRotate }"
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1940,7 +1981,7 @@ index 3341518..de8a129 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +484,30 @@ onUnmounted(() => {
+@@ -285,46 +523,33 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1963,67 +2004,51 @@ index 3341518..de8a129 100644
                  </button>
 -                <a class="menu-btn" title="download" :href="downloadUrl">
 -                    <IconDownload class="bi" />
+-                </a>
+-                <div
+-                    :class="[
+-                        'separator',
+-                        store.settings.fullscreenViewMenuRotate &&
+-                            'separator-horizontal',
+-                    ]"
+-                ></div>
+-                <button
 +                <a
-+                    class="menu-btn"
+                     class="menu-btn"
+-                    title="previous image"
+-                    @click="showPrevPost"
+-                    :disabled="prevPost === null"
+-                >
+-                    <IconArrowLeft class="bi" />
+-                </button>
+-                <button
+-                    class="menu-btn"
+-                    title="next image"
+-                    @click="showNextPost"
+-                    :disabled="nextPost === null"
 +                    title="download"
 +                    aria-label="download"
 +                    :href="downloadUrl"
-+                >
+                 >
+-                    <IconArrowRight class="bi" />
+-                </button>
+-                <button
+-                    class="menu-btn close-btn"
+-                    @click="close()"
+-                    title="close"
+-                >
+-                    <IconXLg class="bi" />
+-                </button>
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
 +                        >download</md-gb-icon
 +                    >
-                 </a>
-                 <div
-                     :class="[
-@@ -300,29 +515,44 @@ onUnmounted(() => {
-                         store.settings.fullscreenViewMenuRotate &&
-                             'separator-horizontal',
-                     ]"
-+                    role="separator"
-+                    :aria-orientation="
-+                        store.settings.fullscreenViewMenuRotate
-+                            ? 'horizontal'
-+                            : 'vertical'
-+                    "
-                 ></div>
-                 <button
-                     class="menu-btn"
-                     title="previous image"
-+                    aria-label="previous image"
-                     @click="showPrevPost"
-                     :disabled="prevPost === null"
-                 >
--                    <IconArrowLeft class="bi" />
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >arrow_back</md-gb-icon
-+                    >
-                 </button>
-                 <button
-                     class="menu-btn"
-                     title="next image"
-+                    aria-label="next image"
-                     @click="showNextPost"
-                     :disabled="nextPost === null"
-                 >
--                    <IconArrowRight class="bi" />
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >arrow_forward</md-gb-icon
-+                    >
-                 </button>
-                 <button
-                     class="menu-btn close-btn"
-                     @click="close()"
-                     title="close"
-+                    aria-label="close"
-                 >
--                    <IconXLg class="bi" />
-+                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >close</md-gb-icon
-+                    >
-                 </button>
++                </a>
              </footer>
++            </div>
          </div>
-@@ -333,6 +563,7 @@ onUnmounted(() => {
+     </div>
+ </template>
+@@ -333,6 +558,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -2031,7 +2056,7 @@ index 3341518..de8a129 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +580,7 @@ onUnmounted(() => {
+@@ -349,6 +575,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -2039,7 +2064,7 @@ index 3341518..de8a129 100644
  }
  
  .tab {
-@@ -364,51 +596,49 @@ onUnmounted(() => {
+@@ -364,51 +591,85 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2052,14 +2077,14 @@ index 3341518..de8a129 100644
 -    box-shadow: 0 0 0.8rem #0009;
 -    padding: 0 0.2rem;
 +
-+    @supports (backdrop-filter: blur(16px)) {
-+        --container-color: color-mix(
-+            in oklab,
-+            var(--fullscreen-toolbar-surface) 88%,
-+            transparent
-+        );
-+        backdrop-filter: blur(16px);
-+    }
++    // No backdrop blur: it repaints every frame the image
++    // moves under the toolbar. Translucent backing only,
++    // as Astryx Lightbox chrome does.
++    --container-color: color-mix(
++        in oklab,
++        var(--fullscreen-toolbar-surface) 88%,
++        transparent
++    );
  
      &.flipped {
 +        @include md-toolbar-vertical;
@@ -2067,7 +2092,16 @@ index 3341518..de8a129 100644
      }
  }
  
--.menu-btn {
++/* Toolbar fade is written by the shared-element flight
++   (shared-element.ts); no pointer reach while travelling.
++   It remains keyboard-focusable throughout. */
++.viewer-enter-active .tab-menu,
++.viewer-leave-active .tab-menu {
++    pointer-events: none;
++}
++
++
+ .menu-btn {
 -    background: none;
 -    border: none;
 -    color: white;
@@ -2084,24 +2118,18 @@ index 3341518..de8a129 100644
 -            opacity: 1;
 -        }
 -    }
-+/* Toolbar fade is written by the shared-element flight
-+   (shared-element.ts); no pointer reach while travelling.
-+   It remains keyboard-focusable throughout. */
-+.viewer-enter-active .tab-menu,
-+.viewer-leave-active .tab-menu {
-+    pointer-events: none;
++    @include md-toolbar-action;
 +}
  
 -    &:disabled {
 -        opacity: 0.2;
 -        cursor: default;
 -    }
-+/* Toolbar backdrop blur stays enabled during gestures and
-+   repaint; will-change promotion on the image carries the
-+   frame cost. */
-+
-+.menu-btn {
-+    @include md-toolbar-action;
++.viewer-chrome {
++    position: absolute;
++    inset: 0;
++    z-index: 3;
++    pointer-events: none;
  }
  
 -.fav-btn {
@@ -2109,20 +2137,52 @@ index 3341518..de8a129 100644
 -        position: relative;
 -        top: 2px;
 -    }
-+.fav-btn[aria-pressed="true"] {
-+    --container-color: var(--md-sys-color-tertiary-container);
-+    --icon-color: var(--md-sys-color-on-tertiary-container);
++.chrome-btn {
++    position: absolute;
++    pointer-events: auto;
++    --container-color: color-mix(
++        in oklab,
++        var(--fullscreen-toolbar-surface) 75%,
++        transparent
++    );
++    --icon-color: var(--md-sys-color-on-surface);
++    background-color: var(--container-color);
++    border-radius: var(--md-sys-shape-corner-full);
 +}
  
 -    &.favorited {
 -        color: pink;
 -    }
++.chrome-close {
++    top: var(--md-sys-space-300);
++    inset-inline-end: var(--md-sys-space-300);
++}
++
++.chrome-prev,
++.chrome-next {
++    top: 50%;
++    translate: 0 -50%;
++}
++
++.chrome-prev {
++    inset-inline-start: var(--md-sys-space-300);
++}
++
++.chrome-next {
++    inset-inline-end: var(--md-sys-space-300);
++}
++
++.fav-btn[aria-pressed="true"] {
++    --container-color: var(--md-sys-color-tertiary-container);
++    --icon-color: var(--md-sys-color-on-tertiary-container);
++}
++
 +.fav-btn:not([aria-pressed="true"]) {
 +    --icon-color: var(--md-sys-color-tertiary);
  }
  
  @keyframes fav-thump {
-@@ -424,20 +654,17 @@ onUnmounted(() => {
+@@ -424,20 +685,4 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -2130,22 +2190,18 @@ index 3341518..de8a129 100644
 -    color: #bb9fce;
 -}
 -
- .separator {
-     width: 1px;
-     height: 36px;
-     margin: 0 0.4em;
+-.separator {
+-    width: 1px;
+-    height: 36px;
+-    margin: 0 0.4em;
 -    background-color: white;
 -    opacity: 0.3;
-+    background-color: var(--md-sys-color-outline-variant);
-     align-self: center;
- }
- 
- .separator-horizontal {
+-    align-self: center;
+-}
+-
+-.separator-horizontal {
 -    rotate: 90deg;
-+    width: 36px;
-+    height: 1px;
-+    margin: 0.4em 0;
- }
+-}
  </style>
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
 index 59d32c5..37cdc24 100644
@@ -2656,7 +2712,7 @@ index 0000000..abec406
 +});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts
 new file mode 100644
-index 0000000..df9a38b
+index 0000000..be145b1
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.ts
 @@ -0,0 +1,505 @@
@@ -3005,7 +3061,7 @@ index 0000000..df9a38b
 +function chromeOf(el: Element) {
 +    return {
 +        scrim: el.querySelector<HTMLElement>(".screen-cover"),
-+        bar: el.querySelector<HTMLElement>(".tab-menu"),
++        bar: el.querySelector<HTMLElement>(".viewer-chrome"),
 +    };
 +}
 +
