@@ -1,4 +1,4 @@
-From 898eaec7757d8b1d2815828c26df949b492e1f6a Mon Sep 17 00:00:00 2001
+From a95a99eb51fd4b94631cc40f978820bb48b56840 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -10,23 +10,24 @@ into loaded images instead of jump-cutting away.
 
 Assisted-By: OpenAI, Meta
 ---
- client/pnpm-lock.yaml                       |  11 +-
- client/src/App.vue                          | 130 +++++++++++---------
- client/src/components/FallbackImage.vue     |  38 +++++-
- client/src/components/LoadingResults.vue    |  56 ---------
- client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 101 ++++++++++++++-
- client/src/components/PostContent.vue       | 100 ++++++++++++++-
- client/src/router.test.ts                   |  17 +--
- client/src/router.ts                        |  16 ++-
- client/src/scroll-restore.test.ts           |   8 ++
- client/src/scroll-restore.ts                |  16 ++-
- client/src/searchable-route.ts              |   1 +
- client/src/store.ts                         |   4 +-
- client/src/views/FavoritesView.test.ts      |  14 ++-
- client/src/views/FavoritesView.vue          |   9 +-
- client/src/views/SearchResultsView.vue      |   6 +-
- 16 files changed, 419 insertions(+), 151 deletions(-)
+ client/pnpm-lock.yaml                         |  11 +-
+ client/src/App.vue                            | 130 ++++++++++--------
+ client/src/components/FallbackImage.vue       |  38 ++++-
+ client/src/components/LoadingResults.vue      |  56 --------
+ client/src/components/PostContainer.test.ts   |  43 +++++-
+ client/src/components/PostContainer.vue       | 101 +++++++++++++-
+ client/src/components/PostContent.vue         | 100 +++++++++++++-
+ .../fullscreen-view/FullscreenView.vue        |   7 +-
+ client/src/router.test.ts                     |  17 +--
+ client/src/router.ts                          |  16 ++-
+ client/src/scroll-restore.test.ts             |  29 +++-
+ client/src/scroll-restore.ts                  |  27 +++-
+ client/src/searchable-route.ts                |   1 +
+ client/src/store.ts                           |   4 +-
+ client/src/views/FavoritesView.test.ts        |  14 +-
+ client/src/views/FavoritesView.vue            |   9 +-
+ client/src/views/SearchResultsView.vue        |   6 +-
+ 17 files changed, 455 insertions(+), 154 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -769,6 +770,40 @@ index 017ee31..0ee9cd7 100644
  }
  
  .icons {
+diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
+index 874ba2f..0894805 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.vue
++++ b/client/src/components/fullscreen-view/FullscreenView.vue
+@@ -19,6 +19,7 @@ import {
+ } from "@/composable";
+ import { postAllowed } from "@/content-policy";
+ import { openingSample } from "@/opening-sample";
++import { suppressNextScrollRestore } from "@/scroll-restore";
+ import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
+ import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
+ import ScreenCover from "../ScreenCover.vue";
+@@ -422,6 +423,9 @@ function onBrowserBack(event: PopStateEvent) {
+         return;
+     }
+     wasClosedFromBackButton.value = true;
++    // The pop that closed the viewer must not restore scroll:
++    // the grid stayed put and may be scrolled mid-flight
++    suppressNextScrollRestore();
+     close();
+ }
+ 
+@@ -452,9 +456,10 @@ onUnmounted(() => {
+     document.removeEventListener("focusin", onFocusIn);
+     document.removeEventListener("keydown", onKeyDown, { capture: true });
+     window.removeEventListener("popstate", onBrowserBack);
+-    mainContainer.value.focus();
++    mainContainer.value.focus({ preventScroll: true });
+ 
+     if (!wasClosedFromBackButton.value && pushExtraRoute) {
++        suppressNextScrollRestore();
+         window.history.back();
+     }
+ 
 diff --git a/client/src/router.test.ts b/client/src/router.test.ts
 index 919d1b5..d0811a5 100644
 --- a/client/src/router.test.ts
@@ -822,61 +857,98 @@ index 8403041..93458f6 100644
 +    return undefined;
 +});
 diff --git a/client/src/scroll-restore.test.ts b/client/src/scroll-restore.test.ts
-index 1076aaa..1e38d03 100644
+index 1076aaa..ee170bb 100644
 --- a/client/src/scroll-restore.test.ts
 +++ b/client/src/scroll-restore.test.ts
-@@ -43,6 +43,14 @@ describe("scroll-restore", () => {
+@@ -1,5 +1,9 @@
+ import { afterEach, beforeEach, describe, expect, it } from "vitest";
+-import { captureScroll, restoreScroll } from "@/scroll-restore";
++import {
++    captureScroll,
++    restoreScroll,
++    suppressNextScrollRestore,
++} from "@/scroll-restore";
+ import store from "@/store";
+ import { resetStore } from "@/test-helpers";
+ 
+@@ -43,6 +47,29 @@ describe("scroll-restore", () => {
          expect(container.scrollTop).toBe(0);
      });
  
 +    it("keeps grid scroll made during dismiss flight, no snap-back", () => {
++        // Viewer open pushes a route: capture at 800. User
++        // scrolls to 1100 during the dismiss flight. Viewer
++        // unmount pops the route: capture on leave reads the
++        // new 1100, then restore gets the saved 800.
 +        container.scrollTop = 800;
 +        const saved = captureScroll();
 +        container.scrollTop = 1100;
++        suppressNextScrollRestore();
++        captureScroll();
 +        restoreScroll(saved);
 +        expect(container.scrollTop).toBe(1100);
++    });
++
++    it("suppress is consumed once, next restore applies", () => {
++        container.scrollTop = 1100;
++        suppressNextScrollRestore();
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(800);
 +    });
 +
      it("does not scroll while the fullscreen viewer is open", () => {
          container.scrollTop = 300;
          store.fullscreenPostIndex = 0;
 diff --git a/client/src/scroll-restore.ts b/client/src/scroll-restore.ts
-index 485fdc4..0a68086 100644
+index 485fdc4..b7161ab 100644
 --- a/client/src/scroll-restore.ts
 +++ b/client/src/scroll-restore.ts
-@@ -6,9 +6,12 @@ import {
+@@ -6,6 +6,25 @@ import {
  import { router } from "./router";
  import store from "./store";
  
-+let capturedTop: number | null = null;
++// The fullscreen viewer pushes a copy of the current route to
++// intercept the back button, and pops it on close. That pop is
++// not a page change: the grid never left, and the user may
++// have scrolled it during the dismiss flight. Restoring the
++// saved position would snap their scroll back, so the viewer
++// suppresses the one restore its pop triggers.
++let suppressRestore = false;
++let suppressTimer: ReturnType<typeof setTimeout> | undefined;
++
++export function suppressNextScrollRestore() {
++    suppressRestore = true;
++    clearTimeout(suppressTimer);
++    // Never eat a later, unrelated restore if the pop's
++    // restore never arrives
++    suppressTimer = setTimeout(() => {
++        suppressRestore = false;
++    }, 1000);
++}
 +
  export function captureScroll(): ScrollRestorationSessionEntry {
      const container = document.getElementById("scroll-container");
--    return { default: { top: container?.scrollTop ?? 0 } };
-+    capturedTop = container?.scrollTop ?? 0;
-+    return { default: { top: capturedTop } };
- }
- 
+     return { default: { top: container?.scrollTop ?? 0 } };
+@@ -14,11 +33,15 @@ export function captureScroll(): ScrollRestorationSessionEntry {
  export function restoreScroll(
-@@ -22,7 +25,18 @@ export function restoreScroll(
+     saved: ScrollRestorationSessionEntry | null | undefined,
+ ) {
+-    // The fullscreen viewer pushes a copy of the current route to intercept
+-    // the back button. Do not scroll while it is open.
++    // Do not scroll while the viewer is open
+     if (store.fullscreenPostIndex !== null) {
+         return;
+     }
++    if (suppressRestore) {
++        suppressRestore = false;
++        clearTimeout(suppressTimer);
++        return;
++    }
  
      const container = document.getElementById("scroll-container");
      if (container) {
-+        // User scrolled the grid during the dismiss flight:
-+        // keep their position, never snap back to the capture
-+        if (
-+            capturedTop !== null &&
-+            container.scrollTop !== capturedTop &&
-+            (saved?.default?.top ?? 0) === capturedTop
-+        ) {
-+            capturedTop = container.scrollTop;
-+            return;
-+        }
-         container.scrollTop = saved?.default?.top ?? 0;
-+        capturedTop = container.scrollTop;
-     }
- }
- 
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
 index e364fc1..6cff5b2 100644
 --- a/client/src/searchable-route.ts

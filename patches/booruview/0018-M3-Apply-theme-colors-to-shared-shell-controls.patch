@@ -1,4 +1,4 @@
-From 556d2b5112290314f9e5185ebd2e275c798aea42 Mon Sep 17 00:00:00 2001
+From 8db71f7dddd369b69470349574fcd20b30f04caf Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:27 -0500
 Subject: [PATCH] [M3] Apply theme colors to shared shell controls

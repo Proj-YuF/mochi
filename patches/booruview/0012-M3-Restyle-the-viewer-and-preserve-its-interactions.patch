@@ -1,4 +1,4 @@
-From 4c15b49645c954a443e939c8326471f76732c2f5 Mon Sep 17 00:00:00 2001
+From d0736128e577bf2927f60880a12f7ac58c14ba18 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -39,7 +39,7 @@ Assisted-By: Meta
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
- .../fullscreen-view/shared-element.test.ts    |  153 +
+ .../fullscreen-view/shared-element.test.ts    |  217 ++
  .../fullscreen-view/shared-element.ts         |  586 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
@@ -51,7 +51,7 @@ Assisted-By: Meta
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7578 insertions(+), 432 deletions(-)
+ 30 files changed, 7642 insertions(+), 432 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -3083,10 +3083,10 @@ index 0000000..fb68ecb
 +}
 diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
 new file mode 100644
-index 0000000..1b8b257
+index 0000000..054463b
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.test.ts
-@@ -0,0 +1,153 @@
+@@ -0,0 +1,217 @@
 +import { afterEach, describe, expect, it, vi } from "vitest";
 +import { cancelViewerEnter, viewerEnter, viewerLeave } from "./shared-element";
 +
@@ -3185,6 +3185,70 @@ index 0000000..1b8b257
 +        expect(tile.style.transition).toBe("");
 +        expect(img.style.transform).toBe("");
 +        expect(img.style.clipPath).toBe("");
++    });
++
++    it("leave flight chases grid scroll, landing on moved tile", async () => {
++        vi.stubGlobal("matchMedia", () => ({ matches: false }));
++        vi.spyOn(window, "getComputedStyle").mockReturnValue({
++            getPropertyValue: (name: string) =>
++                name.includes("duration")
++                    ? "500ms"
++                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
++        } as CSSStyleDeclaration);
++        const app = document.createElement("div");
++        app.className = "app";
++        const scroller = document.createElement("main");
++        scroller.id = "scroll-container";
++        scroller.scrollTop = 800;
++        const tileButton = document.createElement("button");
++        tileButton.setAttribute("aria-label", "Open post 7");
++        const tile = document.createElement("img");
++        Object.defineProperty(tile, "naturalWidth", { value: 800 });
++        vi.spyOn(tileButton, "getBoundingClientRect").mockReturnValue(
++            rect(10, 320, 100, 100),
++        );
++        tileButton.append(tile);
++        const viewer = document.createElement("div");
++        viewer.dataset.postId = "7";
++        const box = document.createElement("div");
++        box.className = "fullscreen-image-box";
++        const img = document.createElement("img");
++        img.className = "fullscreen-content";
++        Object.defineProperty(img, "naturalWidth", { value: 800 });
++        Object.defineProperty(img, "naturalHeight", { value: 1000 });
++        Object.defineProperty(img, "clientWidth", { value: 400 });
++        vi.spyOn(box, "getBoundingClientRect").mockReturnValue(
++            rect(0, 0, 400, 800),
++        );
++        vi.spyOn(img, "getBoundingClientRect").mockReturnValue(
++            rect(0, 150, 400, 800),
++        );
++        box.append(img);
++        viewer.append(box);
++        app.append(scroller, tileButton, viewer);
++        document.body.append(app);
++
++        const done = vi.fn();
++        viewerLeave(viewer, done);
++        // User scrolls grid 300px during flight: tile moves
++        // from top 320 to top 20, flight target chases it
++        scroller.scrollTop = 1100;
++        await new Promise((r) => setTimeout(r, 450));
++        // Landing transform for tile at (10, 20): translate
++        // (10, -30) scale(0.25). Unchased would land 300px
++        // lower at translate y 270.
++        const match = img.style.transform.match(
++            /translate\(([-\d.]+)px, ([-\d.]+)px\) scale\(([-\d.]+)\)/,
++        );
++        expect(match).not.toBeNull();
++        const [, tx, ty, s] = match!.map(Number);
++        expect(Math.abs(tx - 10)).toBeLessThan(5);
++        expect(Math.abs(ty - -30)).toBeLessThan(5);
++        expect(Math.abs(s - 0.25)).toBeLessThan(0.05);
++        expect(scroller.scrollTop).toBe(1100);
++        await new Promise((r) => setTimeout(r, 300));
++        expect(done).toHaveBeenCalledOnce();
++        expect(scroller.scrollTop).toBe(1100);
 +    });
 +
 +    it("grab during enter hands over the caught crop model", async () => {
