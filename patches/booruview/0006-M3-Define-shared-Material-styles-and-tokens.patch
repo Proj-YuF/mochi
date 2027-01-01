@@ -1,4 +1,4 @@
-From 376e1a7b47f8b767fb26a6c71f90fa1f7ab8a591 Mon Sep 17 00:00:00 2001
+From 0bda7ead13ef9bf2221c9aa005cd39c647a74d21 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -8,13 +8,13 @@ Provide reusable component styles and system tokens for the interface.
 Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
 ---
  client/src/assets/_buttons.scss          |  30 +-
- client/src/assets/_document.scss         |  58 +++-
+ client/src/assets/_document.scss         |  61 +++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
  client/src/assets/_md-button.scss        | 211 ++++++++++++++
  client/src/assets/_md-card.scss          |  36 +++
  client/src/assets/_md-chip.scss          | 127 +++++++++
- client/src/assets/_md-dialog.scss        |  89 ++++++
+ client/src/assets/_md-dialog.scss        |  94 ++++++
  client/src/assets/_md-form.scss          | 345 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
@@ -25,7 +25,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
  client/src/components/DropdownMenu.vue   |   2 +
- 18 files changed, 2037 insertions(+), 33 deletions(-)
+ 18 files changed, 2040 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -127,7 +127,7 @@ index c923003..db73721 100644
 +// Material 3 button styles; they override the classes above.
 +@import "./md-button";
 diff --git a/client/src/assets/_document.scss b/client/src/assets/_document.scss
-index 4384b70..c1f4801 100644
+index 4384b70..f412dac 100644
 --- a/client/src/assets/_document.scss
 +++ b/client/src/assets/_document.scss
 @@ -3,10 +3,15 @@
@@ -167,7 +167,7 @@ index 4384b70..c1f4801 100644
  
      &:first-child {
          margin-top: 0;
-@@ -69,12 +74,31 @@ li {
+@@ -69,27 +74,52 @@ li {
      margin-bottom: 0.2rem;
  }
  
@@ -181,10 +181,15 @@ index 4384b70..c1f4801 100644
      padding: 0.6rem;
 -    border-radius: 0.4rem;
 -    color: #aaa;
+-}
 +    border-radius: var(--md-sys-shape-corner-xs);
 +    caret-color: var(--md-sys-color-primary);
 +    color: var(--md-sys-color-on-surface);
-+
+ 
+-.mobile-noscroll {
+-    /* Only targets touch devices */
+-    @media (pointer: coarse) {
+-        overflow-y: hidden;
 +    &:hover {
 +        border-color: var(--md-sys-color-on-surface);
 +    }
@@ -199,11 +204,6 @@ index 4384b70..c1f4801 100644
 +    &:disabled {
 +        border-color: hsl(from var(--md-sys-color-on-surface) h s l / 12%);
 +        color: hsl(from var(--md-sys-color-on-surface) h s l / 38%);
-+    }
- }
- 
- .mobile-noscroll {
-@@ -84,12 +108,25 @@ select {
      }
  }
  
@@ -230,7 +230,7 @@ index 4384b70..c1f4801 100644
  .noscript {
      display: flex;
      justify-content: center;
-@@ -99,13 +136,14 @@ select {
+@@ -99,13 +129,14 @@ select {
  }
  
  .text-pink {
@@ -704,10 +704,10 @@ index 0000000..2ae98be
 +}
 diff --git a/client/src/assets/_md-dialog.scss b/client/src/assets/_md-dialog.scss
 new file mode 100644
-index 0000000..1b40767
+index 0000000..ced3447
 --- /dev/null
 +++ b/client/src/assets/_md-dialog.scss
-@@ -0,0 +1,89 @@
+@@ -0,0 +1,94 @@
 +// Material 3 dialogs, from material-web's dialog tokens
 +// (tokens/versions/latest/sass/_md-comp-dialog.scss; labs/gb
 +// has no dialog component at this pin). Used by the two modals
@@ -782,9 +782,14 @@ index 0000000..1b40767
 +    inline-size: min(400px, calc(100% - var(--md-sys-space-400)));
 +    max-block-size: calc(100% - var(--md-sys-space-400));
 +    overflow: auto;
++    // Scroll containment, not a root scroll lock: chaining
++    // stops here and on the backdrop (Modern Web Guidance)
++    overscroll-behavior: contain;
 +
 +    &::backdrop {
 +        @include md-dialog-scrim;
++        overflow: hidden;
++        overscroll-behavior: contain;
 +    }
 +}
 +

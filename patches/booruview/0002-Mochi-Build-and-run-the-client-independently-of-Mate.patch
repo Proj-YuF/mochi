@@ -1,4 +1,4 @@
-From 2b7b27a791af56d6ab3308fc1ea68fbfa66eb1b1 Mon Sep 17 00:00:00 2001
+From 71d06e41b8a70defc8858d5ad77e01bb579e42f3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:41:03 -0500
 Subject: [PATCH] [Mochi] Build and run the client independently of Material 3

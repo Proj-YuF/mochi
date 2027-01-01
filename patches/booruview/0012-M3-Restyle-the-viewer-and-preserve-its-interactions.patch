@@ -1,4 +1,4 @@
-From d0736128e577bf2927f60880a12f7ac58c14ba18 Mon Sep 17 00:00:00 2001
+From 324945e6c10621a696ca4fdd2d977e0b76058c07 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -29,17 +29,17 @@ Assisted-By: Meta
  client/src/components/PostContent.vue         |  103 +-
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   67 +-
- client/src/components/ScreenCover.vue         |    2 +-
+ client/src/components/ScreenCover.vue         |    4 +-
  .../fullscreen-view/ContentTab.test.ts        |  169 +-
- .../components/fullscreen-view/ContentTab.vue |  643 +++-
+ .../components/fullscreen-view/ContentTab.vue |  652 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  117 +-
- .../fullscreen-view/FullscreenView.vue        |  638 +++-
+ .../fullscreen-view/FullscreenView.vue        |  642 +++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
- .../components/fullscreen-view/InfoTab.vue    |  132 +-
+ .../components/fullscreen-view/InfoTab.vue    |  133 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
- .../fullscreen-view/shared-element.test.ts    |  217 ++
+ .../fullscreen-view/shared-element.test.ts    |  274 ++
  .../fullscreen-view/shared-element.ts         |  586 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
@@ -51,7 +51,7 @@ Assisted-By: Meta
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 7642 insertions(+), 432 deletions(-)
+ 30 files changed, 7706 insertions(+), 441 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -514,14 +514,16 @@ index f6b50b0..6cac951 100644
          style="display: none"
      />
 diff --git a/client/src/components/ScreenCover.vue b/client/src/components/ScreenCover.vue
-index 0a9f084..5828f33 100644
+index 0a9f084..4aebdd1 100644
 --- a/client/src/components/ScreenCover.vue
 +++ b/client/src/components/ScreenCover.vue
-@@ -12,7 +12,7 @@ const { blackout } = defineProps<{ blackout?: boolean }>();
+@@ -12,7 +12,9 @@ const { blackout } = defineProps<{ blackout?: boolean }>();
      z-index: 1;
      width: 100%;
      height: 100%;
 -    background-color: black;
++    overflow: hidden;
++    overscroll-behavior: contain;
 +    background-color: var(--md-sys-color-scrim);
      opacity: 0.9;
  
@@ -752,10 +754,10 @@ index d98a10a..288528b 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..01dd651 100644
+index abd188a..3ad6a41 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,66 @@
+@@ -1,24 +1,64 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
@@ -792,6 +794,8 @@ index abd188a..01dd651 100644
 -const leftNavBtn = useTemplateRef("leftNavBtn");
 -const rightNavBtn = useTemplateRef("rightNavBtn");
 -const { post } = defineProps<{ post: Post }>();
+-const htmlRoot = document.body.parentElement as HTMLElement;
+-const overscrollCssClass = "mobile-noscroll";
 +const gestureHost = inject(gestureHostKey)!;
 +// Function ref: the current slide lives inside the slot v-for
 +const imgRef = ref<{ img: HTMLImageElement | null } | null>(null);
@@ -826,15 +830,13 @@ index abd188a..01dd651 100644
 +    navigate?: (dir: -1 | 1) => Promise<void>;
 +}>();
 +const contentTab = useTemplateRef("contentTab");
- const htmlRoot = document.body.parentElement as HTMLElement;
- const overscrollCssClass = "mobile-noscroll";
  const isVideo = useIsVideo(() => post);
 -const emit = defineEmits(["prev", "next"]);
 +const emit = defineEmits(["dismiss"]);
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,6 +72,125 @@ const media = computed(() => [
+@@ -30,6 +70,125 @@ const media = computed(() => [
      },
  ]);
  
@@ -960,7 +962,7 @@ index abd188a..01dd651 100644
  const previewUrls = computed(() => {
      if (!post.lowres_url_optimized.length) {
          return [];
-@@ -37,46 +198,193 @@ const previewUrls = computed(() => {
+@@ -37,110 +196,291 @@ const previewUrls = computed(() => {
      return [post.lowres_url_optimized];
  });
  
@@ -1182,19 +1184,20 @@ index abd188a..01dd651 100644
          }
 -    }
 -});
+-
+-onMounted(() => {
+-    // Since the touch event isn't being blocked we need to prevent the user from
+-    // overscrolling the page (refresh by pulling down)
+-    htmlRoot.classList.add(overscrollCssClass);
+-});
 +    },
 +);
  
- onMounted(() => {
-     // Since the touch event isn't being blocked we need to prevent the user from
-@@ -85,62 +393,103 @@ onMounted(() => {
- });
- 
  onUnmounted(() => {
+-    htmlRoot.classList.remove(overscrollCssClass);
 +    mounted = false;
 +    zoomGestures?.dispose();
 +    zoomGestures = null;
-     htmlRoot.classList.remove(overscrollCssClass);
  });
  </script>
  
@@ -1341,7 +1344,7 @@ index abd188a..01dd651 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +498,103 @@ onUnmounted(() => {
+@@ -149,33 +489,103 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1666,7 +1669,7 @@ index 67b84cb..a01239d 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..874ba2f 100644
+index 3341518..fca104a 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,29 +1,50 @@
@@ -2351,7 +2354,18 @@ index 3341518..874ba2f 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +636,7 @@ onUnmounted(() => {
+@@ -341,6 +628,10 @@ onUnmounted(() => {
+     right: 0;
+     bottom: 0;
+     overflow: hidden;
++    // Non-scrollable scroll container: overscroll (pull to
++    // refresh included) is contained here instead of locking
++    // root overflow, which shifts layout and jumps scroll
++    overscroll-behavior: contain;
+     z-index: 2;
+ }
+ 
+@@ -349,6 +640,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -2359,7 +2373,7 @@ index 3341518..874ba2f 100644
  }
  
  .tab {
-@@ -364,53 +652,101 @@ onUnmounted(() => {
+@@ -364,53 +656,101 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2491,7 +2505,7 @@ index 3341518..874ba2f 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -424,20 +760,4 @@ onUnmounted(() => {
+@@ -424,20 +764,4 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -2560,7 +2574,7 @@ index af1e073..08663ad 100644
          const fetchMock = vi
              .fn()
 diff --git a/client/src/components/fullscreen-view/InfoTab.vue b/client/src/components/fullscreen-view/InfoTab.vue
-index 59d32c5..15e78e9 100644
+index 59d32c5..381a13c 100644
 --- a/client/src/components/fullscreen-view/InfoTab.vue
 +++ b/client/src/components/fullscreen-view/InfoTab.vue
 @@ -2,55 +2,89 @@
@@ -2729,7 +2743,7 @@ index 59d32c5..15e78e9 100644
      </div>
  </template>
  
-@@ -92,11 +151,14 @@ const styledTags = computed(() =>
+@@ -92,11 +151,15 @@ const styledTags = computed(() =>
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/mixin";
@@ -2738,13 +2752,14 @@ index 59d32c5..15e78e9 100644
  .tag-list {
      max-width: 800px;
      overflow-y: auto;
++    overscroll-behavior: contain;
      max-height: 100%;
 +    box-sizing: border-box;
 +    padding-bottom: calc(96px + env(safe-area-inset-bottom, 0px));
  
      @include hide-scrollbar;
  }
-@@ -108,4 +170,22 @@ const styledTags = computed(() =>
+@@ -108,4 +171,22 @@ const styledTags = computed(() =>
      gap: 10px;
      float: right;
  }
@@ -3083,10 +3098,10 @@ index 0000000..fb68ecb
 +}
 diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
 new file mode 100644
-index 0000000..054463b
+index 0000000..3ac57b7
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.test.ts
-@@ -0,0 +1,217 @@
+@@ -0,0 +1,274 @@
 +import { afterEach, describe, expect, it, vi } from "vitest";
 +import { cancelViewerEnter, viewerEnter, viewerLeave } from "./shared-element";
 +
@@ -3302,6 +3317,63 @@ index 0000000..054463b
 +        expect(caught!.clipY).toBeLessThan(0.1);
 +        expect(done).toHaveBeenCalledOnce();
 +        expect(tile.style.opacity).toBe("");
++    });
++
++    it("enter flight rect progresses through intermediate frames", async () => {
++        vi.stubGlobal("matchMedia", () => ({ matches: false }));
++        vi.spyOn(window, "getComputedStyle").mockReturnValue({
++            getPropertyValue: (name: string) =>
++                name.includes("duration")
++                    ? "500ms"
++                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
++        } as CSSStyleDeclaration);
++        const app = document.createElement("div");
++        app.className = "app";
++        const tileButton = document.createElement("button");
++        tileButton.setAttribute("aria-label", "Open post 7");
++        const tile = document.createElement("img");
++        Object.defineProperty(tile, "naturalWidth", { value: 800 });
++        vi.spyOn(tileButton, "getBoundingClientRect").mockReturnValue(
++            rect(10, 320, 100, 100),
++        );
++        tileButton.append(tile);
++        const viewer = document.createElement("div");
++        viewer.className = "fullscreen-viewer";
++        viewer.dataset.postId = "7";
++        const box = document.createElement("div");
++        box.className = "fullscreen-image-box";
++        const img = document.createElement("img");
++        img.className = "fullscreen-content";
++        Object.defineProperty(img, "naturalWidth", { value: 800 });
++        Object.defineProperty(img, "naturalHeight", { value: 1000 });
++        Object.defineProperty(img, "clientWidth", { value: 400 });
++        vi.spyOn(box, "getBoundingClientRect").mockReturnValue(
++            rect(0, 0, 400, 800),
++        );
++        box.append(img);
++        viewer.append(box);
++        app.append(tileButton, viewer);
++        document.body.append(app);
++
++        const scale = () =>
++            Number(img.style.transform.match(/scale\(([-\d.]+)\)/)?.[1]);
++        const done = vi.fn();
++        viewerEnter(viewer, done);
++        const samples: number[] = [scale()];
++        for (const wait of [80, 80, 80]) {
++            await new Promise((r) => setTimeout(r, wait));
++            samples.push(scale());
++        }
++        // Tile cover scale 0.25 to rest 1, no jump cut: every
++        // sample strictly between, monotonic progression
++        expect(samples[0]).toBeCloseTo(0.25, 2);
++        for (let i = 1; i < samples.length; i++) {
++            expect(samples[i]).toBeGreaterThan(samples[i - 1]);
++            expect(samples[i]).toBeLessThan(1);
++        }
++        await new Promise((r) => setTimeout(r, 300));
++        expect(done).toHaveBeenCalledOnce();
++        expect(img.style.transform).toBe("");
 +    });
 +});
 diff --git a/client/src/components/fullscreen-view/shared-element.ts b/client/src/components/fullscreen-view/shared-element.ts

@@ -1,4 +1,4 @@
-From a95a99eb51fd4b94631cc40f978820bb48b56840 Mon Sep 17 00:00:00 2001
+From b7e14125ef7d5baf9e0bffddb938425d4ac198f2 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -17,17 +17,18 @@ Assisted-By: OpenAI, Meta
  client/src/components/PostContainer.test.ts   |  43 +++++-
  client/src/components/PostContainer.vue       | 101 +++++++++++++-
  client/src/components/PostContent.vue         | 100 +++++++++++++-
- .../fullscreen-view/FullscreenView.vue        |   7 +-
+ .../fullscreen-view/FullscreenView.test.ts    |  20 +++
+ .../fullscreen-view/FullscreenView.vue        |  27 +++-
  client/src/router.test.ts                     |  17 +--
  client/src/router.ts                          |  16 ++-
- client/src/scroll-restore.test.ts             |  29 +++-
- client/src/scroll-restore.ts                  |  27 +++-
+ client/src/scroll-restore.test.ts             |  48 ++++++-
+ client/src/scroll-restore.ts                  |  46 ++++++-
  client/src/searchable-route.ts                |   1 +
  client/src/store.ts                           |   4 +-
  client/src/views/FavoritesView.test.ts        |  14 +-
  client/src/views/FavoritesView.vue            |   9 +-
  client/src/views/SearchResultsView.vue        |   6 +-
- 17 files changed, 455 insertions(+), 154 deletions(-)
+ 18 files changed, 533 insertions(+), 154 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -770,19 +771,87 @@ index 017ee31..0ee9cd7 100644
  }
  
  .icons {
+diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
+index a01239d..565f243 100644
+--- a/client/src/components/fullscreen-view/FullscreenView.test.ts
++++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
+@@ -5,6 +5,10 @@ import FullscreenView from "@/components/fullscreen-view/FullscreenView.vue";
+ import { useDownloadURL } from "@/composable";
+ import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ import { SearchQuery } from "@/search";
++import {
++    restoreScroll,
++    suppressNextScrollRestoreStalePop,
++} from "@/scroll-restore";
+ import store, { searchCache } from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+ 
+@@ -122,6 +126,9 @@ describe("FullscreenView", () => {
+         // Stub history methods used by the back-button integration
+         vi.spyOn(window.history, "pushState").mockImplementation(() => {});
+         vi.spyOn(window.history, "back").mockImplementation(() => {});
++        // Previous test's unmount armed a stale-pop suppress;
++        // its mocked history.back() never lands, so consume it
++        restoreScroll(null);
+     });
+ 
+     afterEach(() => {
+@@ -321,6 +328,19 @@ describe("FullscreenView", () => {
+         expect(store.fullscreenPostIndex).toBeNull();
+     });
+ 
++    it("stale pop from previous viewer does not close a reopened viewer", async () => {
++        await setupPosts(3);
++        // Previous viewer unmounted and called history.back();
++        // its popstate lands after this viewer mounts
++        suppressNextScrollRestoreStalePop();
++        mountView(1);
++        window.dispatchEvent(new PopStateEvent("popstate"));
++        expect(store.fullscreenPostIndex).toBe(1);
++        // A real back press after that still closes
++        window.dispatchEvent(new PopStateEvent("popstate"));
++        expect(store.fullscreenPostIndex).toBeNull();
++    });
++
+     it("on unmount calls history.back() when not closed via the back button", async () => {
+         await setupPosts(3);
+         const wrapper = mountView(0);
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 874ba2f..0894805 100644
+index fca104a..9153189 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -19,6 +19,7 @@ import {
+@@ -19,6 +19,11 @@ import {
  } from "@/composable";
  import { postAllowed } from "@/content-policy";
  import { openingSample } from "@/opening-sample";
-+import { suppressNextScrollRestore } from "@/scroll-restore";
++import {
++    staleViewerPopPending,
++    suppressNextScrollRestore,
++    suppressNextScrollRestoreStalePop,
++} from "@/scroll-restore";
  import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
  import "@/material-web/labs/gb/components/iconbutton/md-gb-icon-button";
  import ScreenCover from "../ScreenCover.vue";
-@@ -422,6 +423,9 @@ function onBrowserBack(event: PopStateEvent) {
+@@ -415,13 +420,28 @@ const isFavorited = computed(
+ const mainContainer = useMainContainer();
+ 
+ const wasClosedFromBackButton = ref(false);
++// Opening a different post right after a dismiss: the old
++// viewer's history.back() pop can land after this viewer
++// mounts. That stale pop is not a back press out of this
++// viewer; honouring it closes the new post mid-enter
++// (jump cut). The pending restore suppress marks it.
++let stalePopPending = staleViewerPopPending();
++const mountedAt = performance.now();
+ function onBrowserBack(event: PopStateEvent) {
++    if (stalePopPending && performance.now() - mountedAt < 1000) {
++        stalePopPending = false;
++        return;
++    }
++    stalePopPending = false;
+     // A back press that dismissed a menu over the viewer is not
+     // a back press out of the viewer
+     if (isBackDismissPopState(event)) {
          return;
      }
      wasClosedFromBackButton.value = true;
@@ -792,15 +861,19 @@ index 874ba2f..0894805 100644
      close();
  }
  
-@@ -452,9 +456,10 @@ onUnmounted(() => {
+@@ -452,9 +472,14 @@ onUnmounted(() => {
      document.removeEventListener("focusin", onFocusIn);
      document.removeEventListener("keydown", onKeyDown, { capture: true });
      window.removeEventListener("popstate", onBrowserBack);
 -    mainContainer.value.focus();
-+    mainContainer.value.focus({ preventScroll: true });
++    // Focus return only when no new viewer superseded this
++    // one; stealing focus mid-enter is a hitch source
++    if (store.fullscreenPostIndex === null) {
++        mainContainer.value.focus({ preventScroll: true });
++    }
  
      if (!wasClosedFromBackButton.value && pushExtraRoute) {
-+        suppressNextScrollRestore();
++        suppressNextScrollRestoreStalePop();
          window.history.back();
      }
  
@@ -857,21 +930,23 @@ index 8403041..93458f6 100644
 +    return undefined;
 +});
 diff --git a/client/src/scroll-restore.test.ts b/client/src/scroll-restore.test.ts
-index 1076aaa..ee170bb 100644
+index 1076aaa..958ab84 100644
 --- a/client/src/scroll-restore.test.ts
 +++ b/client/src/scroll-restore.test.ts
-@@ -1,5 +1,9 @@
+@@ -1,5 +1,11 @@
  import { afterEach, beforeEach, describe, expect, it } from "vitest";
 -import { captureScroll, restoreScroll } from "@/scroll-restore";
 +import {
 +    captureScroll,
 +    restoreScroll,
++    staleViewerPopPending,
 +    suppressNextScrollRestore,
++    suppressNextScrollRestoreStalePop,
 +} from "@/scroll-restore";
  import store from "@/store";
  import { resetStore } from "@/test-helpers";
  
-@@ -43,6 +47,29 @@ describe("scroll-restore", () => {
+@@ -43,6 +49,46 @@ describe("scroll-restore", () => {
          expect(container.scrollTop).toBe(0);
      });
  
@@ -898,14 +973,31 @@ index 1076aaa..ee170bb 100644
 +        expect(container.scrollTop).toBe(800);
 +    });
 +
++    it("stale pop pending only for the unmount back() path", () => {
++        container.scrollTop = 1100;
++        suppressNextScrollRestoreStalePop();
++        expect(staleViewerPopPending()).toBe(true);
++        // Pop lands while the new viewer is open: restore is
++        // suppressed and the stale marker is consumed
++        store.fullscreenPostIndex = 0;
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++        expect(staleViewerPopPending()).toBe(false);
++        // Back-button path arms no stale pop
++        suppressNextScrollRestore();
++        expect(staleViewerPopPending()).toBe(false);
++        restoreScroll({ default: { top: 800 } });
++        expect(container.scrollTop).toBe(1100);
++    });
++
      it("does not scroll while the fullscreen viewer is open", () => {
          container.scrollTop = 300;
          store.fullscreenPostIndex = 0;
 diff --git a/client/src/scroll-restore.ts b/client/src/scroll-restore.ts
-index 485fdc4..b7161ab 100644
+index 485fdc4..a186ac0 100644
 --- a/client/src/scroll-restore.ts
 +++ b/client/src/scroll-restore.ts
-@@ -6,6 +6,25 @@ import {
+@@ -6,6 +6,43 @@ import {
  import { router } from "./router";
  import store from "./store";
  
@@ -916,39 +1008,55 @@ index 485fdc4..b7161ab 100644
 +// saved position would snap their scroll back, so the viewer
 +// suppresses the one restore its pop triggers.
 +let suppressRestore = false;
++let stalePop = false;
 +let suppressTimer: ReturnType<typeof setTimeout> | undefined;
 +
-+export function suppressNextScrollRestore() {
++function armSuppress(stale: boolean) {
 +    suppressRestore = true;
++    stalePop = stale;
 +    clearTimeout(suppressTimer);
 +    // Never eat a later, unrelated restore if the pop's
 +    // restore never arrives
 +    suppressTimer = setTimeout(() => {
 +        suppressRestore = false;
++        stalePop = false;
 +    }, 1000);
++}
++
++export function suppressNextScrollRestore() {
++    armSuppress(false);
++}
++
++// Unmount path: history.back() is about to fire a popstate.
++// If a new viewer mounts before it lands, that stale pop
++// must not close the new viewer or cancel its enter flight
++export function suppressNextScrollRestoreStalePop() {
++    armSuppress(true);
++}
++
++export function staleViewerPopPending(): boolean {
++    return stalePop;
 +}
 +
  export function captureScroll(): ScrollRestorationSessionEntry {
      const container = document.getElementById("scroll-container");
      return { default: { top: container?.scrollTop ?? 0 } };
-@@ -14,11 +33,15 @@ export function captureScroll(): ScrollRestorationSessionEntry {
+@@ -14,8 +51,13 @@ export function captureScroll(): ScrollRestorationSessionEntry {
  export function restoreScroll(
      saved: ScrollRestorationSessionEntry | null | undefined,
  ) {
 -    // The fullscreen viewer pushes a copy of the current route to intercept
 -    // the back button. Do not scroll while it is open.
++    if (suppressRestore) {
++        suppressRestore = false;
++        stalePop = false;
++        clearTimeout(suppressTimer);
++        return;
++    }
 +    // Do not scroll while the viewer is open
      if (store.fullscreenPostIndex !== null) {
          return;
      }
-+    if (suppressRestore) {
-+        suppressRestore = false;
-+        clearTimeout(suppressTimer);
-+        return;
-+    }
- 
-     const container = document.getElementById("scroll-container");
-     if (container) {
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
 index e364fc1..6cff5b2 100644
 --- a/client/src/searchable-route.ts

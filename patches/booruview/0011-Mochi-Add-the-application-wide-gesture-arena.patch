@@ -1,4 +1,4 @@
-From 5dfead0ce83b3e1a04ce3be43b3fc60a24913500 Mon Sep 17 00:00:00 2001
+From ba5b692b4abe77da9171a2e6906ec20a95369b3d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
