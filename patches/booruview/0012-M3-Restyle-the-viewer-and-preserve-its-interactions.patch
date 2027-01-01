@@ -1,4 +1,4 @@
-From 0625697164775f68e8d39568811ff75a0269ece5 Mon Sep 17 00:00:00 2001
+From 92f58a43bbf78cbfc5fe92a193188b01b3518d24 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -18,7 +18,7 @@ while drag-scrubbed, landing exactly on the tile.
 Assisted-By: Meta
 ---
  client/src/components/PostContent.test.ts     |    5 +-
- client/src/components/PostContent.vue         |   79 +-
+ client/src/components/PostContent.vue         |  103 +-
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   55 +-
  client/src/components/ScreenCover.vue         |    2 +-
@@ -39,7 +39,7 @@ Assisted-By: Meta
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 22 files changed, 6065 insertions(+), 380 deletions(-)
+ 22 files changed, 6089 insertions(+), 380 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -71,7 +71,7 @@ index 83d6406..5c18304 100644
  
      it("renders the GIF label for gif posts", async () => {
 diff --git a/client/src/components/PostContent.vue b/client/src/components/PostContent.vue
-index 584571a..9c05a20 100644
+index 584571a..9fae447 100644
 --- a/client/src/components/PostContent.vue
 +++ b/client/src/components/PostContent.vue
 @@ -1,11 +1,9 @@
@@ -88,11 +88,33 @@ index 584571a..9c05a20 100644
  
  const { cropped, index, maxHeight, renderHeight, post, scrollContainer } =
      defineProps<{
-@@ -43,6 +41,25 @@ const media = computed(() => [
+@@ -43,6 +41,47 @@ const media = computed(() => [
  const showImage = ref(false);
  const containerRef = useTemplateRef("container");
  
++let downAt: { x: number; y: number; t: number } | null = null;
++let lastOpenedAt = 0;
++function onPointerDown(e: PointerEvent) {
++    downAt = { x: e.clientX, y: e.clientY, t: performance.now() };
++}
++function onPointerUp(e: PointerEvent) {
++    // Tap-open on pointerup: click can be suppressed while a
++    // dismiss flight plays, and opening must be instant then.
++    // Movement/time gates keep scroll and long-press out.
++    if (
++        downAt &&
++        performance.now() - downAt.t < 500 &&
++        Math.hypot(e.clientX - downAt.x, e.clientY - downAt.y) < 10
++    ) {
++        openPost();
++    }
++    downAt = null;
++}
 +function openPost() {
++    if (performance.now() - lastOpenedAt < 500) {
++        return;
++    }
++    lastOpenedAt = performance.now();
 +    // Hold the tile's already-displayed image as the viewer's initial
 +    // sample until the shared-element enter travel finishes (the
 +    // <Transition> hooks in shared-element.ts release it), so the
@@ -114,7 +136,7 @@ index 584571a..9c05a20 100644
  // Load images that are close to being visible
  const preloadImageViewportDistance = "1200px";
  const scrollObserver = new IntersectionObserver(onIntersectionChange, {
-@@ -79,35 +96,46 @@ onUnmounted(() => {
+@@ -79,35 +118,48 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -126,6 +148,8 @@ index 584571a..9c05a20 100644
          :style="{ maxHeight: maxHeight + 'px', height: renderHeight + 'px' }"
 -        @click="store.fullscreenPostIndex = index"
 +        @click="openPost"
++        @pointerdown="onPointerDown"
++        @pointerup="onPointerUp"
          ref="container"
      >
          <FallbackImage v-if="showImage" class="content" :media="media" />
@@ -175,7 +199,7 @@ index 584571a..9c05a20 100644
      break-inside: avoid;
      font-size: 0;
      position: relative;
-@@ -129,14 +157,13 @@ onUnmounted(() => {
+@@ -129,14 +181,13 @@ onUnmounted(() => {
      opacity: 0.5;
      border-radius: 9999px;
      padding: 0.5em 0.5em;
@@ -193,7 +217,7 @@ index 584571a..9c05a20 100644
          filter: drop-shadow(0 0 3px black);
      }
  
-@@ -148,21 +175,19 @@ onUnmounted(() => {
+@@ -148,21 +199,19 @@ onUnmounted(() => {
      }
  
      .fav-icon {
