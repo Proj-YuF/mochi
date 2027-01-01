@@ -1,4 +1,4 @@
-From b117718ec01d93ee1a551fea0dff8a2825c66d24 Mon Sep 17 00:00:00 2001
+From 4c160b48af01e6881c113068a7a74656ab8f86cc Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -1443,7 +1443,7 @@ index 67b84cb..32217bd 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..dfd0956 100644
+index 3341518..dbf5f0a 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
 @@ -1,26 +1,30 @@
@@ -1929,7 +1929,7 @@ index 3341518..dfd0956 100644
 +                    :disabled="prevPost === null"
 +                >
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >chevron_left</md-gb-icon
++                        >arrow_back</md-gb-icon
 +                    >
 +                </button>
 +                <button
@@ -1940,7 +1940,7 @@ index 3341518..dfd0956 100644
 +                    :disabled="nextPost === null"
 +                >
 +                    <md-gb-icon class="ui-icon" aria-hidden="true"
-+                        >chevron_right</md-gb-icon
++                        >arrow_forward</md-gb-icon
 +                    >
 +                </button>
 +
