@@ -1,4 +1,4 @@
-From 27f1a11147ed7b771b64d6209e2ef2efa881a4b5 Mon Sep 17 00:00:00 2001
+From 001173cb8f9b158c94f28fb4470ca447d64fe49c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:31:12 -0500
 Subject: [PATCH] [M3] Style disclosures and feedback surfaces
@@ -1017,7 +1017,7 @@ index a3aaef3..07ccd3a 100644
                  ><md-gb-icon class="icon-filled ui-icon" aria-hidden="true"
                      >send</md-gb-icon
 diff --git a/client/src/main.test.ts b/client/src/main.test.ts
-index fd8c880..513c7ab 100644
+index 96e5360..9670d3f 100644
 --- a/client/src/main.test.ts
 +++ b/client/src/main.test.ts
 @@ -9,7 +9,7 @@ const storeMocks = vi.hoisted(() => ({
@@ -1029,7 +1029,7 @@ index fd8c880..513c7ab 100644
  }));
  
  vi.mock("./store", () => ({
-@@ -66,7 +66,7 @@ describe("app bootstrap (main.ts)", () => {
+@@ -62,7 +62,7 @@ describe("app bootstrap (main.ts)", () => {
          storeMocks.fetchAccountDataDebounced.mockClear();
          storeMocks.notifyAppOutdated.mockClear();
          storeMocks.settings.checkForUpdates = true;
@@ -1038,7 +1038,7 @@ index fd8c880..513c7ab 100644
          fetchMock.mockReset();
          vi.stubGlobal("fetch", fetchMock);
          document.body.innerHTML = "";
-@@ -75,7 +75,9 @@ describe("app bootstrap (main.ts)", () => {
+@@ -71,7 +71,9 @@ describe("app bootstrap (main.ts)", () => {
      it("loads data on mount", async () => {
          app = (await import("./main")).app;
  
@@ -1049,7 +1049,7 @@ index fd8c880..513c7ab 100644
          expect(storeMocks.fetchAccountData).toHaveBeenCalledTimes(1);
      });
  
-@@ -101,16 +103,17 @@ describe("app bootstrap (main.ts)", () => {
+@@ -97,16 +99,17 @@ describe("app bootstrap (main.ts)", () => {
          expect(fetchMock).toHaveBeenCalledWith("/mochi-version.json", {
              cache: "no-store",
          });
@@ -1073,7 +1073,7 @@ index fd8c880..513c7ab 100644
      });
  
      it("does not toast when the version did not change", async () => {
-@@ -120,7 +123,7 @@ describe("app bootstrap (main.ts)", () => {
+@@ -116,7 +119,7 @@ describe("app bootstrap (main.ts)", () => {
          app = (await import("./main")).app;
          await vi.advanceTimersByTimeAsync(60_000);
  
@@ -1082,7 +1082,7 @@ index fd8c880..513c7ab 100644
      });
  
      it("survives a version check failure", async () => {
-@@ -130,7 +133,7 @@ describe("app bootstrap (main.ts)", () => {
+@@ -126,7 +129,7 @@ describe("app bootstrap (main.ts)", () => {
          app = (await import("./main")).app;
          await vi.advanceTimersByTimeAsync(60_000);
  
@@ -1092,7 +1092,7 @@ index fd8c880..513c7ab 100644
      });
  
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 4db9071..4b6c8c5 100644
+index f5b1ea7..7e17456 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
 @@ -4,6 +4,7 @@ import "virtual:mochi-theme.css";
@@ -1102,8 +1102,8 @@ index 4db9071..4b6c8c5 100644
 +import { initBackDismiss } from "./back-dismiss";
  import { patchFetch } from "./fetch";
  import { isLocalStorageSchemaVersionStale } from "./migrations";
- import { initRipple } from "./ripple/ripple";
-@@ -48,19 +49,22 @@ if (buildId) {
+ import { router } from "./router";
+@@ -47,19 +48,22 @@ if (buildId) {
              if (version === buildId || notifiedBuilds.has(version)) return;
  
              notifiedBuilds.add(version);
@@ -1129,8 +1129,8 @@ index 4db9071..4b6c8c5 100644
 -// fetchAccountData reports its own failures via toast
 +// fetchAccountData reports its own failures via snackbar
  store.fetchAccountData().catch(() => {});
- initRipple();
  
+ export const app = createApp(App);
 diff --git a/client/src/views/LandingView.vue b/client/src/views/LandingView.vue
 index 170ba2c..777a62a 100644
 --- a/client/src/views/LandingView.vue

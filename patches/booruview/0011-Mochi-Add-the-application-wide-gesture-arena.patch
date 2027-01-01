@@ -1,4 +1,4 @@
-From 1079ad42569afd441afeb4b577ddf38372543e6a Mon Sep 17 00:00:00 2001
+From 8ebabe83af1045389f4852c1e388313e67d95dc9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -20,18 +20,90 @@ removed without touching the others.
 
 Assisted-By: Meta
 ---
- client/src/animation-registry.test.ts |  77 ++++
- client/src/animation-registry.ts      | 130 +++++++
- client/src/gesture-arena.test.ts      | 282 +++++++++++++++
- client/src/gesture-arena.ts           | 496 ++++++++++++++++++++++++++
- client/src/motion-flags.ts            |  29 ++
- 5 files changed, 1014 insertions(+)
+ client/src/App.vue                            |  29 +-
+ client/src/animation-registry.test.ts         |  77 ++
+ client/src/animation-registry.ts              | 130 +++
+ client/src/components/DropdownMenu.test.ts    |  10 +-
+ .../src/components/search/SearchForm.test.ts  |   5 +
+ client/src/composable.ts                      |  11 +-
+ client/src/gesture-arena.test.ts              | 324 ++++++++
+ client/src/gesture-arena.ts                   | 758 ++++++++++++++++++
+ client/src/main.test.ts                       |   4 -
+ client/src/main.ts                            |   2 -
+ client/src/motion-flags.ts                    |  27 +
+ client/src/ripple/ripple.ts                   | 130 +--
+ 12 files changed, 1428 insertions(+), 79 deletions(-)
  create mode 100644 client/src/animation-registry.test.ts
  create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
  create mode 100644 client/src/gesture-arena.ts
  create mode 100644 client/src/motion-flags.ts
 
+diff --git a/client/src/App.vue b/client/src/App.vue
+index 2d16aa0..36ba468 100644
+--- a/client/src/App.vue
++++ b/client/src/App.vue
+@@ -20,6 +20,15 @@ import NightlyMaintenanceBanner from "./components/NightlyMaintenanceBanner.vue"
+ import Toast from "./components/Toast.vue";
+ import ChipMenu from "./components/tag-chip/ChipMenu.vue";
+ import { useDontShowAgain, useRelativeTime } from "./composable";
++import { createGestureHost, gestureHostKey } from "./gesture-arena";
++import { initRipple } from "./ripple/ripple";
++
++// One gesture arena host at the app root owns every pointer
++// listener; surfaces register recognizers against their element.
++const gestureHost = createGestureHost();
++provide(gestureHostKey, gestureHost);
++initRipple(gestureHost);
++const appRef = useTemplateRef<HTMLElement>("appRef");
+ 
+ const mainContainer = useTemplateRef("main");
+ provide("mainContainer", readonly(mainContainer));
+@@ -65,16 +74,20 @@ function onOpen() {
+     showFeedbackModal.value = true;
+ }
+ 
+-onMounted(() =>
+-    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen),
+-);
++onMounted(() => {
++    if (appRef.value) {
++        gestureHost.attach(appRef.value);
++    }
++    store.onOpenFeedbackModal.addEventListener("open_feedback_modal", onOpen);
++});
+ 
+-onUnmounted(() =>
++onUnmounted(() => {
++    gestureHost.dispose();
+     store.onOpenFeedbackModal.removeEventListener(
+         "open_feedback_modal",
+         onOpen,
+-    ),
+-);
++    );
++});
+ </script>
+ 
+ <template>
+@@ -83,6 +96,7 @@ onUnmounted(() =>
+             <!-- banners go here -->
+ 
+             <div
++                ref="appRef"
+                 class="app"
+                 :class="{
+                     'sidebar-closed': store.settings.sidebarClosed,
+@@ -161,6 +175,9 @@ main {
+     flex: 1;
+     min-height: 0;
+     overflow-y: auto;
++    // Vertical scroll stays native; viewer surfaces declare
++    // touch-action: none through their arena registration
++    touch-action: pan-y;
+     overscroll-behavior-x: contain;
+     position: relative;
+ 
 diff --git a/client/src/animation-registry.test.ts b/client/src/animation-registry.test.ts
 new file mode 100644
 index 0000000..3dc50fa
@@ -251,14 +323,111 @@ index 0000000..717d35f
 +        },
 +    };
 +}
+diff --git a/client/src/components/DropdownMenu.test.ts b/client/src/components/DropdownMenu.test.ts
+index ac85958..6ad7b85 100644
+--- a/client/src/components/DropdownMenu.test.ts
++++ b/client/src/components/DropdownMenu.test.ts
+@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick } from "vue";
+ import DropdownMenu from "@/components/DropdownMenu.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ 
+ const MENU_RECT = new DOMRect(0, 0, 160, 300);
+ 
+@@ -79,9 +80,13 @@ function mountDropdown({
+     show = true,
+     el,
+ }: { show?: boolean; el?: HTMLElement | null } = {}) {
++    const host = createGestureHost();
++    host.attach(document.body);
+     return mount(DropdownMenu, {
+         props: { el: el !== undefined ? () => el : () => anchorEl, show },
+         slots: { default: SLOT },
++        attachTo: document.body,
++        global: { provide: { [gestureHostKey as symbol]: host } },
+     });
+ }
+ 
+@@ -210,10 +215,13 @@ describe("DropdownMenu", () => {
+             expect(dropdown()).not.toBeNull();
+         });
+ 
+-
+         it("menuitem click closes, data-keep-open item does not", async () => {
+             document.body.appendChild(anchorEl!);
++            const host = createGestureHost();
++            host.attach(document.body);
+             wrapper = mount(DropdownMenu, {
++                attachTo: document.body,
++                global: { provide: { [gestureHostKey as symbol]: host } },
+                 props: {
+                     el: () => anchorEl,
+                     show: true,
+diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
+index e688e11..b1588b3 100644
+--- a/client/src/components/search/SearchForm.test.ts
++++ b/client/src/components/search/SearchForm.test.ts
+@@ -2,6 +2,7 @@ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick } from "vue";
+ import SearchForm from "@/components/search/SearchForm.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ import SearchSuggestions from "@/components/search/Suggestions.vue";
+ import { SearchQuery } from "@/search";
+ import store, { searchCache } from "@/store";
+@@ -16,10 +17,14 @@ const tag = (name: string, type: TagType = "tag"): Tag => ({
+ const mounted: ReturnType<typeof mount>[] = [];
+ 
+ function mountForm(routeName = "search") {
++    const host = createGestureHost();
++    host.attach(document.body);
+     const w = mount(SearchForm, {
++        attachTo: document.body,
+         global: {
+             mocks: { $route: { name: routeName } },
+             stubs: { QuickTagsButton: true },
++            provide: { [gestureHostKey as symbol]: host },
+         },
+     });
+     mounted.push(w);
+diff --git a/client/src/composable.ts b/client/src/composable.ts
+index 8060174..5f5e2f6 100644
+--- a/client/src/composable.ts
++++ b/client/src/composable.ts
+@@ -14,6 +14,7 @@ import {
+     toValue,
+     watch,
+ } from "vue";
++import { gestureHostKey } from "./gesture-arena";
+ import store from "./store";
+ import type { RefOrGetter } from "./types";
+ 
+@@ -92,8 +93,14 @@ export function useDismiss(
+         }
+     }
+ 
+-    onMounted(() => document.addEventListener("click", handler));
+-    onUnmounted(() => document.removeEventListener("click", handler));
++    // Menu dismiss clicks arrive through the arena host watcher,
++    // not a parallel document listener.
++    const host = inject(gestureHostKey)!;
++    let unwatch: (() => void) | null = null;
++    onMounted(() => {
++        unwatch = host.watch({ onClick: handler });
++    });
++    onUnmounted(() => unwatch?.());
+ }
+ 
+ export function useIsVideo(post: RefOrGetter<Post>): ComputedRef<boolean> {
 diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
 new file mode 100644
-index 0000000..3fdab09
+index 0000000..0fdeb7d
 --- /dev/null
 +++ b/client/src/gesture-arena.test.ts
-@@ -0,0 +1,282 @@
+@@ -0,0 +1,324 @@
 +import { describe, expect, it, vi } from "vitest";
-+import { createGestureArena, type GestureRecognizer } from "./gesture-arena";
++import { createGestureHost, type GestureRecognizer } from "./gesture-arena";
 +
 +// The arena is application-wide: surfaces register recognizers and
 +// the arena owns pointer tracking, capture, and competition. One
@@ -307,8 +476,15 @@ index 0000000..3fdab09
 +    el.setPointerCapture = vi.fn((id: number) => captured.add(id));
 +    el.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
 +    el.hasPointerCapture = vi.fn((id: number) => captured.has(id));
-+    const arena = createGestureArena(el, recognizers, opts);
-+    return { el, arena, captured };
++    const host = createGestureHost();
++    host.attach(document.body);
++    document.body.setPointerCapture = vi.fn((id: number) => captured.add(id));
++    document.body.releasePointerCapture = vi.fn((id: number) =>
++        captured.delete(id),
++    );
++    document.body.hasPointerCapture = vi.fn((id: number) => captured.has(id));
++    const arena = host.register(recognizers, { surface: el, ...opts });
++    return { el, arena, captured, host };
 +}
 +
 +describe("gesture arena", () => {
@@ -374,7 +550,7 @@ index 0000000..3fdab09
 +        expect(captured.has(1)).toBe(false);
 +
 +        fire(el, "pointerdown", 1, 0, 0);
-+        fire(el, "lostpointercapture", 1, 0, 0);
++        fire(document.body, "lostpointercapture", 1, 0, 0);
 +        expect(tap.onCancel).not.toHaveBeenCalled();
 +        expect(captured.has(1)).toBe(false);
 +    });
@@ -404,7 +580,7 @@ index 0000000..3fdab09
 +        const { el, captured } = setup([recognizer("tap")]);
 +        fire(el, "pointerdown", 1, 0, 0);
 +        fire(el, "pointerup", 1, 0, 0);
-+        expect(el.releasePointerCapture).toHaveBeenCalledWith(1);
++        expect(document.body.releasePointerCapture).toHaveBeenCalledWith(1);
 +        expect(captured.size).toBe(0);
 +    });
 +
@@ -538,22 +714,62 @@ index 0000000..3fdab09
 +        arena.dispose();
 +        expect(pan.onCancel).toHaveBeenCalledOnce();
 +    });
++
++    it("surface eligibility, simultaneous, watcher, and wheel dispatch", () => {
++        const pan = recognizer("pan", {
++            shouldBegin: vi.fn((e) => e.translation.x > 10),
++            simultaneousWith: ["catch"],
++        });
++        const catcher = recognizer("catch", {
++            shouldBegin: vi.fn(() => true),
++        });
++        const watcher = recognizer("watch", { claimsTouches: false });
++        const onWheel = vi.fn(() => true);
++        const { el, host } = setup([pan, catcher, watcher], { onWheel });
++        const outside = document.createElement("div");
++        document.body.append(outside);
++        fire(outside, "pointerdown", 1, 0, 0);
++        fire(outside, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).not.toHaveBeenCalled();
++        fire(outside, "pointerup", 1, 30, 0);
++
++        fire(el, "pointerdown", 1, 0, 0);
++        fire(el, "pointermove", 1, 30, 0);
++        expect(pan.onBegin).toHaveBeenCalledOnce();
++        expect(catcher.onBegin).toHaveBeenCalledOnce();
++        expect(watcher.onMove).toHaveBeenCalled();
++        expect(watcher.onCancel).not.toHaveBeenCalled();
++        fire(el, "pointerup", 1, 30, 0);
++        expect(pan.onEnd).toHaveBeenCalledOnce();
++        expect(catcher.onEnd).toHaveBeenCalledOnce();
++
++        const wheel = new WheelEvent("wheel", { bubbles: true, cancelable: true });
++        el.dispatchEvent(wheel);
++        expect(onWheel).toHaveBeenCalledOnce();
++        expect(wheel.defaultPrevented).toBe(true);
++        host.dispose();
++    });
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..8c5f410
+index 0000000..67b6851
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,496 @@
-+// Application-wide gesture arena, modelled on Astryx's GestureHost:
-+// a surface registers recognizers, the arena owns pointer tracking
-+// and capture, and recognizers compete for each gesture. The first
+@@ -0,0 +1,758 @@
++// Application-wide gesture arena host, ported from Astryx's
++// GestureHost/GestureArena architecture: one host at the app
++// root owns every pointer listener, capture, velocity tracking,
++// and arbitration. Surfaces register recognizers against their
++// own element; a recognizer only competes for gestures that
++// start inside its surface, so exclusions are surface rules in
++// the arena, not exclusion lists in a global handler. The first
 +// recognizer whose hysteresis passes wins and the rest are
-+// cancelled; a recognizer that can preempt (pinch) may take over
-+// from the winner. Pointer cancel and lost capture settle as
-+// cancel, never as a tap. Surfaces (viewer, drawer, ...) supply
-+// only recognizer logic; capture release and competition live here
-+// once, so every surface gets the same settle semantics.
++// cancelled, simultaneous recognizers share the gesture, a
++// preempting recognizer (pinch) may take over, and watchers
++// (claimsTouches: false) observe without claiming. Pointer
++// cancel and lost capture settle as cancel, never as a tap.
++
++import type { InjectionKey } from "vue";
 +
 +export type ArenaPointer = {
 +    id: number;
@@ -596,6 +812,12 @@ index 0000000..8c5f410
 +    canPreempt?: (e: ArenaEvent) => boolean;
 +    /** Wins at pointerup if nothing began (tap) */
 +    winsOnUp?: (e: ArenaEvent) => boolean;
++    /** Recognizers this one may run alongside instead of cancelling */
++    simultaneousWith?: readonly string[];
++    /** Wins-on-up only if these recognizers failed to begin */
++    requireToFail?: readonly string[];
++    /** False = watcher: receives moves, never claims or is cancelled */
++    claimsTouches?: boolean;
 +    onBegin?: (e: ArenaEvent) => void;
 +    onMove?: (e: ArenaEvent) => void;
 +    /** A tracked pointer lifted; the gesture may still continue */
@@ -606,12 +828,14 @@ index 0000000..8c5f410
 +    onCancel?: (e: ArenaEvent) => void;
 +};
 +
-+export type GestureArenaOptions = {
-+    /** Reject a pointer entirely (e.g. native video controls) */
++export type GestureRegistrationOptions = {
++    /** Element the gesture must start inside to compete */
++    surface: HTMLElement | (() => HTMLElement | null);
++    /** Reject this surface's pointers entirely (native controls) */
 +    shouldTrack?: (e: PointerEvent) => boolean;
-+    /** First pointer down, before competition starts */
++    /** First pointer down inside the surface, before competition */
 +    onGestureStart?: (e: ArenaEvent) => void;
-+    /** Every pointer down, including joining fingers */
++    /** Every pointer down inside the surface, joining fingers too */
 +    onPointerDown?: (e: ArenaEvent) => void;
 +    /** Last pointer settled, after end/cancel delivery */
 +    onIdle?: () => void;
@@ -622,13 +846,19 @@ index 0000000..8c5f410
 +    /** Delay capture until a recognizer wins, so a stationary
 +     * tap still reaches native controls under the surface */
 +    captureOnBegin?: boolean;
-+    /** Extra pointers past this are not tracked at all */
++    /** Extra pointers past this are not tracked for this surface */
 +    maxPointers?: number;
++    /** Derived touch-action written on the surface while registered */
++    touchAction?: string;
++    /** Wheel over the surface; return true to preventDefault */
++    onWheel?: (e: WheelEvent) => boolean | undefined;
++    /** Double-click inside the surface */
++    onDoubleClick?: (e: MouseEvent) => void;
 +};
 +
-+export type GestureArena = {
++export type GestureRegistration = {
 +    dispose: () => void;
-+    /** Drop all tracking without delivering end/cancel */
++    /** Drop this surface's tracking without delivering end/cancel */
 +    reset: () => void;
 +    activeName: () => string | null;
 +    pointerCount: () => number;
@@ -636,31 +866,70 @@ index 0000000..8c5f410
 +    claim: (name: string) => void;
 +};
 +
-+export function createGestureArena(
-+    el: HTMLElement,
-+    recognizers: GestureRecognizer[],
-+    opts: GestureArenaOptions = {},
-+): GestureArena {
-+    const ordered = [...recognizers].sort(
-+        (a, b) => (b.priority ?? 0) - (a.priority ?? 0),
-+    );
++/** Passive observer (ripple): never claims touches */
++export type GestureWatcher = {
++    onPointerOver?: (e: PointerEvent) => void;
++    onPointerDown?: (e: PointerEvent) => void;
++    onKeyDown?: (e: KeyboardEvent) => void;
++    onClick?: (e: MouseEvent) => void;
++};
++
++export type GestureHost = {
++    /** Attach the host's listeners to the app root element */
++    attach: (root: HTMLElement) => void;
++    register: (
++        recognizers: GestureRecognizer[],
++        opts: GestureRegistrationOptions,
++    ) => GestureRegistration;
++    watch: (watcher: GestureWatcher) => () => void;
++    dispose: () => void;
++};
++
++export const gestureHostKey: InjectionKey<GestureHost> = Symbol("gesture-host");
++
++type Registration = {
++    recognizers: GestureRecognizer[];
++    opts: GestureRegistrationOptions;
++    disposed: boolean;
++    restoreTouchAction?: () => void;
++};
++
++export function createGestureHost(): GestureHost {
++    let root: HTMLElement | null = null;
++    let disposed = false;
++    const registrations = new Set<Registration>();
++    const watchers = new Set<GestureWatcher>();
++
 +    const pointers = new Map<number, ArenaPointer>();
-+    let active: GestureRecognizer | null = null;
++    let downTarget: Element | null = null;
++    let eligible: Registration[] = [];
++    let active = new Set<GestureRecognizer>();
 +    let cancelled = new Set<GestureRecognizer>();
++    const begun = new Set<GestureRecognizer>();
 +    let downCentroid = { x: 0, y: 0 };
 +    let adjust = { x: 0, y: 0 };
 +    let downTime = 0;
 +    let firstPointerType = "";
-+    let disposed = false;
-+    const begun = new Set<GestureRecognizer>();
 +    let samples: { x: number; y: number; t: number }[] = [];
++
++    function surfaceOf(reg: Registration): HTMLElement | null {
++        return typeof reg.opts.surface === "function"
++            ? reg.opts.surface()
++            : reg.opts.surface;
++    }
++
++    function ordered(): GestureRecognizer[] {
++        return eligible
++            .flatMap((reg) => reg.recognizers)
++            .sort((a, b) => (b.priority ?? 0) - (a.priority ?? 0));
++    }
 +
 +    function velocityAt(now: number) {
 +        const last = samples[samples.length - 1];
 +        if (!last || now - last.t > 50) {
 +            return { x: 0, y: 0 };
 +        }
-+        const windowed = samples.filter((s2) => last.t - s2.t <= 100);
++        const windowed = samples.filter((s) => last.t - s.t <= 100);
 +        if (windowed.length < 2) {
 +            return { x: 0, y: 0 };
 +        }
@@ -671,12 +940,12 @@ index 0000000..8c5f410
 +        let st = 0;
 +        let sx = 0;
 +        let sy = 0;
-+        for (const s2 of windowed) {
-+            const w = Math.pow(0.5, (last.t - s2.t) / 30);
++        for (const s of windowed) {
++            const w = 0.5 ** ((last.t - s.t) / 30);
 +            sw += w;
-+            st += w * s2.t;
-+            sx += w * s2.x;
-+            sy += w * s2.y;
++            st += w * s.t;
++            sx += w * s.x;
++            sy += w * s.y;
 +        }
 +        const mt = st / sw;
 +        const mx = sx / sw;
@@ -684,11 +953,11 @@ index 0000000..8c5f410
 +        let varT = 0;
 +        let covX = 0;
 +        let covY = 0;
-+        for (const s2 of windowed) {
-+            const w = Math.pow(0.5, (last.t - s2.t) / 30);
-+            varT += w * (s2.t - mt) ** 2;
-+            covX += w * (s2.t - mt) * (s2.x - mx);
-+            covY += w * (s2.t - mt) * (s2.y - my);
++        for (const s of windowed) {
++            const w = 0.5 ** ((last.t - s.t) / 30);
++            varT += w * (s.t - mt) ** 2;
++            covX += w * (s.t - mt) * (s.x - mx);
++            covY += w * (s.t - mt) * (s.y - my);
 +        }
 +        if (varT === 0) {
 +            return { x: 0, y: 0 };
@@ -698,7 +967,7 @@ index 0000000..8c5f410
 +
 +    function addSample(x: number, y: number, t: number) {
 +        samples.push({ x, y, t });
-+        samples = samples.filter((s2) => t - s2.t <= 120);
++        samples = samples.filter((s) => t - s.t <= 120);
 +    }
 +
 +    function actualCentroid() {
@@ -736,65 +1005,130 @@ index 0000000..8c5f410
 +        };
 +    }
 +
-+    function cancelOthers(winner: GestureRecognizer, e: ArenaEvent) {
-+        for (const r of ordered) {
-+            if (r !== winner && !cancelled.has(r)) {
-+                cancelled.add(r);
-+                if (begun.delete(r)) {
-+                    r.onCancel?.(e);
-+                }
++    function simultaneous(a: GestureRecognizer, b: GestureRecognizer) {
++        return (
++            a.simultaneousWith?.includes(b.name) ||
++            b.simultaneousWith?.includes(a.name)
++        );
++    }
++
++    function cancelOthers(winners: Set<GestureRecognizer>, e: ArenaEvent) {
++        for (const r of ordered()) {
++            if (
++                r.claimsTouches === false ||
++                winners.has(r) ||
++                cancelled.has(r)
++            ) {
++                continue;
++            }
++            cancelled.add(r);
++            if (begun.delete(r)) {
++                r.onCancel?.(e);
 +            }
 +        }
 +    }
 +
-+    function begin(winner: GestureRecognizer, e: ArenaEvent) {
-+        active = winner;
-+        if (opts.captureOnBegin) {
-+            for (const id of pointers.keys()) {
-+                try {
-+                    el.setPointerCapture(id);
-+                } catch {
-+                    // Synthetic events may not be capturable
-+                }
-+            }
++    function capture(id: number) {
++        try {
++            root?.setPointerCapture(id);
++        } catch {
++            // Synthetic events may not be capturable
 +        }
-+        cancelled.delete(winner);
-+        cancelOthers(winner, e);
-+        begun.add(winner);
-+        winner.onBegin?.(e);
 +    }
 +
 +    function releaseCapture(id: number) {
 +        try {
-+            if (el.hasPointerCapture?.(id)) {
-+                el.releasePointerCapture(id);
++            if (root?.hasPointerCapture?.(id)) {
++                root.releasePointerCapture(id);
 +            }
 +        } catch {
 +            // Capture may already be gone (lostpointercapture)
 +        }
 +    }
 +
++    function begin(winner: GestureRecognizer, e: ArenaEvent) {
++        const winners = new Set<GestureRecognizer>([winner]);
++        for (const r of ordered()) {
++            if (
++                r !== winner &&
++                r.claimsTouches !== false &&
++                !cancelled.has(r) &&
++                simultaneous(winner, r) &&
++                (r.canCompete?.(e) ?? true)
++            ) {
++                winners.add(r);
++            }
++        }
++        for (const id of pointers.keys()) {
++            capture(id);
++        }
++        cancelOthers(winners, e);
++        for (const r of winners) {
++            cancelled.delete(r);
++            begun.add(r);
++            active.add(r);
++        }
++        for (const r of winners) {
++            r.onBegin?.(e);
++        }
++    }
++
 +    function settleIdle() {
-+        active = null;
++        const regs = eligible;
++        active = new Set();
 +        begun.clear();
-+        samples = [];
 +        cancelled = new Set();
++        eligible = [];
++        downTarget = null;
++        samples = [];
 +        adjust = { x: 0, y: 0 };
-+        opts.onIdle?.();
++        for (const reg of regs) {
++            reg.opts.onIdle?.();
++        }
 +    }
 +
 +    function onPointerDown(e: PointerEvent) {
++        for (const watcher of watchers) {
++            watcher.onPointerDown?.(e);
++        }
 +        if (disposed || pointers.has(e.pointerId)) {
 +            return;
 +        }
-+        if (opts.shouldTrack && !opts.shouldTrack(e)) {
++        const first = pointers.size === 0;
++        if (
++            !first &&
++            eligible.length > 0 &&
++            eligible.every(
++                (reg) =>
++                    reg.opts.maxPointers &&
++                    pointers.size >= reg.opts.maxPointers,
++            )
++        ) {
 +            return;
 +        }
-+        if (opts.maxPointers && pointers.size >= opts.maxPointers) {
-+            return;
++        if (first) {
++            downTarget = e.target as Element | null;
++            eligible = [...registrations].filter((reg) => {
++                if (reg.disposed) {
++                    return false;
++                }
++                const surface = surfaceOf(reg);
++                return (
++                    !!surface &&
++                    !!downTarget &&
++                    surface.contains(downTarget) &&
++                    (reg.opts.shouldTrack?.(e) ?? true)
++                );
++            });
++            downCentroid = { x: e.clientX, y: e.clientY };
++            adjust = { x: 0, y: 0 };
++            downTime = e.timeStamp;
++            samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
++            firstPointerType = e.pointerType;
++            active = new Set();
++            cancelled = new Set();
 +        }
 +        const before = actualCentroid();
-+        const first = pointers.size === 0;
 +        pointers.set(e.pointerId, {
 +            id: e.pointerId,
 +            x: e.clientX,
@@ -802,15 +1136,7 @@ index 0000000..8c5f410
 +            pointerType: e.pointerType,
 +            timeStamp: e.timeStamp,
 +        });
-+        if (first) {
-+            downCentroid = { x: e.clientX, y: e.clientY };
-+            adjust = { x: 0, y: 0 };
-+            downTime = e.timeStamp;
-+            samples = [{ x: e.clientX, y: e.clientY, t: e.timeStamp }];
-+            firstPointerType = e.pointerType;
-+            active = null;
-+            cancelled = new Set();
-+        } else {
++        if (!first) {
 +            // Keep the adjusted centroid where it was: a joining
 +            // finger must not teleport the translation
 +            const after = actualCentroid();
@@ -819,18 +1145,19 @@ index 0000000..8c5f410
 +                y: adjust.y + before.y - after.y,
 +            };
 +        }
-+        if (!opts.captureOnBegin) {
-+            try {
-+                el.setPointerCapture(e.pointerId);
-+            } catch {
-+                // Synthetic events may not be capturable
-+            }
++        if (eligible.some((reg) => reg.opts.captureOnBegin !== true)) {
++            capture(e.pointerId);
 +        }
 +        const arenaEvent = makeEvent(e, false);
-+        if (first) {
-+            opts.onGestureStart?.(arenaEvent);
++        for (const reg of eligible) {
++            if (reg.opts.maxPointers && pointers.size > reg.opts.maxPointers) {
++                continue;
++            }
++            if (first) {
++                reg.opts.onGestureStart?.(arenaEvent);
++            }
++            reg.opts.onPointerDown?.(arenaEvent);
 +        }
-+        opts.onPointerDown?.(arenaEvent);
 +    }
 +
 +    function onPointerMove(e: PointerEvent) {
@@ -854,31 +1181,49 @@ index 0000000..8c5f410
 +            addSample(c.x, c.y, e.timeStamp);
 +        }
 +        const arenaEvent = makeEvent(e, false);
-+        opts.onPointerMove?.(arenaEvent);
++        for (const reg of eligible) {
++            reg.opts.onPointerMove?.(arenaEvent);
++        }
++        for (const r of ordered()) {
++            if (
++                r.claimsTouches === false &&
++                (r.canCompete?.(arenaEvent) ?? true)
++            ) {
++                r.onMove?.(arenaEvent);
++            }
++        }
 +
-+        if (active) {
-+            const preemptor = ordered.find(
++        if (active.size > 0) {
++            const preemptor = ordered().find(
 +                (r) =>
-+                    r !== active &&
++                    !active.has(r) &&
++                    r.claimsTouches !== false &&
 +                    r.canPreempt?.(arenaEvent) &&
 +                    r.shouldBegin?.(arenaEvent),
 +            );
 +            if (preemptor) {
-+                const loser = active;
-+                active = null;
-+                cancelled.add(loser);
-+                if (begun.delete(loser)) {
-+                    loser.onCancel?.(arenaEvent);
++                for (const loser of [...active]) {
++                    if (!simultaneous(preemptor, loser)) {
++                        active.delete(loser);
++                        cancelled.add(loser);
++                        if (begun.delete(loser)) {
++                            loser.onCancel?.(arenaEvent);
++                        }
++                    }
 +                }
 +                begin(preemptor, arenaEvent);
++                preemptor.onMove?.(arenaEvent);
 +                return;
 +            }
-+            active.onMove?.(arenaEvent);
++            for (const r of active) {
++                r.onMove?.(arenaEvent);
++            }
 +            return;
 +        }
 +
-+        const winner = ordered.find(
++        const winner = ordered().find(
 +            (r) =>
++                r.claimsTouches !== false &&
 +                !cancelled.has(r) &&
 +                (r.canCompete?.(arenaEvent) ?? true) &&
 +                r.shouldBegin?.(arenaEvent),
@@ -907,11 +1252,15 @@ index 0000000..8c5f410
 +                y: adjust.y + before.y - after.y,
 +            };
 +            const arenaEvent = makeEvent(e, ended);
-+            opts.onPointerUp?.(arenaEvent);
-+            if (active) {
-+                active.onPointerUp?.(arenaEvent);
++            for (const reg of eligible) {
++                reg.opts.onPointerUp?.(arenaEvent);
++            }
++            if (active.size > 0) {
++                for (const r of active) {
++                    r.onPointerUp?.(arenaEvent);
++                }
 +            } else if (!ended) {
-+                cancelOthers({ name: "" }, arenaEvent);
++                cancelOthers(new Set(), arenaEvent);
 +            }
 +            return;
 +        }
@@ -938,52 +1287,102 @@ index 0000000..8c5f410
 +            y: arenaEvent.centroid.y - downCentroid.y,
 +        };
 +
-+        if (active) {
-+            const winner = active;
-+            active = null;
-+            begun.delete(winner);
-+            if (ended) {
-+                winner.onEnd?.(arenaEvent);
-+            } else {
-+                winner.onCancel?.(arenaEvent);
++        for (const r of ordered()) {
++            if (r.claimsTouches === false) {
++                if (ended) {
++                    r.onEnd?.(arenaEvent);
++                } else {
++                    r.onCancel?.(arenaEvent);
++                }
++            }
++        }
++        if (active.size > 0) {
++            const winners = active;
++            active = new Set();
++            for (const r of winners) {
++                begun.delete(r);
++                if (ended) {
++                    r.onEnd?.(arenaEvent);
++                } else {
++                    r.onCancel?.(arenaEvent);
++                }
 +            }
 +        } else if (ended) {
-+            const winner = ordered.find(
++            const winner = ordered().find(
 +                (r) =>
++                    r.claimsTouches !== false &&
 +                    !cancelled.has(r) &&
 +                    (r.canCompete?.(arenaEvent) ?? true) &&
++                    !(r.requireToFail ?? []).some((name) =>
++                        ordered().some(
++                            (other) => other.name === name && begun.has(other),
++                        ),
++                    ) &&
 +                    r.winsOnUp?.(arenaEvent),
 +            );
 +            if (winner) {
-+                cancelOthers(winner, arenaEvent);
++                cancelOthers(new Set([winner]), arenaEvent);
 +                winner.onEnd?.(arenaEvent);
 +            } else {
-+                cancelOthers({ name: "" }, arenaEvent);
++                cancelOthers(new Set(), arenaEvent);
 +            }
 +        } else {
-+            cancelOthers({ name: "" }, arenaEvent);
++            cancelOthers(new Set(), arenaEvent);
 +        }
 +        settleIdle();
 +    }
 +
 +    // Touch pointers get implicit capture on their target; when
-+    // this arena steals capture to its surface, the target's
++    // the host steals capture to the root, the target's
 +    // lostpointercapture bubbles here. That is a transfer, not
-+    // a cancel: only losing capture from the surface itself
-+    // (another arena stealing it, removal) settles as cancel.
++    // a cancel: only losing capture from the root itself
++    // (another owner stealing it, removal) settles as cancel.
 +    function onLostPointerCapture(e: PointerEvent) {
-+        if (e.target === el) {
++        if (e.target === root) {
 +            onPointerUp(e);
 +        }
 +    }
 +
-+    el.addEventListener("pointerdown", onPointerDown);
-+    el.addEventListener("pointermove", onPointerMove);
-+    el.addEventListener("pointerup", onPointerUp);
-+    el.addEventListener("pointercancel", onPointerUp);
-+    el.addEventListener("lostpointercapture", onLostPointerCapture);
++    function dispatchSurface(
++        e: Event,
++        handler: (reg: Registration) => boolean | undefined,
++    ) {
++        const target = e.target as Element | null;
++        if (!target) {
++            return;
++        }
++        for (const reg of registrations) {
++            const surface = surfaceOf(reg);
++            if (surface?.contains(target) && handler(reg) === true) {
++                e.preventDefault();
++                return;
++            }
++        }
++    }
 +
-+    function cancelBegun() {
++    const onPointerOver = (e: PointerEvent) => {
++        for (const watcher of watchers) {
++            watcher.onPointerOver?.(e);
++        }
++    };
++    const onWheel = (e: WheelEvent) =>
++        dispatchSurface(e, (reg) => reg.opts.onWheel?.(e));
++    const onDoubleClick = (e: MouseEvent) =>
++        dispatchSurface(e, (reg) => {
++            reg.opts.onDoubleClick?.(e);
++        });
++    const onKeyDown = (e: KeyboardEvent) => {
++        for (const watcher of watchers) {
++            watcher.onKeyDown?.(e);
++        }
++    };
++    const onClick = (e: MouseEvent) => {
++        for (const watcher of watchers) {
++            watcher.onClick?.(e);
++        }
++    };
++
++    function cancelBegun(reg?: Registration) {
 +        const now = performance.now();
 +        const e = new PointerEvent("pointercancel", {
 +            pointerId: -1,
@@ -991,69 +1390,178 @@ index 0000000..8c5f410
 +        } as PointerEventInit);
 +        const arenaEvent = makeEvent(e, false);
 +        for (const r of [...begun]) {
++            if (reg && !reg.recognizers.includes(r)) {
++                continue;
++            }
 +            begun.delete(r);
++            active.delete(r);
 +            r.onCancel?.(arenaEvent);
 +        }
-+        active = null;
 +    }
 +
 +    return {
++        attach(el: HTMLElement) {
++            if (root === el) {
++                return;
++            }
++            root = el;
++            el.addEventListener("pointerdown", onPointerDown);
++            el.addEventListener("pointermove", onPointerMove);
++            el.addEventListener("pointerup", onPointerUp);
++            el.addEventListener("pointercancel", onPointerUp);
++            el.addEventListener("lostpointercapture", onLostPointerCapture);
++            el.addEventListener("pointerover", onPointerOver);
++            el.addEventListener("wheel", onWheel, { passive: false });
++            el.addEventListener("dblclick", onDoubleClick);
++            el.addEventListener("keydown", onKeyDown);
++            el.addEventListener("click", onClick);
++        },
++        register(recognizers, opts) {
++            const reg: Registration = { recognizers, opts, disposed: false };
++            registrations.add(reg);
++            if (opts.touchAction) {
++                const surface = surfaceOf(reg);
++                if (surface) {
++                    const previous = surface.style.touchAction;
++                    surface.style.touchAction = opts.touchAction;
++                    reg.restoreTouchAction = () => {
++                        surface.style.touchAction = previous;
++                    };
++                }
++            }
++            return {
++                dispose() {
++                    if (reg.disposed) {
++                        return;
++                    }
++                    cancelBegun(reg);
++                    if (eligible.includes(reg)) {
++                        for (const id of pointers.keys()) {
++                            releaseCapture(id);
++                        }
++                        pointers.clear();
++                        settleIdle();
++                    }
++                    reg.disposed = true;
++                    registrations.delete(reg);
++                    eligible = eligible.filter((r) => r !== reg);
++                    reg.restoreTouchAction?.();
++                },
++                reset() {
++                    cancelBegun(reg);
++                    if (active.size === 0 && eligible.includes(reg)) {
++                        for (const id of pointers.keys()) {
++                            releaseCapture(id);
++                        }
++                        pointers.clear();
++                        settleIdle();
++                    }
++                },
++                activeName: () =>
++                    recognizers.find((r) => active.has(r))?.name ?? null,
++                pointerCount: () =>
++                    Math.min(pointers.size, opts.maxPointers ?? pointers.size),
++                claim(name: string) {
++                    // Handoff only: the caller already settled the
++                    // loser and seeded the winner, so no
++                    // cancel/begin delivery
++                    const next = recognizers.find((r) => r.name === name);
++                    if (next && !active.has(next)) {
++                        for (const r of [...active]) {
++                            if (recognizers.includes(r)) {
++                                begun.delete(r);
++                                cancelled.add(r);
++                                active.delete(r);
++                            }
++                        }
++                        active.add(next);
++                        cancelled.delete(next);
++                        begun.add(next);
++                    }
++                },
++            };
++        },
++        watch(watcher) {
++            watchers.add(watcher);
++            return () => watchers.delete(watcher);
++        },
 +        dispose() {
 +            cancelBegun();
 +            disposed = true;
-+            el.removeEventListener("pointerdown", onPointerDown);
-+            el.removeEventListener("pointermove", onPointerMove);
-+            el.removeEventListener("pointerup", onPointerUp);
-+            el.removeEventListener("pointercancel", onPointerUp);
-+            el.removeEventListener("lostpointercapture", onLostPointerCapture);
++            if (root) {
++                root.removeEventListener("pointerdown", onPointerDown);
++                root.removeEventListener("pointermove", onPointerMove);
++                root.removeEventListener("pointerup", onPointerUp);
++                root.removeEventListener("pointercancel", onPointerUp);
++                root.removeEventListener(
++                    "lostpointercapture",
++                    onLostPointerCapture,
++                );
++                root.removeEventListener("pointerover", onPointerOver);
++                root.removeEventListener("wheel", onWheel);
++                root.removeEventListener("dblclick", onDoubleClick);
++                root.removeEventListener("keydown", onKeyDown);
++                root.removeEventListener("click", onClick);
++                root = null;
++            }
 +            for (const id of pointers.keys()) {
 +                releaseCapture(id);
 +            }
 +            pointers.clear();
-+            active = null;
-+        },
-+        reset() {
-+            cancelBegun();
-+            samples = [];
-+            for (const id of pointers.keys()) {
-+                releaseCapture(id);
-+            }
-+            pointers.clear();
-+            active = null;
-+            cancelled = new Set();
-+            adjust = { x: 0, y: 0 };
-+        },
-+        activeName: () => active?.name ?? null,
-+        pointerCount: () => pointers.size,
-+        claim(name: string) {
-+            // Handoff only: the caller already settled the loser
-+            // and seeded the winner, so no cancel/begin delivery
-+            const next = ordered.find((r) => r.name === name);
-+            if (next && next !== active) {
-+                if (active) {
-+                    begun.delete(active);
-+                    cancelled.add(active);
-+                }
-+                active = next;
-+                cancelled.delete(next);
-+                begun.add(next);
-+            }
++            registrations.clear();
++            watchers.clear();
++            active = new Set();
 +        },
 +    };
 +}
+diff --git a/client/src/main.test.ts b/client/src/main.test.ts
+index fd8c880..96e5360 100644
+--- a/client/src/main.test.ts
++++ b/client/src/main.test.ts
+@@ -22,10 +22,6 @@ vi.mock("./theme/store", () => ({
+     initTheme: vi.fn(),
+ }));
+ 
+-vi.mock("./ripple/ripple", () => ({
+-    initRipple: vi.fn(),
+-}));
+-
+ vi.mock("./material-web/labs/gb/styles/icon/md-gb-icon", () => ({}));
+ 
+ vi.mock("./router", () => ({
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 4db9071..f5b1ea7 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -6,7 +6,6 @@ import { createApp } from "vue";
+ import App from "./App.vue";
+ import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+-import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+ import { installScrollRestoration } from "./scroll-restore";
+ import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
+@@ -62,7 +61,6 @@ initTheme();
+ store.loadSettingsFromLocalStorage();
+ // fetchAccountData reports its own failures via toast
+ store.fetchAccountData().catch(() => {});
+-initRipple();
+ 
+ export const app = createApp(App);
+ installScrollRestoration(app);
 diff --git a/client/src/motion-flags.ts b/client/src/motion-flags.ts
 new file mode 100644
-index 0000000..dfd7e26
+index 0000000..1009a8f
 --- /dev/null
 +++ b/client/src/motion-flags.ts
-@@ -0,0 +1,29 @@
+@@ -0,0 +1,27 @@
 +// Bounded motion modules, one flag each, ahead of the extreme
 +// UX/UI revamps: flipping a flag disables that surface's motion
 +// without touching the others, and deleting the module removes
 +// exactly its removal surface.
 +//
 +// - viewer (components/fullscreen-view/zoom-gestures.ts):
-+//   off = no arena recognizers and no settles; the viewer is
++//   off = no host recognizers and no settles; the viewer is
 +//   static, button/keyboard navigation swaps posts instantly.
 +//   Removal: zoom-gestures.ts, crop.ts, and the ContentTab
 +//   wiring that constructs the controller.
@@ -1062,12 +1570,10 @@ index 0000000..dfd7e26
 +//   never written. Removal: shared-element.ts and the App.vue
 +//   Transition hooks that call it.
 +// - sidebar (components/sidebar/Sidebar.vue drawer motion):
-+//   off = no drawer recognizer, no settle or stretch; the menu
-+//   button toggles the class state instantly. Removal: the
-+//   drawer recognizer and render/settle code in Sidebar.vue.
++//   off = no settle; the menu button toggles the class state
++//   instantly. Removal: the render/settle code in Sidebar.vue.
 +//
-+// User settings stay separate: enablePanZoom gates zoom only,
-+// sidebarGestures gates the drawer gesture and haptics.
++// User settings stay separate: enablePanZoom gates zoom only.
 +
 +export type MotionModule = "viewer" | "sharedElement" | "sidebar";
 +
@@ -1076,6 +1582,171 @@ index 0000000..dfd7e26
 +    sharedElement: true,
 +    sidebar: true,
 +};
+diff --git a/client/src/ripple/ripple.ts b/client/src/ripple/ripple.ts
+index 19985ce..d92fc2e 100644
+--- a/client/src/ripple/ripple.ts
++++ b/client/src/ripple/ripple.ts
+@@ -1,3 +1,5 @@
++import type { GestureHost } from "@/gesture-arena";
++
+ /**
+  * @license
+  * Copyright 2026 Google LLC
+@@ -5,8 +7,8 @@
+  *
+  * Adapted from material-web's labs/gb ripple (components/ripple/ripple.ts).
+  * The original sets up one element at a time through a Lit directive; this
+- * port installs a single delegated handler on the document so the ripple
+- * drives the app's existing DOM. The matching styles live in ripple.scss,
++ * port registers a passive watcher on the gesture arena host so the
++ * ripple drives the app's existing DOM without its own listeners. The matching styles live in ripple.scss,
+  * copied from labs/gb.
+  */
+ 
+@@ -156,7 +158,7 @@ function rippleTarget(event: Event): HTMLElement | null {
+     // which has none) is a non-interactive label and does not ripple.
+     if (target instanceof HTMLLabelElement) {
+         const control = target.control;
+-        if (!control || !control.matches(RIPPLE_TARGET_SELECTOR)) {
++        if (!control?.matches(RIPPLE_TARGET_SELECTOR)) {
+             return null;
+         }
+         target = control as HTMLElement;
+@@ -171,8 +173,8 @@ function rippleTarget(event: Event): HTMLElement | null {
+ 
+ let installed = false;
+ 
+-/** Installs the global ripple handler. Safe to call more than once. */
+-export function initRipple(): void {
++/** Registers ripple as a passive watcher on the gesture host. */
++export function initRipple(host: GestureHost): void {
+     if (installed) {
+         return;
+     }
+@@ -180,64 +182,64 @@ export function initRipple(): void {
+ 
+     registerRippleProperties();
+ 
+-    // Add the ripple class ahead of any press so the CSS hover state
+-    // (labs/gb styles `.ripple:hover`) applies from the first hover, the
+-    // way it does on components that always carry the class.
+-    document.addEventListener("pointerover", (event) => {
+-        rippleTarget(event)?.classList.add(RIPPLE_CLASS);
+-    });
+-
+-    document.addEventListener("pointerdown", (event) => {
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.classList.add(RIPPLE_CLASS);
+-
+-        // Set ripple position to the pointer position. A press that was
+-        // redirected from a label can land outside the control's rect;
+-        // clamp it to the element so the disc starts on the control.
+-        const rect = target.getBoundingClientRect();
+-        const x = Math.min(
+-            1,
+-            Math.max(0, (event.clientX - rect.x) / rect.width),
+-        );
+-        const y = Math.min(
+-            1,
+-            Math.max(0, (event.clientY - rect.y) / rect.height),
+-        );
+-        target.style.setProperty("--ripple-x", `${x * 100}%`);
+-        target.style.setProperty("--ripple-y", `${y * 100}%`);
+-
+-        activateRipple(target);
+-    });
+-
+-    document.addEventListener("keydown", (event) => {
+-        // Reset ripple pointer position when a key is pressed, so a
+-        // keyboard-originated activation starts from the centre.
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.style.removeProperty("--ripple-x");
+-        target.style.removeProperty("--ripple-y");
+-    });
+-
+-    document.addEventListener("click", (event) => {
+-        // A UIEvent.detail click count of 0 indicates the click was not
+-        // triggered by a pointer. Show the ripple press effect for these
+-        // clicks as well.
+-        if (event.detail !== 0) {
+-            return;
+-        }
+-        const target = rippleTarget(event);
+-        if (!target) {
+-            return;
+-        }
+-
+-        target.classList.add(RIPPLE_CLASS);
+-        activateRipple(target);
++    host.watch({
++        // Add the ripple class ahead of any press so the CSS hover
++        // state (labs/gb styles `.ripple:hover`) applies from the
++        // first hover, the way it does on components that always
++        // carry the class.
++        onPointerOver: (event) => {
++            rippleTarget(event)?.classList.add(RIPPLE_CLASS);
++        },
++        onPointerDown: (event) => {
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.classList.add(RIPPLE_CLASS);
++
++            // Set ripple position to the pointer position. A press that was
++            // redirected from a label can land outside the control's rect;
++            // clamp it to the element so the disc starts on the control.
++            const rect = target.getBoundingClientRect();
++            const x = Math.min(
++                1,
++                Math.max(0, (event.clientX - rect.x) / rect.width),
++            );
++            const y = Math.min(
++                1,
++                Math.max(0, (event.clientY - rect.y) / rect.height),
++            );
++            target.style.setProperty("--ripple-x", `${x * 100}%`);
++            target.style.setProperty("--ripple-y", `${y * 100}%`);
++
++            activateRipple(target);
++        },
++        onKeyDown: (event) => {
++            // Reset ripple pointer position when a key is pressed, so a
++            // keyboard-originated activation starts from the centre.
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.style.removeProperty("--ripple-x");
++            target.style.removeProperty("--ripple-y");
++        },
++        onClick: (event) => {
++            // A UIEvent.detail click count of 0 indicates the click was not
++            // triggered by a pointer. Show the ripple press effect for these
++            // clicks as well.
++            if (event.detail !== 0) {
++                return;
++            }
++            const target = rippleTarget(event);
++            if (!target) {
++                return;
++            }
++
++            target.classList.add(RIPPLE_CLASS);
++            activateRipple(target);
++        },
+     });
+ }
 -- 
 2.43.0
 

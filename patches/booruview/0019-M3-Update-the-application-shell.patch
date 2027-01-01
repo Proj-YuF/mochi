@@ -1,4 +1,4 @@
-From d16d3955c0790b489dd62739a99e6848f47cc6ab Mon Sep 17 00:00:00 2001
+From 15e6718ee0ed0e3c6663b2daa3b4ee0ed1b55846 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:32:05 -0500
 Subject: [PATCH] [M3] Update the application shell
@@ -13,14 +13,14 @@ fold:shell
 Assisted-By: Meta
 ---
  client/pnpm-lock.yaml                       |  11 +-
- client/src/App.vue                          | 127 +++++++++++---------
+ client/src/App.vue                          | 130 +++++++++++---------
  client/src/components/LoadingResults.vue    |  56 ---------
  client/src/components/PostContainer.test.ts |  43 ++++++-
- client/src/components/PostContainer.vue     | 123 ++++++++++++++++++-
+ client/src/components/PostContainer.vue     | 123 +++++++++++++++++-
  client/src/views/FavoritesView.test.ts      |  14 ++-
  client/src/views/FavoritesView.vue          |   9 +-
  client/src/views/SearchResultsView.vue      |   1 +
- 8 files changed, 257 insertions(+), 127 deletions(-)
+ 8 files changed, 257 insertions(+), 130 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
@@ -60,7 +60,7 @@ index bc94a66..29c8e4d 100644
  
    vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 2d16aa0..c3a7c68 100644
+index 36ba468..ac895d7 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
 @@ -1,6 +1,5 @@
@@ -91,10 +91,10 @@ index 2d16aa0..c3a7c68 100644
 +import ContentPreferences from "./components/sidebar/footer/ContentPreferences.vue";
  import ChipMenu from "./components/tag-chip/ChipMenu.vue";
 -import { useDontShowAgain, useRelativeTime } from "./composable";
+ import { createGestureHost, gestureHostKey } from "./gesture-arena";
+ import { initRipple } from "./ripple/ripple";
  
- const mainContainer = useTemplateRef("main");
- provide("mainContainer", readonly(mainContainer));
-@@ -79,55 +83,52 @@ onUnmounted(() =>
+@@ -92,56 +96,53 @@ onUnmounted(() => {
  
  <template>
      <div class="app-outer">
@@ -102,6 +102,7 @@ index 2d16aa0..c3a7c68 100644
 -            <!-- banners go here -->
 -
 -            <div
+-                ref="appRef"
 -                class="app"
 -                :class="{
 -                    'sidebar-closed': store.settings.sidebarClosed,
@@ -112,6 +113,7 @@ index 2d16aa0..c3a7c68 100644
 +        <!-- banners go here -->
 +
 +        <div
++            ref="appRef"
 +            class="app"
 +            :class="{
 +                'sidebar-closed': store.settings.sidebarClosed,
@@ -190,7 +192,7 @@ index 2d16aa0..c3a7c68 100644
      </div>
  </template>
  
-@@ -140,8 +141,15 @@ onUnmounted(() =>
+@@ -154,8 +155,15 @@ onUnmounted(() => {
      flex-direction: column;
      width: 100%;
      height: 100%;
@@ -208,7 +210,7 @@ index 2d16aa0..c3a7c68 100644
  }
  
  .app {
-@@ -149,21 +157,28 @@ onUnmounted(() =>
+@@ -163,24 +171,28 @@ onUnmounted(() => {
      flex-direction: row;
      flex: 1;
      min-height: 0;
@@ -224,9 +226,11 @@ index 2d16aa0..c3a7c68 100644
      flex: 1;
      min-height: 0;
      overflow-y: auto;
+-    // Vertical scroll stays native; viewer surfaces declare
+-    // touch-action: none through their arena registration
 +    // Vertical scroll stays native; horizontal swipes reach the
 +    // sidebar drawer recognizer instead of browser pan takeover
-+    touch-action: pan-y;
+     touch-action: pan-y;
 +    // End clearance so the last row can scroll clear of the
 +    // gesture bar the shell now bleeds under.
 +    padding-bottom: env(safe-area-inset-bottom, 0px);

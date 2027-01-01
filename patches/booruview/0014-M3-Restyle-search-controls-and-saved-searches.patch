@@ -1,4 +1,4 @@
-From 4eae5832140c5a8ad466e7b8e65c2fe5ce31a43d Mon Sep 17 00:00:00 2001
+From fb717ee6a895c72df518a6bd31b3f1830551a77d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH] [M3] Restyle search controls and saved searches
@@ -330,10 +330,10 @@ index d858e51..173d442 100644
  }
  </style>
 diff --git a/client/src/components/search/SearchForm.test.ts b/client/src/components/search/SearchForm.test.ts
-index e688e11..bd2d470 100644
+index b1588b3..a66dc7b 100644
 --- a/client/src/components/search/SearchForm.test.ts
 +++ b/client/src/components/search/SearchForm.test.ts
-@@ -54,7 +54,7 @@ describe("SearchForm autocomplete", () => {
+@@ -59,7 +59,7 @@ describe("SearchForm autocomplete", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -342,7 +342,7 @@ index e688e11..bd2d470 100644
      });
  
      afterEach(() => {
-@@ -190,7 +190,7 @@ describe("SearchForm keyboard navigation", () => {
+@@ -195,7 +195,7 @@ describe("SearchForm keyboard navigation", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -351,7 +351,7 @@ index e688e11..bd2d470 100644
          fetchMock.mockResolvedValue(
              okJson({ results: [tag("dog"), tag("door"), tag("dolphin")] }),
          );
-@@ -293,7 +293,7 @@ describe("SearchForm word boundary detection (OR queries)", () => {
+@@ -298,7 +298,7 @@ describe("SearchForm word boundary detection (OR queries)", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -360,7 +360,7 @@ index e688e11..bd2d470 100644
      });
  
      afterEach(() => {
-@@ -350,7 +350,7 @@ describe("SearchForm submit and mistake suggestions", () => {
+@@ -355,7 +355,7 @@ describe("SearchForm submit and mistake suggestions", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -369,7 +369,7 @@ index e688e11..bd2d470 100644
          fetchMock.mockResolvedValue(okJson({ results: [] }));
      });
  
-@@ -416,8 +416,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+@@ -421,8 +421,8 @@ describe("SearchForm submit and mistake suggestions", () => {
  
          await wrapper.find("input").trigger("keydown", { key: "Enter" });
  
@@ -380,7 +380,7 @@ index e688e11..bd2d470 100644
      });
  
      it("shows a mistake-suggestion toast for `order:score`", async () => {
-@@ -427,8 +427,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+@@ -432,8 +432,8 @@ describe("SearchForm submit and mistake suggestions", () => {
  
          await wrapper.find("input").trigger("keydown", { key: "Enter" });
  
@@ -391,7 +391,7 @@ index e688e11..bd2d470 100644
      });
  
      it("shows a mistake-suggestion toast for `favcount:>=100`", async () => {
-@@ -438,8 +438,8 @@ describe("SearchForm submit and mistake suggestions", () => {
+@@ -443,8 +443,8 @@ describe("SearchForm submit and mistake suggestions", () => {
  
          await wrapper.find("input").trigger("keydown", { key: "Enter" });
  
@@ -402,7 +402,7 @@ index e688e11..bd2d470 100644
      });
  });
  
-@@ -454,7 +454,7 @@ describe("SearchForm suggestion click", () => {
+@@ -459,7 +459,7 @@ describe("SearchForm suggestion click", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -411,7 +411,7 @@ index e688e11..bd2d470 100644
          fetchMock.mockResolvedValue(
              okJson({ results: [tag("dog"), tag("door")] }),
          );
-@@ -523,7 +523,7 @@ describe("SearchForm editTag and focus events", () => {
+@@ -528,7 +528,7 @@ describe("SearchForm editTag and focus events", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -420,7 +420,7 @@ index e688e11..bd2d470 100644
          fetchMock.mockResolvedValue(okJson({ results: [] }));
      });
  
-@@ -591,7 +591,7 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
+@@ -596,7 +596,7 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
          searchCache.cachedTagSearch = new Map();
          store.query = new SearchQuery();
          store.settings.blacklist = [];
@@ -429,7 +429,7 @@ index e688e11..bd2d470 100644
          fetchMock.mockResolvedValue(okJson({ results: [tag("bluesky")] }));
      });
  
-@@ -612,3 +612,64 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
+@@ -617,3 +617,64 @@ describe("SearchForm wrong-width cursor autocomplete", () => {
          );
      });
  });

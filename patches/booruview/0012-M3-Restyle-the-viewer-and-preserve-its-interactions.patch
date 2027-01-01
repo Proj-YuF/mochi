@@ -1,4 +1,4 @@
-From 1a70a67d0b0cdcb28c5556f61882aaa674379c5b Mon Sep 17 00:00:00 2001
+From 444063e7361b912f41806799e8322a95ef4ea4c0 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:29:54 -0500
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -21,22 +21,22 @@ Assisted-By: Meta
  .../src/components/ProgressiveImage.test.ts   |   18 +
  client/src/components/ProgressiveImage.vue    |   55 +-
  client/src/components/ScreenCover.vue         |    2 +-
- .../fullscreen-view/ContentTab.test.ts        |  175 +-
- .../components/fullscreen-view/ContentTab.vue |  573 +++-
- .../fullscreen-view/FullscreenView.test.ts    |   81 +-
- .../fullscreen-view/FullscreenView.vue        |  503 +++-
+ .../fullscreen-view/ContentTab.test.ts        |  179 +-
+ .../components/fullscreen-view/ContentTab.vue |  579 +++-
+ .../fullscreen-view/FullscreenView.test.ts    |   80 +-
+ .../fullscreen-view/FullscreenView.vue        |  504 +++-
  .../components/fullscreen-view/InfoTab.vue    |   47 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   57 +
  client/src/components/fullscreen-view/crop.ts |   64 +
  .../fullscreen-view/shared-element.test.ts    |  137 +
  .../fullscreen-view/shared-element.ts         |  505 ++++
- .../fullscreen-view/zoom-gestures.test.ts     | 1016 +++++++
- .../fullscreen-view/zoom-gestures.ts          | 2665 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1044 +++++++
+ .../fullscreen-view/zoom-gestures.ts          | 2666 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/view-transition.ts                 |   48 +
- 19 files changed, 5748 insertions(+), 378 deletions(-)
+ 19 files changed, 5786 insertions(+), 379 deletions(-)
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
  create mode 100644 client/src/components/fullscreen-view/shared-element.test.ts
@@ -341,10 +341,14 @@ index 0a9f084..5828f33 100644
  
      &.blackout {
 diff --git a/client/src/components/fullscreen-view/ContentTab.test.ts b/client/src/components/fullscreen-view/ContentTab.test.ts
-index d98a10a..bab1cb5 100644
+index d98a10a..905bda8 100644
 --- a/client/src/components/fullscreen-view/ContentTab.test.ts
 +++ b/client/src/components/fullscreen-view/ContentTab.test.ts
-@@ -4,18 +4,6 @@ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
+@@ -1,21 +1,10 @@
+ import { mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import ContentTab from "@/components/fullscreen-view/ContentTab.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
  import store from "@/store";
  import { makePost as baseMakePost } from "@/test-helpers";
  
@@ -363,19 +367,23 @@ index d98a10a..bab1cb5 100644
  const route = { name: "search", params: { page: "1", query: "" } };
  const push = vi.fn();
  
-@@ -46,9 +34,9 @@ const makePost = (
+@@ -46,10 +35,13 @@ const makePost = (
  
  let wrapper: ReturnType<typeof mount> | null = null;
  
 -function mountContentTab(post: Post) {
 +function mountContentTab(post: Post, props: Record<string, unknown> = {}) {
++    const host = createGestureHost();
      const w = mount(ContentTab, {
 -        props: { post },
 +        props: { post, ...props },
++        global: { provide: { [gestureHostKey as symbol]: host } },
      });
++    host.attach(w.element as HTMLElement);
      wrapper = w;
      return w;
-@@ -67,7 +55,6 @@ describe("ContentTab", () => {
+ }
+@@ -67,7 +59,6 @@ describe("ContentTab", () => {
          store.settings.swapLeftRightPostNavButtons = false;
          store.settings.favorites = [];
          store.missingUrls.clear();
@@ -383,7 +391,7 @@ index d98a10a..bab1cb5 100644
      });
  
      afterEach(() => {
-@@ -76,34 +63,63 @@ describe("ContentTab", () => {
+@@ -76,34 +67,63 @@ describe("ContentTab", () => {
          vi.restoreAllMocks();
      });
  
@@ -468,7 +476,7 @@ index d98a10a..bab1cb5 100644
      });
  
      it("renders a video element for a video post", () => {
-@@ -141,20 +157,6 @@ describe("ContentTab", () => {
+@@ -141,20 +161,6 @@ describe("ContentTab", () => {
          );
      });
  
@@ -489,7 +497,7 @@ index d98a10a..bab1cb5 100644
      it("shows the low-res image without preloading when high-res images are disabled", () => {
          const w = mountContentTab(
              makePost(1, "https://example.com/img.jpg", {
-@@ -206,4 +208,77 @@ describe("ContentTab", () => {
+@@ -206,4 +212,77 @@ describe("ContentTab", () => {
              "https://example.com/anim.gif",
          );
      });
@@ -568,14 +576,15 @@ index d98a10a..bab1cb5 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..7f167f8 100644
+index abd188a..e51315d 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
-@@ -1,24 +1,54 @@
+@@ -1,24 +1,57 @@
  <script setup lang="ts">
 -import { computed, onMounted, onUnmounted, useTemplateRef } from "vue";
 +import {
 +    computed,
++    inject,
 +    nextTick,
 +    onMounted,
 +    onUnmounted,
@@ -585,22 +594,25 @@ index abd188a..7f167f8 100644
 +} from "vue";
  import FallbackVideo from "@/components/FallbackVideo.vue";
  import ProgressiveImage from "@/components/ProgressiveImage.vue";
-+import { openingSample } from "@/opening-sample";
-+import { useFullscreenMediaURLs, useIsVideo } from "@/composable";
-+import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
- import {
+-import {
 -    useFullscreenMediaURLs,
 -    useIsVideo,
 -    usePanZoom,
 -    useStationaryClick,
 -} from "@/composable";
++import { useFullscreenMediaURLs, useIsVideo } from "@/composable";
++import { gestureHostKey } from "@/gesture-arena";
++import { openingSample } from "@/opening-sample";
+ import store from "@/store";
+ import PreloaderWrapper from "./PreloaderWrapper.vue";
++import {
 +    cancelViewerEnter,
 +    findViewerTile,
 +    suppressNextLeaveAnimation,
 +} from "./shared-element";
- import store from "@/store";
- import PreloaderWrapper from "./PreloaderWrapper.vue";
++import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
  
++const gestureHost = inject(gestureHostKey)!;
  const imgRef = useTemplateRef("imgRef");
 -const leftNavBtn = useTemplateRef("leftNavBtn");
 -const rightNavBtn = useTemplateRef("rightNavBtn");
@@ -636,7 +648,7 @@ index abd188a..7f167f8 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,54 +60,246 @@ const media = computed(() => [
+@@ -30,54 +63,247 @@ const media = computed(() => [
      },
  ]);
  
@@ -814,6 +826,7 @@ index abd188a..7f167f8 100644
 +            return;
 +        }
 +        zoomGestures = createZoomGestures({
++            host: gestureHost,
 +            el,
 +            surface: contentTab.value ?? undefined,
 +            enabled: () => store.settings.enablePanZoom && !isVideo.value,
@@ -920,7 +933,7 @@ index abd188a..7f167f8 100644
  onMounted(() => {
      // Since the touch event isn't being blocked we need to prevent the user from
      // overscrolling the page (refresh by pulling down)
-@@ -85,62 +307,113 @@ onMounted(() => {
+@@ -85,62 +311,113 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -1084,7 +1097,7 @@ index abd188a..7f167f8 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +422,105 @@ onUnmounted(() => {
+@@ -149,33 +426,105 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1129,8 +1142,10 @@ index abd188a..7f167f8 100644
      height: 100%;
 +    width: 100%;
 +    position: relative;
-+}
-+
+ }
+ 
+-.hidden-nav-btn {
+-    z-index: 1;
 +/* 3-slide pager: neighbors sit one stride (stage width + 40px
 +   gap) either side; zoom-gestures translates the track. */
 +.content-tab,
@@ -1139,15 +1154,27 @@ index abd188a..7f167f8 100644
 +}
 +
 +.pager-track {
-+    position: absolute;
+     position: absolute;
+-    top: 0;
+-    bottom: 0;
 +    inset: 0;
-+}
-+
+ }
+ 
+-.hidden-nav-left-btn {
+-    /* left button takes up 33% of the screen */
+-    left: 0;
+-    right: 67%;
 +.pager-slide-prev,
 +.pager-slide-next {
 +    overflow: hidden;
-+}
-+
+ }
+ 
+-.hidden-nav-right-btn {
+-    /* right button takes up 67% of the screen. this allows users to click either
+-       the right side of the viewport or the center
+-    */
+-    left: 33%;
+-    right: 0;
 +.pager-loading {
 +    position: absolute;
 +    inset: 0;
@@ -1163,10 +1190,8 @@ index abd188a..7f167f8 100644
 +        border-top-color: var(--md-sys-color-primary);
 +        animation: pager-spin 800ms linear infinite;
 +    }
- }
- 
--.hidden-nav-btn {
--    z-index: 1;
++}
++
 +@keyframes pager-spin {
 +    to {
 +        transform: rotate(360deg);
@@ -1174,30 +1199,18 @@ index abd188a..7f167f8 100644
 +}
 +
 +.pager-slide {
-     position: absolute;
--    top: 0;
--    bottom: 0;
++    position: absolute;
 +    inset: 0;
 +}
 +
 +.pager-slide-prev {
 +    transform: translateX(calc(-100% - 40px));
- }
- 
--.hidden-nav-left-btn {
--    /* left button takes up 33% of the screen */
--    left: 0;
--    right: 67%;
++}
++
 +.pager-slide-next {
 +    transform: translateX(calc(100% + 40px));
- }
- 
--.hidden-nav-right-btn {
--    /* right button takes up 67% of the screen. this allows users to click either
--       the right side of the viewport or the center
--    */
--    left: 33%;
--    right: 0;
++}
++
 +.fullscreen-video-box {
 +    position: absolute;
 +    inset: 0;
@@ -1208,19 +1221,41 @@ index abd188a..7f167f8 100644
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..413c969 100644
+index 67b84cb..5c91e36 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
-@@ -76,6 +76,22 @@ function mountView(postIndex: number, pushExtraRoute = true) {
+@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick, readonly, ref } from "vue";
+ import FullscreenView from "@/components/fullscreen-view/FullscreenView.vue";
+ import { useDownloadURL } from "@/composable";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
+ import { SearchQuery } from "@/search";
+ import store, { searchCache } from "@/store";
+ import { makePost as baseMakePost } from "@/test-helpers";
+@@ -54,11 +55,13 @@ async function setupPosts(count: number) {
+ 
+ function mountView(postIndex: number, pushExtraRoute = true) {
+     store.fullscreenPostIndex = postIndex;
++    const host = createGestureHost();
+     const w = mount(FullscreenView, {
+         props: { postIndex, pushExtraRoute },
+         global: {
+             provide: {
+                 mainContainer: readonly(ref(document.createElement("div"))),
++                [gestureHostKey as symbol]: host,
+             },
+             stubs: {
+                 TagList: {
+@@ -72,10 +75,22 @@ function mountView(postIndex: number, pushExtraRoute = true) {
+             },
+         },
+     });
++    host.attach(w.element as HTMLElement);
+     wrapper = w;
      return w;
  }
  
-+function pointer(
-+    el: Element,
-+    type: string,
-+    clientX: number,
-+    clientY: number,
-+) {
++function pointer(el: Element, type: string, clientX: number, clientY: number) {
 +    const e = new MouseEvent(type, {
 +        bubbles: true,
 +        clientX,
@@ -1234,7 +1269,7 @@ index 67b84cb..413c969 100644
  function pressKey(key: string) {
      document.dispatchEvent(
          new KeyboardEvent("keydown", { key, bubbles: true }),
-@@ -266,7 +282,11 @@ describe("FullscreenView", () => {
+@@ -266,7 +281,11 @@ describe("FullscreenView", () => {
          store.fullscreenPostIndex = 0;
          const addFav = vi
              .spyOn(store, "addFavoritePosts")
@@ -1247,7 +1282,7 @@ index 67b84cb..413c969 100644
          const wrapper = mountView(0);
  
          await wrapper.find('button[title="favorite"]').trigger("click");
-@@ -371,8 +391,8 @@ describe("FullscreenView", () => {
+@@ -371,8 +390,8 @@ describe("FullscreenView", () => {
          expect(store.fullscreenPostIndex).toBe(0);
  
          const tab = wrapper.find(".tab");
@@ -1258,7 +1293,7 @@ index 67b84cb..413c969 100644
          expect(store.fullscreenPostIndex).toBeNull();
      });
  
-@@ -382,8 +402,8 @@ describe("FullscreenView", () => {
+@@ -382,8 +401,8 @@ describe("FullscreenView", () => {
          expect(store.fullscreenPostIndex).toBe(0);
  
          const tab = wrapper.find(".tab");
@@ -1269,7 +1304,7 @@ index 67b84cb..413c969 100644
          expect(store.fullscreenPostIndex).toBe(0);
      });
  
-@@ -399,4 +419,55 @@ describe("FullscreenView", () => {
+@@ -399,4 +418,55 @@ describe("FullscreenView", () => {
          pressKey("Escape");
          expect(store.chipMenu).toBeNull();
      });
@@ -1304,9 +1339,9 @@ index 67b84cb..413c969 100644
 +        const viewer = wrapper.find(".fullscreen-viewer");
 +        expect(viewer.attributes("role")).toBe("dialog");
 +        expect(viewer.attributes("aria-label")).toBe("Post 1");
-+        expect(wrapper.find("img.fullscreen-content").attributes("alt")).toContain(
-+            "Post 1",
-+        );
++        expect(
++            wrapper.find("img.fullscreen-content").attributes("alt"),
++        ).toContain("Post 1");
 +    });
 +
 +    it("flips arrow paging in RTL", async () => {
@@ -1326,15 +1361,16 @@ index 67b84cb..413c969 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..7b36759 100644
+index 3341518..1e806fc 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -1,25 +1,30 @@
+@@ -1,26 +1,32 @@
  <script setup lang="ts">
 -import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
 +import {
 +    type CSSProperties,
 +    computed,
++    inject,
 +    onMounted,
 +    onUnmounted,
 +    ref,
@@ -1351,10 +1387,9 @@ index 3341518..7b36759 100644
 -    useStationaryClick,
  } from "@/composable";
  import { postAllowed } from "@/content-policy";
-+import { createGestureArena, type GestureArena } from "@/gesture-arena";
++import { type GestureRegistration, gestureHostKey } from "@/gesture-arena";
 +import { motionFlags } from "@/motion-flags";
 +import { openingSample } from "@/opening-sample";
-+import { suppressNextLeaveAnimation } from "./shared-element";
  import store, { type FullscreenViewMenuAnchorPoint } from "@/store";
 -import IconArrowLeft from "~icons/bi/arrow-left";
 -import IconArrowRight from "~icons/bi/arrow-right";
@@ -1366,11 +1401,13 @@ index 3341518..7b36759 100644
 -import IconXLg from "~icons/bi/x-lg";
  import ScreenCover from "../ScreenCover.vue";
  import ContentTab from "./ContentTab.vue";
-+import { KEYBOARD_PAN_STEP_PX, KEYBOARD_ZOOM_FACTOR } from "./zoom-gestures";
  import InfoTab from "./InfoTab.vue";
++import { suppressNextLeaveAnimation } from "./shared-element";
++import { KEYBOARD_PAN_STEP_PX, KEYBOARD_ZOOM_FACTOR } from "./zoom-gestures";
  
  type Tab = "content" | "info";
-@@ -37,81 +42,165 @@ const { posts, page, nextPost, prevPost } = usePostList();
+ 
+@@ -37,81 +43,165 @@ const { posts, page, nextPost, prevPost } = usePostList();
  const viewPosts = ref<Post[]>(posts.value);
  const post = computed(() => viewPosts.value[postIndex]);
  
@@ -1587,20 +1624,21 @@ index 3341518..7b36759 100644
          caught = true;
          showNextPost();
      } else if (e.key.toUpperCase() === "F") {
-@@ -136,7 +225,11 @@ const tabClasses = computed(() => {
+@@ -136,7 +226,12 @@ const tabClasses = computed(() => {
      };
  });
  
 -const tabHandler = useStationaryClick(close);
-+// Background mouse tap closes, through the arena like every
-+// other surface. The content tab's own arena covers its
-+// background classes; this one covers the tab element itself.
++// Background mouse tap closes, registered on the arena host
++// like every other surface. The content tab registration covers
++// its background classes; this one covers the tab element itself.
++const gestureHost = inject(gestureHostKey)!;
 +const tabRef = useTemplateRef<HTMLElement>("tabRef");
-+let backgroundArena: GestureArena | null = null;
++let backgroundArena: GestureRegistration | null = null;
  
  const favPosts = store.favoritePosts();
  
-@@ -150,7 +243,14 @@ async function showNextPost() {
+@@ -150,7 +245,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -1616,7 +1654,7 @@ index 3341518..7b36759 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -169,7 +269,12 @@ async function showPrevPost() {
+@@ -169,7 +271,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -1630,7 +1668,7 @@ index 3341518..7b36759 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,25 +284,98 @@ async function showPrevPost() {
+@@ -179,25 +286,98 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -1735,16 +1773,15 @@ index 3341518..7b36759 100644
      wasClosedFromBackButton.value = true;
      close();
  }
-@@ -206,6 +384,25 @@ const downloadUrl = useDownloadURL(() => post.value);
+@@ -206,6 +386,24 @@ const downloadUrl = useDownloadURL(() => post.value);
  
  onMounted(() => {
      document.addEventListener("keydown", onKeyDown, { capture: true });
 +    if (motionFlags.viewer && tabRef.value) {
-+        // Never capture: the content tab arena inside owns the
-+        // pointer; capturing here would steal it and cancel
-+        // pager/dismiss. Wins-on-up needs no capture.
-+        backgroundArena = createGestureArena(
-+            tabRef.value,
++        // Never capture: the content tab registration inside
++        // owns the pointer; capturing here would steal it and
++        // cancel pager/dismiss. Wins-on-up needs no capture.
++        backgroundArena = gestureHost.register(
 +            [
 +                {
 +                    name: "background-tap",
@@ -1755,13 +1792,13 @@ index 3341518..7b36759 100644
 +                    onEnd: () => close(),
 +                },
 +            ],
-+            { captureOnBegin: true },
++            { surface: tabRef.value, captureOnBegin: true },
 +        );
 +    }
  
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
-@@ -223,6 +420,8 @@ onMounted(() => {
+@@ -223,6 +421,8 @@ onMounted(() => {
  
  onUnmounted(() => {
      document.removeEventListener("keydown", onKeyDown, { capture: true });
@@ -1770,7 +1807,7 @@ index 3341518..7b36759 100644
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
  
-@@ -235,24 +434,38 @@ onUnmounted(() => {
+@@ -235,24 +435,38 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -1816,7 +1853,7 @@ index 3341518..7b36759 100644
                  </KeepAlive>
              </div>
  
-@@ -262,22 +475,32 @@ onUnmounted(() => {
+@@ -262,22 +476,32 @@ onUnmounted(() => {
                  :style="
                      menuAnchorPoints[store.settings.fullscreenViewMenuAnchor]
                  "
@@ -1851,7 +1888,7 @@ index 3341518..7b36759 100644
                  </button>
                  <button
                      class="menu-btn fav-btn"
-@@ -285,14 +508,30 @@ onUnmounted(() => {
+@@ -285,14 +509,30 @@ onUnmounted(() => {
                          favorited: isFavorited,
                          'fav-animation': favAnimation,
                      }"
@@ -1886,7 +1923,7 @@ index 3341518..7b36759 100644
                  </a>
                  <div
                      :class="[
-@@ -300,29 +539,44 @@ onUnmounted(() => {
+@@ -300,29 +540,44 @@ onUnmounted(() => {
                          store.settings.fullscreenViewMenuRotate &&
                              'separator-horizontal',
                      ]"
@@ -1934,7 +1971,7 @@ index 3341518..7b36759 100644
                  </button>
              </footer>
          </div>
-@@ -333,6 +587,7 @@ onUnmounted(() => {
+@@ -333,6 +588,7 @@ onUnmounted(() => {
  @import "@/assets/breakpoints";
  @import "@/assets/buttons";
  @import "@/assets/colors";
@@ -1942,7 +1979,7 @@ index 3341518..7b36759 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -349,6 +604,7 @@ onUnmounted(() => {
+@@ -349,6 +605,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -1950,7 +1987,7 @@ index 3341518..7b36759 100644
  }
  
  .tab {
-@@ -364,51 +620,49 @@ onUnmounted(() => {
+@@ -364,51 +621,49 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2033,7 +2070,7 @@ index 3341518..7b36759 100644
  }
  
  @keyframes fav-thump {
-@@ -424,20 +678,17 @@ onUnmounted(() => {
+@@ -424,20 +679,17 @@ onUnmounted(() => {
      animation: 300ms ease-out fav-thump;
  }
  
@@ -3078,11 +3115,12 @@ index 0000000..df9a38b
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e64d5f8
+index 0000000..993e09e
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1016 @@
+@@ -0,0 +1,1044 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
 +
 +// Public-interface tests for the Astryx-modelled pan/zoom gestures:
@@ -3110,9 +3148,10 @@ index 0000000..e64d5f8
 +let img: HTMLImageElement;
 +let scrim: HTMLElement;
 +let bar: HTMLElement;
-+let onDismissCommit = vi.fn<() => void>();
++const onDismissCommit = vi.fn<() => void>();
 +let gestures: ZoomGestures;
 +let captured: Set<number>;
++let host: GestureHost;
 +
 +function rect(width: number, height: number): DOMRect {
 +    return {
@@ -3212,11 +3251,14 @@ index 0000000..e64d5f8
 +    vi.spyOn(img, "getBoundingClientRect").mockReturnValue(rect(400, 800));
 +
 +    captured = new Set();
-+    img.setPointerCapture = vi.fn((id: number) => captured.add(id));
-+    img.hasPointerCapture = vi.fn((id: number) => captured.has(id));
-+    img.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
++    host = createGestureHost();
++    host.attach(viewer);
++    viewer.setPointerCapture = vi.fn((id: number) => captured.add(id));
++    viewer.hasPointerCapture = vi.fn((id: number) => captured.has(id));
++    viewer.releasePointerCapture = vi.fn((id: number) => captured.delete(id));
 +    onDismissCommit.mockClear();
 +    gestures = createZoomGestures({
++        host,
 +        el: img,
 +        enabled: () => true,
 +        isBusy: () => false,
@@ -3439,6 +3481,7 @@ index 0000000..e64d5f8
 +        const chromeSpy = vi.fn(() => ({ scrim, bar }));
 +        gestures.dispose();
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            enabled: () => true,
 +            isBusy: () => false,
@@ -3529,7 +3572,7 @@ index 0000000..e64d5f8
 +        expect(captured.has(1)).toBe(true);
 +        fire("pointercancel", 1, 180, 400);
 +        expect(captured.has(1)).toBe(false);
-+        expect(img.releasePointerCapture).toHaveBeenCalledWith(1);
++        expect(viewer.releasePointerCapture).toHaveBeenCalledWith(1);
 +        // No longer tracked: a stray move/up does nothing, and a
 +        // fresh tap still registers instead of sticking.
 +        const stuck = img.style.transform;
@@ -3555,9 +3598,25 @@ index 0000000..e64d5f8
 +        fire("pointerdown", 1, 200, 400);
 +        fire("pointermove", 1, 180, 400);
 +        captured.delete(1);
-+        fire("lostpointercapture", 1, 180, 400);
++        viewer.dispatchEvent(
++            new PointerEvent("lostpointercapture", {
++                pointerId: 1,
++                pointerType: "touch",
++                clientX: 180,
++                clientY: 400,
++                bubbles: true,
++            }),
++        );
 +        const settled = img.style.transform;
-+        fire("lostpointercapture", 1, 180, 400);
++        viewer.dispatchEvent(
++            new PointerEvent("lostpointercapture", {
++                pointerId: 1,
++                pointerType: "touch",
++                clientX: 180,
++                clientY: 400,
++                bubbles: true,
++            }),
++        );
 +        fire("pointermove", 1, 100, 400);
 +        expect(img.style.transform).toBe(settled);
 +        await sleep(50);
@@ -3569,7 +3628,7 @@ index 0000000..e64d5f8
 +        expect(captured.has(1)).toBe(true);
 +        fire("pointerup", 1, 200, 400);
 +        expect(captured.has(1)).toBe(false);
-+        expect(img.releasePointerCapture).toHaveBeenCalledWith(1);
++        expect(viewer.releasePointerCapture).toHaveBeenCalledWith(1);
 +        await sleep(50);
 +    });
 +
@@ -3609,6 +3668,7 @@ index 0000000..e64d5f8
 +        gestures.dispose();
 +        const onGrab = vi.fn();
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            enabled: () => true,
 +            isBusy: () => false,
@@ -3637,6 +3697,7 @@ index 0000000..e64d5f8
 +        viewer.append(track);
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            enabled: () => opts.enabled ?? true,
 +            isBusy: () => false,
@@ -3871,6 +3932,7 @@ index 0000000..e64d5f8
 +        viewer.append(track);
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
++            host,
 +            el: wrap,
 +            enabled: () => false,
 +            isBusy: () => false,
@@ -3896,12 +3958,12 @@ index 0000000..e64d5f8
 +                }),
 +            );
 +        fireWrap("pointerdown", 200, 400);
-+        expect(wrapCaptured.size).toBe(0);
++        expect(captured.size).toBe(0);
 +        fireWrap("pointerup", 200, 400);
-+        expect(wrapCaptured.size).toBe(0);
++        expect(captured.size).toBe(0);
 +        fireWrap("pointerdown", 300, 400);
 +        fireWrap("pointermove", 100, 400);
-+        expect(wrapCaptured.has(1)).toBe(true);
++        expect(captured.has(1)).toBe(true);
 +        expect(trackX(track)).toBeCloseTo(-190, 0);
 +        fireWrap("pointercancel", 100, 400);
 +        await sleep(50);
@@ -3933,6 +3995,7 @@ index 0000000..e64d5f8
 +        const tile = document.createElement("img");
 +        document.body.append(tile);
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            enabled: () => true,
 +            isBusy: () => false,
@@ -4013,6 +4076,7 @@ index 0000000..e64d5f8
 +        const tile = document.createElement("img");
 +        document.body.append(tile);
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            enabled: () => true,
 +            isBusy: () => false,
@@ -4063,6 +4127,7 @@ index 0000000..e64d5f8
 +        gestures.dispose();
 +        const onBackgroundTap = vi.fn();
 +        gestures = createZoomGestures({
++            host,
 +            el: img,
 +            surface: stage,
 +            enabled: () => true,
@@ -4100,10 +4165,10 @@ index 0000000..e64d5f8
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..99c6955
+index 0000000..cbd2e48
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,2665 @@
+@@ -0,0 +1,2666 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -4165,20 +4230,22 @@ index 0000000..99c6955
 +//   does and as Astryx's coast notes.
 +
 +import { createAnimationRegistry } from "@/animation-registry";
-+import {
-+    createGestureArena,
-+    type ArenaEvent,
-+    type GestureArena,
++import type {
++    ArenaEvent,
++    GestureHost,
++    GestureRegistration,
 +} from "@/gesture-arena";
 +import { motionFlags } from "@/motion-flags";
 +import {
++    type CropModel,
 +    clipPathFor,
 +    coverCrop,
 +    interpolateCrop,
-+    type CropModel,
 +} from "./crop";
 +
 +export type ZoomGesturesOptions = {
++    // App-root gesture arena host; recognizers register on it
++    host: GestureHost;
 +    // The image, or a wrapper (video) whose fitted box is the stage.
 +    el: HTMLElement;
 +    // Pan/zoom only: paging and dismiss work with it off.
@@ -4195,7 +4262,7 @@ index 0000000..99c6955
 +        s: number;
 +        clipX?: number;
 +        clipY?: number;
-+    } | null | void;
++    } | null | undefined;
 +    // Stationary mouse tap on the background (arena recognizer)
 +    onBackgroundTap?: () => void;
 +    isBackgroundTarget?: (target: Element) => boolean;
@@ -5805,7 +5872,7 @@ index 0000000..99c6955
 +    // mode's physics. Pinch preempts pan/page/dismiss; tap wins
 +    // on up only when no drag recognizer began.
 +
-+    let arena: GestureArena | null = null;
++    let arena: GestureRegistration | null = null;
 +    let tapHandled = false;
 +
 +    function syncPointers(ae: ArenaEvent) {
@@ -5928,9 +5995,8 @@ index 0000000..99c6955
 +        }
 +    }
 +
-+    function createArena(): GestureArena {
-+        return createGestureArena(
-+            opts.surface ?? el,
++    function createArena(): GestureRegistration {
++        return opts.host.register(
 +            [
 +                {
 +                    name: "pinch",
@@ -6229,6 +6295,10 @@ index 0000000..99c6955
 +                { name: "rest" },
 +            ],
 +            {
++                surface: opts.surface ?? el,
++                touchAction: "none",
++                onWheel: (e) => onWheel(e),
++                onDoubleClick: (e) => onDblClick(e),
 +                // The video wrapper delays capture until a gesture
 +                // begins, so a stationary tap still reaches the
 +                // native controls (play/pause, control bar)
@@ -6514,7 +6584,6 @@ index 0000000..99c6955
 +        ) {
 +            return;
 +        }
-+        e.preventDefault();
 +        if (!geom) {
 +            geom = measure();
 +        }
@@ -6550,6 +6619,7 @@ index 0000000..99c6955
 +                maybeReleasePromotion();
 +            }
 +        }, 180);
++        return true;
 +    }
 +
 +    function onResize() {
@@ -6608,8 +6678,6 @@ index 0000000..99c6955
 +    resizeObserver?.observe(stage);
 +
 +    arena = createArena();
-+    el.addEventListener("dblclick", onDblClick);
-+    el.addEventListener("wheel", onWheel, { passive: false });
 +
 +    return {
 +        dispose() {
@@ -6617,8 +6685,6 @@ index 0000000..99c6955
 +            arena = null;
 +            pointers.clear();
 +            gesture = null;
-+            el.removeEventListener("dblclick", onDblClick);
-+            el.removeEventListener("wheel", onWheel);
 +            resizeObserver?.disconnect();
 +            cancelPageAnim();
 +            renderPage(0);
@@ -6770,10 +6836,10 @@ index 0000000..99c6955
 +    };
 +}
 diff --git a/client/src/composable.ts b/client/src/composable.ts
-index 8060174..2506ea1 100644
+index 5f5e2f6..522b153 100644
 --- a/client/src/composable.ts
 +++ b/client/src/composable.ts
-@@ -300,6 +300,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
+@@ -307,6 +307,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
      onUnmounted(() => teardown());
      onDeactivated(() => pz.value?.pause());
      onActivated(() => pz.value?.resume());

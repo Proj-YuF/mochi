@@ -1,4 +1,4 @@
-From 0941eab8835045d0da67aa65a549c1870e08d942 Mon Sep 17 00:00:00 2001
+From f4ce966bcedaa670b53f9961ac723c910a22d182 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 31 Dec 2026 15:36:15 -0600
 Subject: [PATCH] [Mochi] Generate theme schemes at runtime
@@ -889,18 +889,17 @@ index 8a8ccdf..5e02c8f 100644
  
  onUnmounted(() => {
 diff --git a/client/src/main.ts b/client/src/main.ts
-index 4b6c8c5..55a1e72 100644
+index 7e17456..fe144da 100644
 --- a/client/src/main.ts
 +++ b/client/src/main.ts
-@@ -5,7 +5,6 @@ import "./ripple/ripple.scss";
+@@ -5,15 +5,12 @@ import "./ripple/ripple.scss";
  import { createApp } from "vue";
  import App from "./App.vue";
  import { initBackDismiss } from "./back-dismiss";
 -import { patchFetch } from "./fetch";
  import { isLocalStorageSchemaVersionStale } from "./migrations";
- import { initRipple } from "./ripple/ripple";
  import { router } from "./router";
-@@ -13,8 +12,6 @@ import { installScrollRestoration } from "./scroll-restore";
+ import { installScrollRestoration } from "./scroll-restore";
  import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
  import { initTheme } from "./theme/store";
  
