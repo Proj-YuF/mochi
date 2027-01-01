@@ -1,0 +1,2129 @@
+From 4a61155ce1cc70e6606aab2f98a99c4f0ee89581 Mon Sep 17 00:00:00 2001
+From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
+Date: Thu, 31 Dec 2026 15:36:15 -0600
+Subject: [PATCH] [Mochi] Generate theme schemes at runtime
+
+Material Color Utilities ships always and schemes generate in
+the browser for presets and freeform hues alike. Generated
+vars cache in localStorage for pre-paint, with the custom
+vars cache kept separate so preset selection cannot overwrite
+the freeform colour, and paper soft stays in the base CSS.
+
+The pre-paint script is ordinary TypeScript in
+src/theme/prepaint.ts, built by Vite as a self-contained
+entry and inlined into index.html by tools/prepaint-plugin.ts
+with the CSP hash computed from the built code. No script or
+hash is hand-written in HTML, so a syntax error fails the
+build. Storage keys and the selection vocabulary live in
+their own modules, shared by store and pre-paint, and the
+base CSS generator emits only paper soft instead of building
+every variant and discarding all but one.
+
+Pre-paint and init prefer the custom cache while custom is
+the active seed, healing a generated cache left holding a
+preset. Cancelling the freeform picker restores the prior
+selection and caches, a system light/dark flip regenerates,
+and style gradients recompute when custom is reselected.
+
+Regression tests cover pre-paint, CSP injection, reload,
+cancel, stale regeneration, and custom style gradients.
+
+Assisted-By: Meta
+---
+ client/index.html                             |   9 +-
+ client/pnpm-lock.yaml                         | 269 ++++++++++++------
+ client/src/assets/_md-button.scss             |   5 +-
+ client/src/assets/_md-theme.scss              |   4 -
+ .../sidebar/footer/ThemeSettings.test.ts      |  57 ++++
+ .../sidebar/footer/ThemeSettings.vue          |  32 +--
+ client/src/main.ts                            |   3 -
+ client/src/theme/prepaint-entry.ts            |   3 +
+ client/src/theme/prepaint.ts                  |  59 ++++
+ client/src/theme/presets.ts                   |  32 +--
+ client/src/theme/schemes.ts                   |  24 +-
+ client/src/theme/selection.ts                 |  29 ++
+ client/src/theme/semantic-colors.ts           |   6 +-
+ client/src/theme/storage.ts                   |  42 +++
+ client/src/theme/store.test.ts                | 230 +++++++++++++++
+ client/src/theme/store.ts                     | 245 +++++++++++-----
+ client/tools/generate-css.ts                  | 137 ++-------
+ client/tools/prepaint-plugin.test.ts          |  27 ++
+ client/tools/prepaint-plugin.ts               | 108 +++++++
+ client/tools/theme-css-plugin.ts              |  15 +-
+ client/tsconfig.node.json                     |   2 +
+ client/vite.config.ts                         |   4 +-
+ client/vitest.config.ts                       |   4 +-
+ 23 files changed, 1011 insertions(+), 335 deletions(-)
+ create mode 100644 client/src/components/sidebar/footer/ThemeSettings.test.ts
+ create mode 100644 client/src/theme/prepaint-entry.ts
+ create mode 100644 client/src/theme/prepaint.ts
+ create mode 100644 client/src/theme/selection.ts
+ create mode 100644 client/src/theme/storage.ts
+ create mode 100644 client/src/theme/store.test.ts
+ create mode 100644 client/tools/prepaint-plugin.test.ts
+ create mode 100644 client/tools/prepaint-plugin.ts
+
+diff --git a/client/index.html b/client/index.html
+index 3f61d21..a708f42 100644
+--- a/client/index.html
++++ b/client/index.html
+@@ -22,12 +22,9 @@
+             content="gelbooru,image,imageboard,viewer,scroller,gallery,search,anime,ecchi,nsfw,r34,open-source"
+         />
+         <meta name="color-scheme" content="light dark" />
+-        <meta
+-            http-equiv="Content-Security-Policy"
+-            content="script-src 'self' 'sha256-1xayMxX2kJfJm2UKVkbxImc6kDD7rwQ2V3RtSbWkk24='"
+-        />
+-        <!-- Applies the stored theme (see src/theme/store.ts) before first paint. The script body must stay byte-identical to the hash in the Content-Security-Policy above. -->
+-        <script>(function(){var d=document.documentElement,single=["monochromatic","yellow-and-red-two-color-palette","green-and-orange-two-color-palette","blue-and-green-two-color-palette","light-purple-and-blue-two-color-palette","pink-and-indigo-two-color-palette"],seed="paper",style="soft",theme="system",raw=null,vars=null,key;try{seed=localStorage.getItem("mochi.seed")||seed;style=localStorage.getItem("mochi.style")||style;theme=localStorage.getItem("mochi.theme")||theme;raw=localStorage.getItem("mochi.customVars");}catch(e){}d.setAttribute("data-md-seed",seed);if(single.indexOf(seed)<0){d.setAttribute("data-md-style",style);}d.setAttribute("data-theme",theme);if(raw){try{vars=JSON.parse(raw);for(key in vars){d.style.setProperty(key,vars[key]);}}catch(e){}}})();</script>
++        <!-- The prepaint plugin replaces this with the CSP meta and
++             the built pre-paint script; see tools/prepaint-plugin.ts -->
++        <!-- mochi-prepaint -->
+         <meta property="og:image" content="/favicon-64.png" />
+         <link rel="icon" href="/favicon-64.png" sizes="64x64" />
+         <link rel="icon" href="/favicon.png" sizes="16x16" />
+diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
+index bc94a66..e01e7ea 100644
+--- a/client/pnpm-lock.yaml
++++ b/client/pnpm-lock.yaml
+@@ -6,6 +6,9 @@ importers:
+   .:
+     configDependencies: {}
+     packageManagerDependencies:
++      '@pnpm/exe':
++        specifier: 12.29.0
++        version: 12.29.0
+       pnpm:
+         specifier: 12.29.0
+         version: 12.29.0
+@@ -100,6 +103,11 @@ packages:
+     cpu: [x64]
+     os: [win32]
+ 
++  '@pnpm/exe@12.29.0':
++    resolution: {integrity: sha512-/kmNye5Os0hsLVyDzP2+/BPPylLPPp7hJVyjrpBpatU9wqFqUiQbNNHBUL6oB12RLxzYEekRZqPSfNbPtItC0A==}
++    engines: {node: '>=18'}
++    hasBin: true
++
+   pnpm@12.29.0:
+     resolution: {integrity: sha512-3q6a4pKKUXx0tiL0aCmoYSZcAk2KJvCQDVUaiU8CaVG4w6i/oJzM2hUtNUra4p/eozZn9nrWsZwHlFClI5oocQ==}
+     engines: {node: '>=18'}
+@@ -155,6 +163,25 @@ snapshots:
+   '@pnpm/exe.win32-x64@12.29.0':
+     optional: true
+ 
++  '@pnpm/exe@12.29.0':
++    optionalDependencies:
++      '@pnpm/exe.android-arm64': 12.29.0
++      '@pnpm/exe.android-x64': 12.29.0
++      '@pnpm/exe.darwin-arm64': 12.29.0
++      '@pnpm/exe.darwin-x64': 12.29.0
++      '@pnpm/exe.freebsd-x64': 12.29.0
++      '@pnpm/exe.linux-arm64': 12.29.0
++      '@pnpm/exe.linux-arm64-musl': 12.29.0
++      '@pnpm/exe.linux-loong64': 12.29.0
++      '@pnpm/exe.linux-ppc64': 12.29.0
++      '@pnpm/exe.linux-riscv64': 12.29.0
++      '@pnpm/exe.linux-s390x': 12.29.0
++      '@pnpm/exe.linux-x64': 12.29.0
++      '@pnpm/exe.linux-x64-musl': 12.29.0
++      '@pnpm/exe.netbsd-x64': 12.29.0
++      '@pnpm/exe.win32-arm64': 12.29.0
++      '@pnpm/exe.win32-x64': 12.29.0
++
+   pnpm@12.29.0:
+     optionalDependencies:
+       '@pnpm/exe.android-arm64': 12.29.0
+@@ -181,6 +208,9 @@ settings:
+   autoInstallPeers: true
+   excludeLinksFromLockfile: false
+ 
++patchedDependencies:
++  '@material/material-color-utilities@0.4.0': b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378
++
+ importers:
+ 
+   .:
+@@ -191,9 +221,21 @@ importers:
+       '@date-fns/tz':
+         specifier: 1.5.0
+         version: 1.5.0
++      '@fontsource-variable/roboto-flex':
++        specifier: ^5.3.2
++        version: 5.3.2
++      '@material/material-color-utilities':
++        specifier: ^0.4.0
++        version: 0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)
++      lit:
++        specifier: ^3.3.3
++        version: 3.3.3
+       panzoom:
+         specifier: 9.4.4
+         version: 9.4.4
++      safevalues:
++        specifier: ^1.2.0
++        version: 1.2.0
+       vanilla-swipe:
+         specifier: 2.4.1
+         version: 2.4.1
+@@ -202,7 +244,7 @@ importers:
+         version: 3.5.47(typescript@6.0.3)
+       vue-router:
+         specifier: 5.7.2
+-        version: 5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
++        version: 5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))
+     devDependencies:
+       '@biomejs/biome':
+         specifier: 2.6.11
+@@ -245,7 +287,7 @@ importers:
+         version: 6.0.3
+       unplugin-icons:
+         specifier: ^24.0.1
+-        version: 24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++        version: 24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+       vite:
+         specifier: 8.4.4
+         version: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+@@ -565,6 +607,9 @@ packages:
+       '@noble/hashes':
+         optional: true
+ 
++  '@fontsource-variable/roboto-flex@5.3.2':
++    resolution: {integrity: sha512-hRQUzyHXn/zsy0O1Ibwt7iR1STmAars/CoIKvCmriz/MACxgygIbOVhlPPg/iE4WigEdXW0FIB4KE+mE8lb4sg==}
++
+   '@iconify-json/bi@1.2.7':
+     resolution: {integrity: sha512-IPz8WNxmLkH1I9msl+0Q4OnmjjvP4uU0Z61a4i4sqonB6vKSbMGUWuGn8/YuuszlReVj8rf+3gNv5JU8Xoljyg==}
+ 
+@@ -593,11 +638,20 @@ packages:
+   '@jridgewell/trace-mapping@0.3.31':
+     resolution: {integrity: sha512-zzNR+SdQSDJzc8joaeP8QQoCQr8NuYx2dIIytl1QeBEZHJ9uW6hebsrYgbz8hJwUQao3TWCMtmfV8Nu1twOLAw==}
+ 
++  '@lit-labs/ssr-dom-shim@1.6.0':
++    resolution: {integrity: sha512-VHb0ALPMTlgKjM6yIxxoQNnpKyUKLD04VzeQdsiXkMqkvYlAHxq9glGLmgbb889/1GsohSOAjvQYoiBppXFqrQ==}
++
++  '@lit/reactive-element@2.1.2':
++    resolution: {integrity: sha512-pbCDiVMnne1lYUIaYNN5wrwQXDtHaYtg7YEFPeW+hws6U47WeFvISGUWekPGKWOP1ygrs0ef0o1VJMk1exos5A==}
++
++  '@material/material-color-utilities@0.4.0':
++    resolution: {integrity: sha512-dlq6VExJReb8dhjj3a/yTigr3ncNwoFmL5Iy2ENtbDX03EmNeOEdZ+vsaGrj7RTuO+mB7L58II4LCsl4NpM8uw==}
++
+   '@one-ini/wasm@0.2.1':
+     resolution: {integrity: sha512-TUqERXGNTifZ9y2g3wPxQrw3HpHv/02DsW3D90T9x0hhonrL1ZqpSmNrU2XkoIq0fP1N6gZfVQzy2Fw1ZvGBNg==}
+ 
+-  '@oxc-project/types@0.162.0':
+-    resolution: {integrity: sha512-SVukuGasuFVkkizEZzNKauDslMfxkN7zxH/62XF81EBwOutSbuiR+ZfhUNB5ub3qPou2Wdr0Pho2Q5fGal2hLQ==}
++  '@oxc-project/types@0.163.0':
++    resolution: {integrity: sha512-qhrnX/CaAe5hmDfzReWpZifJ7hJ7hfR4ChsDF355GjyoQAJjB2wXy5aFvJqpNCu1sEevUO45REl7JgtF1X+y8w==}
+ 
+   '@parcel/watcher-android-arm64@2.6.0':
+     resolution: {integrity: sha512-trgpLSCKRC/huFjXX/Smh+0sWe4+YtKfktIToiMl59ghz7z+qkH6kMvNnUbLyRs9N11t8l4svSCs1+5B3rOAhA==}
+@@ -684,103 +738,103 @@ packages:
+   '@polka/url@1.0.0-next.29':
+     resolution: {integrity: sha512-wwQAWhWSuHaag8c4q/KN/vCoeOJYshAIvMQwD4GpSb3OiZklFfvAgmj0VCBBImRpuF/aFgIRzllXlVX93Jevww==}
+ 
+-  '@rolldown/binding-android-arm-eabi@1.5.0':
+-    resolution: {integrity: sha512-mVGBvtgeA4lVt+S5Cpd9fz+E/bzJTCSZkI+LX+SEayvqIR9LtN8Ue2WccYM2AOx7t4ggsEUmMi/OQt+xmqmlew==}
++  '@rolldown/binding-android-arm-eabi@1.5.1':
++    resolution: {integrity: sha512-ZGJ1GJMeVhFHiNbnHbct7YzanG2lBXfP1hiKVck278QOe2jQhPttXQ+euA1UbwrR9QgL057bMzJZVICpFnbXAQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm]
+     os: [android]
+ 
+-  '@rolldown/binding-android-arm64@1.5.0':
+-    resolution: {integrity: sha512-TYYECfZutFXbiIMLROVB0p//ZZp6NiyCxLwdICKL1ePQjG5ruTCznQCJfy4YiM/dRnTntGKeCsawUGK5sJOyXw==}
++  '@rolldown/binding-android-arm64@1.5.1':
++    resolution: {integrity: sha512-ZGDeOW5VTJjqNGBccaRLQ2xCU8FmeZ/7uKLGt8ud2CrhCtOf77ejZvVqifZPfKDtVd3DLC+zRYuRj3VDpFcGbw==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [android]
+ 
+-  '@rolldown/binding-darwin-arm64@1.5.0':
+-    resolution: {integrity: sha512-/cjoSJ0hlNkhQXGFBLj1XYqBx8LuxSomWroAO4++ilW2hlq9kIwQuaipj2FZEqJEYNPFobDAYTdmKwPz3+lt0w==}
++  '@rolldown/binding-darwin-arm64@1.5.1':
++    resolution: {integrity: sha512-rLXMSLD/YiQp+rvjB8lQZXILCLvt1fXTUkHF72tkCo0YaKA4zHD/L3KltDIWybiiFCixlfFeZxcC/wNnTNRzuA==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [darwin]
+ 
+-  '@rolldown/binding-darwin-x64@1.5.0':
+-    resolution: {integrity: sha512-dPlXQVriHhueYf8+E4q9SpvRZx3lpYyCcMjjMhpOQUPwLS9s98RlrzAAUrS/9w2IjZV2lKpKVg7618Nij+Quyw==}
++  '@rolldown/binding-darwin-x64@1.5.1':
++    resolution: {integrity: sha512-0jj1HVC0M+ofl/6/URm/LtD3YvOhyUsVjBtVvJyaNE4OAY8xLTz7M0+25YxHTPV/ryiAyEvGOSv1HTnUNd2DXQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [x64]
+     os: [darwin]
+ 
+-  '@rolldown/binding-freebsd-x64@1.5.0':
+-    resolution: {integrity: sha512-IqXtiHXyrlUj/pXRIJj4TQV3jQTAQp9OPD5axSTsRWXMwCxC6G73nQlPOGw6L9hVdoc7W6SmcBGlpufBdbL70Q==}
++  '@rolldown/binding-freebsd-x64@1.5.1':
++    resolution: {integrity: sha512-pkyga8EVQe6g6JlPm8Qsx1UQSPKKV56b3FsZi7Gwm6ojrZYgsuxiqLsFlFmTT3yy3IqIJKgG+NHfUwocCtODxg==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [x64]
+     os: [freebsd]
+ 
+-  '@rolldown/binding-linux-arm-gnueabihf@1.5.0':
+-    resolution: {integrity: sha512-osVxlPHDj4eazfX13w6ZFE258WhXjA6cvLX5gL+yoB+xg3dv1eSgO4fWywpCHbJBIuzKzbq6a53OsEBLsch9YA==}
++  '@rolldown/binding-linux-arm-gnueabihf@1.5.1':
++    resolution: {integrity: sha512-rZmS50ekyXBRBIiVCIV1PJT/JBnaON/5wTHJprgz1vXGo8c+MsFviaR0BV9oveelE+uc1pg3cW/nPBrTAk7lgQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm]
+     os: [linux]
+ 
+-  '@rolldown/binding-linux-arm64-gnu@1.5.0':
+-    resolution: {integrity: sha512-pzi7JtsrlMqIX0n4QJkU5hkJbAGhr3LXkrZB6RmUvKdTZ7YS7Wwg7A/SC/fa7Frz/1iofd1RPl2U/u2SaoiPzw==}
++  '@rolldown/binding-linux-arm64-gnu@1.5.1':
++    resolution: {integrity: sha512-vvm+sVfYdnlvOS4dnwQcbb073UofKXT/zKkexXfOpo1JvYfLjQZypfQoKNLCmuft1+T4uvcNvmJKVAPox2gXbQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [linux]
+     libc: [glibc]
+ 
+-  '@rolldown/binding-linux-arm64-musl@1.5.0':
+-    resolution: {integrity: sha512-e080M1+iChdjPXk+1wDjGu2M2D7tzr8v1K/JQQYiw/iWNhqACSLBRsiMlJtAEg4uuLvGrR4z+7A7p4EwtIEK4Q==}
++  '@rolldown/binding-linux-arm64-musl@1.5.1':
++    resolution: {integrity: sha512-JSgb8j4QgWrgy7jAahyXi9rzDO7NBWVcUsuQXm+D7EDMii26mmUzPgHdEHkHuSioRPMr294zYw6lE7biBM70wQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [linux]
+     libc: [musl]
+ 
+-  '@rolldown/binding-linux-ppc64-gnu@1.5.0':
+-    resolution: {integrity: sha512-IGQJ85f2ektUMPYc7rIgSsDRjrW2J4bewSCEQR2YO8HIBoz+GSSHlhD57OlwclERsltLQ6UlzdmxsHnX1CqGvQ==}
++  '@rolldown/binding-linux-ppc64-gnu@1.5.1':
++    resolution: {integrity: sha512-czYIoOm19bvWk25s7SANOyC7qVQsOXY53jB9qS2T78cR01JtuK4L0XITSatoc+/35HnigrKFIA/aIhzhm/TvTA==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [ppc64]
+     os: [linux]
+     libc: [glibc]
+ 
+-  '@rolldown/binding-linux-s390x-gnu@1.5.0':
+-    resolution: {integrity: sha512-PvqQAdEbiyKHgEiXbFrMBcSrbq0wpNcL4Iex4oPrMnm0eVTRIrTPVC8K5ddkaZd0xre3On/T5WlStSbQ/CRFfg==}
++  '@rolldown/binding-linux-s390x-gnu@1.5.1':
++    resolution: {integrity: sha512-RIlcvgIY44YYm+BpfnMjA8q99+5mXB+ZCmD51hQgva4Hvly1sGxsMEvfYdW+dVlxlvw2xkW7u2LrxSK1MP/ofA==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [s390x]
+     os: [linux]
+     libc: [glibc]
+ 
+-  '@rolldown/binding-linux-x64-gnu@1.5.0':
+-    resolution: {integrity: sha512-5XRt2SsptsnJjGxudl25GNGj4+KQsnP3HuBiOnjspqwwwREz0kaYE5G1IbjrGp6KAWI7iV8AnwA73/Xaw5m5nw==}
++  '@rolldown/binding-linux-x64-gnu@1.5.1':
++    resolution: {integrity: sha512-yzBS3zezW2JNz2r7yaMNafe5A6bJ+Tno/ZaKPsNDF6Kocor7Km+Hom+OBOw00FwtwfFT7d0uIlT+7S8yT+D45Q==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [x64]
+     os: [linux]
+     libc: [glibc]
+ 
+-  '@rolldown/binding-linux-x64-musl@1.5.0':
+-    resolution: {integrity: sha512-j8wB+JsyOAE4XqaAxWTRPcISliktBN9BJAGNwt5uw1UNzJCGrxb0R24iqEiTbW7oH9pqSP5Q6R6y9Sz+es6mlA==}
++  '@rolldown/binding-linux-x64-musl@1.5.1':
++    resolution: {integrity: sha512-kdjVQjMca17YQINBABfgA8VTjD+T99DEtIqvRfb7RSOuzNu1L0X7SqPJ05uAVkMX9U3TddfWB4dGiBhNwZo1jg==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [x64]
+     os: [linux]
+     libc: [musl]
+ 
+-  '@rolldown/binding-openharmony-arm64@1.5.0':
+-    resolution: {integrity: sha512-bKG7Fa7UMZ6krZf1Ax7mlfJkNoGJw1N8qaivPBJ8iCZ95wEshSeYSL1G3LCO5YwFCXNEy09NUh0gcmD2onJVZw==}
++  '@rolldown/binding-openharmony-arm64@1.5.1':
++    resolution: {integrity: sha512-MuRe65OibGqW1SaXKIZHnnVqMYlbXeSWZyHs5eKjCDVtY/iQGNsK8Tuz2DphcZI9XXBKccpEPQXw2tFwoPmgHQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [openharmony]
+ 
+-  '@rolldown/binding-wasm32-wasi@1.5.0':
+-    resolution: {integrity: sha512-s1/VxbWvRYVtP7VpkngKOENCl6XNEmEUGNiy0TmKWQAcSYdF7ZFv3i51JsSrDzlBGUXHQQTxe/1U9QH49WmlgQ==}
++  '@rolldown/binding-wasm32-wasi@1.5.1':
++    resolution: {integrity: sha512-Uo9BtMJVVStHrMSkvo2Q2vzPt5lfpUyQe1QYP9qBQhJP2uYmJNrCY+uZjoc79qSJS3b7zDZKgXAWjS0nbqrQqg==}
+     engines: {node: ^20.19.0 || ^22.13.0 || >=23.5.0}
+     cpu: [wasm32]
+ 
+-  '@rolldown/binding-win32-arm64-msvc@1.5.0':
+-    resolution: {integrity: sha512-fblbb5Su2SjbZTQgLkCNw3oqu8dxpE9jKCu9+6KMsx5cQMy/GFgr0GITysBId4WwkplyjwDDVOnEIVggxQINqg==}
++  '@rolldown/binding-win32-arm64-msvc@1.5.1':
++    resolution: {integrity: sha512-69FF2FOqQQRH/HOyqBmhYrjc9bm4nJC78xT4dd+CBtulJR7Srzo1wDAzonfR3aPR9F1BMINQPI4ktAZ9genu7A==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [arm64]
+     os: [win32]
+ 
+-  '@rolldown/binding-win32-x64-msvc@1.5.0':
+-    resolution: {integrity: sha512-K4ETC5HlCFoQDsjSMSvOivUhOMT77y6AAj97kdFDfvNwZGhmtR2AUwib6ZaNtARMOTegEMfqLk7tjolf71F/Uw==}
++  '@rolldown/binding-win32-x64-msvc@1.5.1':
++    resolution: {integrity: sha512-I2xXFSIQL7tWyHfSSlDvzPH/wi9dF4vUNtMjKwQHQxCenDcRKeOjPNquunqPk6hbHDMkMp5nsz3laQ6WXU0Kig==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     cpu: [x64]
+     os: [win32]
+@@ -803,6 +857,9 @@ packages:
+   '@types/node@26.6.12':
+     resolution: {integrity: sha512-h66s0eBOU3ft10iH445vz5xkINr7pxStqYUwrKDsTPlSFX8cpr95NvPL7//EXRZSWHAS5lhQMp+sRWO5a3teXg==}
+ 
++  '@types/trusted-types@2.0.7':
++    resolution: {integrity: sha512-ScaPdn1dQczgbl0QFTeTOmVHFULt394XJgOQNoyVhZ6r2vLnMLJfBPd53SB52T/3G36VI1/g2MZaX0cwDuXsfw==}
++
+   '@vitejs/plugin-vue-jsx@5.1.7':
+     resolution: {integrity: sha512-XbIc/xT2tAwTAf3RuZ4f5hxgR1fwfNncVleaFds0xtPqUqy9HNMW+diLa/IoB7pLMYiImvrPxUGaiN4/voQDfg==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+@@ -1361,6 +1418,15 @@ packages:
+     resolution: {integrity: sha512-WkUDrojuJs0xkgGf2udWxa3yGBRxPtxUkB79i6aCZLRgc7PM8fZe9TosfPDcvEpQZbuFASnHYmRLBLUbmLOIIA==}
+     engines: {node: '>= 12.0.0'}
+ 
++  lit-element@4.2.2:
++    resolution: {integrity: sha512-aFKhNToWxoyhkNDmWZwEva2SlQia+jfG0fjIWV//YeTaWrVnOxD89dPKfigCUspXFmjzOEUQpOkejH5Ly6sG0w==}
++
++  lit-html@3.3.3:
++    resolution: {integrity: sha512-el8M6jK2o3RXBnrSHX3ZKrsN8zEV63pSExTO1wYJz7QndGYZ8353e2a5PPX+qHe2aGayfnchQmkAojaWAREOIA==}
++
++  lit@3.3.3:
++    resolution: {integrity: sha512-fycuvZg/hkpozL00lm1pEJH5nN/lr9ZXd6mJI2HSN4+Bzc+LDNdEApJ6HFbPkdFNHLvOplIIuJvxkS4XUxqirw==}
++
+   local-pkg@1.2.1:
+     resolution: {integrity: sha512-++gUqRDEvcnN6Zhqrr+y/CkVEHhlrR96vZn3nZZPYzMcBUyBtTKzB9NadClFIsIVSsu+3i9tfk/erqy9kAmt7Q==}
+     engines: {node: '>=14'}
+@@ -1553,8 +1619,8 @@ packages:
+     resolution: {integrity: sha512-Kko+Y5XQ6fM+Ce3dq3m9YGxnacYZYl9cA1wZjaF3Vbry2L3i1qVg8+CAgNPsXRArPMUMCaOR7oa9Nqntc43JKA==}
+     engines: {node: '>= 20.19.0'}
+ 
+-  rolldown@1.5.0:
+-    resolution: {integrity: sha512-ez64VGV/ITbPaqBH6naHc571LGSRDXsEneQjnN1UrA/9JUjQloQCw6M4HVgfUsfI7pcTwwrOmfoIna9zdzBAPw==}
++  rolldown@1.5.1:
++    resolution: {integrity: sha512-KWyt0TfYKmhdnGQk1+fXT2KWrH6bwdBL3hbUk4or2hA5NO3pVaKSY4905CwzntZi1pXIp9tcKNazviqlm0JAwQ==}
+     engines: {node: ^20.19.0 || >=22.12.0}
+     hasBin: true
+ 
+@@ -1565,6 +1631,9 @@ packages:
+   rxjs@7.8.2:
+     resolution: {integrity: sha512-dhKf903U/PQZY6boNNtAGdWbG85WAbjT/1xYoZIC7FAY0yWapOBQVsVrDl58W86//e1VpMNBtRV4MaXfdMySFA==}
+ 
++  safevalues@1.2.0:
++    resolution: {integrity: sha512-zIsuhjYvJCjfsfjoim2ab6gLKFYAnTiDSJGh0cC3T44L/4kNLL90hBG2BzrXPrHA3f8Ms8FSJ1mljKH5dVR1cw==}
++
+   sass-embedded-all-unknown@1.109.0:
+     resolution: {integrity: sha512-lpxxGJcMLdWBPDS2nsQnq1fM3SB//hvKfCIz+EvHh9vSOURbGc0QjF3wAlz+/PwcjFG5IaE1agh6bnzToflr3Q==}
+     cpu: ['!arm', '!arm64', '!riscv64', '!x64']
+@@ -2443,6 +2512,8 @@ snapshots:
+ 
+   '@exodus/bytes@1.16.0': {}
+ 
++  '@fontsource-variable/roboto-flex@5.3.2': {}
++
+   '@iconify-json/bi@1.2.7':
+     dependencies:
+       '@iconify/types': 2.0.0
+@@ -2476,9 +2547,17 @@ snapshots:
+       '@jridgewell/resolve-uri': 3.1.2
+       '@jridgewell/sourcemap-codec': 1.5.5
+ 
++  '@lit-labs/ssr-dom-shim@1.6.0': {}
++
++  '@lit/reactive-element@2.1.2':
++    dependencies:
++      '@lit-labs/ssr-dom-shim': 1.6.0
++
++  '@material/material-color-utilities@0.4.0(patch_hash=b1ce5dea9a31733ac3ddd4b236a80185e050df5f98e48bb7fd93f8ccf3f58378)': {}
++
+   '@one-ini/wasm@0.2.1': {}
+ 
+-  '@oxc-project/types@0.162.0': {}
++  '@oxc-project/types@0.163.0': {}
+ 
+   '@parcel/watcher-android-arm64@2.6.0':
+     optional: true
+@@ -2521,7 +2600,7 @@ snapshots:
+       detect-libc: 2.1.2
+       is-glob: 4.0.3
+       node-addon-api: 7.1.1
+-      picomatch: 4.0.5
++      picomatch: 4.0.7
+     optionalDependencies:
+       '@parcel/watcher-android-arm64': 2.6.0
+       '@parcel/watcher-darwin-arm64': 2.6.0
+@@ -2539,54 +2618,54 @@ snapshots:
+ 
+   '@polka/url@1.0.0-next.29': {}
+ 
+-  '@rolldown/binding-android-arm-eabi@1.5.0':
++  '@rolldown/binding-android-arm-eabi@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-android-arm64@1.5.0':
++  '@rolldown/binding-android-arm64@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-darwin-arm64@1.5.0':
++  '@rolldown/binding-darwin-arm64@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-darwin-x64@1.5.0':
++  '@rolldown/binding-darwin-x64@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-freebsd-x64@1.5.0':
++  '@rolldown/binding-freebsd-x64@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-arm-gnueabihf@1.5.0':
++  '@rolldown/binding-linux-arm-gnueabihf@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-arm64-gnu@1.5.0':
++  '@rolldown/binding-linux-arm64-gnu@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-arm64-musl@1.5.0':
++  '@rolldown/binding-linux-arm64-musl@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-ppc64-gnu@1.5.0':
++  '@rolldown/binding-linux-ppc64-gnu@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-s390x-gnu@1.5.0':
++  '@rolldown/binding-linux-s390x-gnu@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-x64-gnu@1.5.0':
++  '@rolldown/binding-linux-x64-gnu@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-linux-x64-musl@1.5.0':
++  '@rolldown/binding-linux-x64-musl@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-openharmony-arm64@1.5.0':
++  '@rolldown/binding-openharmony-arm64@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-wasm32-wasi@1.5.0':
++  '@rolldown/binding-wasm32-wasi@1.5.1':
+     dependencies:
+-      '@oxc-project/types': 0.162.0
++      '@oxc-project/types': 0.163.0
+     optional: true
+ 
+-  '@rolldown/binding-win32-arm64-msvc@1.5.0':
++  '@rolldown/binding-win32-arm64-msvc@1.5.1':
+     optional: true
+ 
+-  '@rolldown/binding-win32-x64-msvc@1.5.0':
++  '@rolldown/binding-win32-x64-msvc@1.5.1':
+     optional: true
+ 
+   '@rolldown/pluginutils@1.1.2': {}
+@@ -2606,6 +2685,8 @@ snapshots:
+     dependencies:
+       undici-types: 8.9.0
+ 
++  '@types/trusted-types@2.0.7': {}
++
+   '@vitejs/plugin-vue-jsx@5.1.7(supports-color@8.1.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3))':
+     dependencies:
+       '@babel/core': 7.29.20(supports-color@8.1.1)
+@@ -3160,6 +3241,22 @@ snapshots:
+       lightningcss-win32-arm64-msvc: 1.33.0
+       lightningcss-win32-x64-msvc: 1.33.0
+ 
++  lit-element@4.2.2:
++    dependencies:
++      '@lit-labs/ssr-dom-shim': 1.6.0
++      '@lit/reactive-element': 2.1.2
++      lit-html: 3.3.3
++
++  lit-html@3.3.3:
++    dependencies:
++      '@types/trusted-types': 2.0.7
++
++  lit@3.3.3:
++    dependencies:
++      '@lit/reactive-element': 2.1.2
++      lit-element: 4.2.2
++      lit-html: 3.3.3
++
+   local-pkg@1.2.1:
+     dependencies:
+       mlly: 1.8.2
+@@ -3332,27 +3429,27 @@ snapshots:
+ 
+   readdirp@5.1.1: {}
+ 
+-  rolldown@1.5.0:
++  rolldown@1.5.1:
+     dependencies:
+-      '@oxc-project/types': 0.162.0
++      '@oxc-project/types': 0.163.0
+       '@rolldown/pluginutils': 1.1.2
+     optionalDependencies:
+-      '@rolldown/binding-android-arm-eabi': 1.5.0
+-      '@rolldown/binding-android-arm64': 1.5.0
+-      '@rolldown/binding-darwin-arm64': 1.5.0
+-      '@rolldown/binding-darwin-x64': 1.5.0
+-      '@rolldown/binding-freebsd-x64': 1.5.0
+-      '@rolldown/binding-linux-arm-gnueabihf': 1.5.0
+-      '@rolldown/binding-linux-arm64-gnu': 1.5.0
+-      '@rolldown/binding-linux-arm64-musl': 1.5.0
+-      '@rolldown/binding-linux-ppc64-gnu': 1.5.0
+-      '@rolldown/binding-linux-s390x-gnu': 1.5.0
+-      '@rolldown/binding-linux-x64-gnu': 1.5.0
+-      '@rolldown/binding-linux-x64-musl': 1.5.0
+-      '@rolldown/binding-openharmony-arm64': 1.5.0
+-      '@rolldown/binding-wasm32-wasi': 1.5.0
+-      '@rolldown/binding-win32-arm64-msvc': 1.5.0
+-      '@rolldown/binding-win32-x64-msvc': 1.5.0
++      '@rolldown/binding-android-arm-eabi': 1.5.1
++      '@rolldown/binding-android-arm64': 1.5.1
++      '@rolldown/binding-darwin-arm64': 1.5.1
++      '@rolldown/binding-darwin-x64': 1.5.1
++      '@rolldown/binding-freebsd-x64': 1.5.1
++      '@rolldown/binding-linux-arm-gnueabihf': 1.5.1
++      '@rolldown/binding-linux-arm64-gnu': 1.5.1
++      '@rolldown/binding-linux-arm64-musl': 1.5.1
++      '@rolldown/binding-linux-ppc64-gnu': 1.5.1
++      '@rolldown/binding-linux-s390x-gnu': 1.5.1
++      '@rolldown/binding-linux-x64-gnu': 1.5.1
++      '@rolldown/binding-linux-x64-musl': 1.5.1
++      '@rolldown/binding-openharmony-arm64': 1.5.1
++      '@rolldown/binding-wasm32-wasi': 1.5.1
++      '@rolldown/binding-win32-arm64-msvc': 1.5.1
++      '@rolldown/binding-win32-x64-msvc': 1.5.1
+ 
+   run-applescript@7.1.0: {}
+ 
+@@ -3360,6 +3457,8 @@ snapshots:
+     dependencies:
+       tslib: 2.8.1
+ 
++  safevalues@1.2.0: {}
++
+   sass-embedded-all-unknown@1.109.0:
+     dependencies:
+       sass: 1.109.0
+@@ -3451,7 +3550,7 @@ snapshots:
+     dependencies:
+       chokidar: 5.0.0
+       immutable: 5.1.9
+-      source-map-js: 1.2.1
++      source-map-js: 1.3.0
+     optionalDependencies:
+       '@parcel/watcher': 2.6.0
+     optional: true
+@@ -3531,13 +3630,13 @@ snapshots:
+ 
+   undici@8.14.1: {}
+ 
+-  unplugin-icons@24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  unplugin-icons@24.0.1(@vue/compiler-sfc@3.5.47)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@antfu/install-pkg': 1.1.0
+       '@iconify/utils': 3.1.7
+       local-pkg: 1.2.1
+       obug: 2.2.1
+-      unplugin: 3.3.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      unplugin: 3.3.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+     optionalDependencies:
+       '@vue/compiler-sfc': 3.5.47
+     transitivePeerDependencies:
+@@ -3556,23 +3655,23 @@ snapshots:
+       pathe: 2.0.3
+       picomatch: 4.0.7
+ 
+-  unplugin@3.3.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  unplugin@3.3.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@jridgewell/remapping': 2.3.5
+       picomatch: 4.0.5
+       webpack-virtual-modules: 0.6.2
+     optionalDependencies:
+-      rolldown: 1.5.0
++      rolldown: 1.5.1
+       vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+ 
+-  unplugin@3.8.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
++  unplugin@3.8.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+     dependencies:
+       '@jridgewell/remapping': 2.3.5
+       '@rolldown/pluginutils': 1.1.2
+       picomatch: 4.0.7
+       webpack-virtual-modules: 0.6.2
+     optionalDependencies:
+-      rolldown: 1.5.0
++      rolldown: 1.5.1
+       vite: 8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)
+ 
+   update-browserslist-db@1.2.3(browserslist@4.28.7):
+@@ -3642,7 +3741,7 @@ snapshots:
+       lightningcss: 1.33.0
+       picomatch: 4.0.7
+       postcss: 8.5.35
+-      rolldown: 1.5.0
++      rolldown: 1.5.1
+       tinyglobby: 0.2.17
+     optionalDependencies:
+       '@types/node': 26.6.12
+@@ -3688,7 +3787,7 @@ snapshots:
+ 
+   vue-component-type-helpers@3.4.2: {}
+ 
+-  vue-router@5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
++  vue-router@5.7.2(@vue/compiler-sfc@3.5.47)(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))(vue@3.5.47(typescript@6.0.3)):
+     dependencies:
+       '@vue-macros/common': 3.1.4(vue@3.5.47(typescript@6.0.3))
+       '@vue/devtools-api': 8.2.1
+@@ -3704,7 +3803,7 @@ snapshots:
+       picomatch: 4.0.7
+       scule: 1.3.0
+       tinyglobby: 0.2.17
+-      unplugin: 3.8.0(rolldown@1.5.0)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
++      unplugin: 3.8.0(rolldown@1.5.1)(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0))
+       unplugin-utils: 0.3.2
+       vue: 3.5.47(typescript@6.0.3)
+     optionalDependencies:
+diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
+index 4e9de91..6bb0200 100644
+--- a/client/src/assets/_md-button.scss
++++ b/client/src/assets/_md-button.scss
+@@ -77,10 +77,7 @@
+     letter-spacing: var(--label-text-tracking);
+     font-variation-settings: var(--label-text-axes);
+     -webkit-font-smoothing: antialiased;
+-    transition:
+-        border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9),
+-        var(--ripple-transition, 0s);
++    transition: var(--ripple-transition, 0s);
+     --md-icon-color: var(--icon-color);
+     --md-icon-size: var(--icon-size);
+ 
+diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
+index 0ada9c9..4fd7fd8 100644
+--- a/client/src/assets/_md-theme.scss
++++ b/client/src/assets/_md-theme.scss
+@@ -149,8 +149,6 @@
+     grid-template-rows: 1fr 1fr;
+     border-radius: var(--md-sys-shape-corner-full);
+     overflow: hidden;
+-    transition: border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9);
+ 
+     span {
+         display: block;
+@@ -256,8 +254,6 @@
+     inset: 7px;
+     border-radius: var(--md-sys-shape-corner-full);
+     overflow: hidden;
+-    transition: border-radius var(--md-sys-motion-duration-medium3)
+-        cubic-bezier(0.42, 1.67, 0.21, 0.9);
+ 
+     &.selected {
+         border-radius: var(--md-sys-shape-corner-md);
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.test.ts b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+new file mode 100644
+index 0000000..f57c2f5
+--- /dev/null
++++ b/client/src/components/sidebar/footer/ThemeSettings.test.ts
+@@ -0,0 +1,57 @@
++import { flushPromises, mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it } from "vitest";
++import ThemeSettings from "@/components/sidebar/footer/ThemeSettings.vue";
++import { saveCustomVars, saveFreeformHue } from "@/theme/store";
++
++let wrapper: ReturnType<typeof mount> | null = null;
++
++function styleGradients(): string[] {
++    return wrapper!
++        .findAll(".theme-style-preview")
++        .map((preview) => (preview.element as HTMLElement).style.background);
++}
++
++describe("ThemeSettings style gradients", () => {
++    beforeEach(() => {
++        localStorage.clear();
++        document.documentElement.removeAttribute("style");
++    });
++
++    afterEach(() => {
++        wrapper?.unmount();
++        wrapper = null;
++    });
++
++    it("recompute for the custom hue when custom is reselected", async () => {
++        // Monochromatic active, an orange freeform hue saved earlier
++        localStorage.setItem("mochi.seed", "monochromatic");
++        localStorage.setItem("mochi.style", "soft");
++        localStorage.setItem("mochi.theme", "light");
++        saveFreeformHue(30);
++        saveCustomVars({ "--md-sys-color-primary": "#b25f00" });
++
++        wrapper = mount(ThemeSettings);
++        await flushPromises();
++        const monochromatic = styleGradients();
++        expect(monochromatic).toHaveLength(4);
++
++        const custom = wrapper
++            .findAll("button.theme-seed-option")
++            .find(
++                (button) =>
++                    button.attributes("aria-label") ===
++                    "Freeform colour picker",
++            );
++        await custom!.trigger("click");
++        await flushPromises();
++
++        const customGradients = styleGradients();
++        expect(customGradients).not.toEqual(monochromatic);
++        // Orange seed: every style gradient carries a warm colour,
++        // none stays the monochromatic grey
++        for (const gradient of customGradients) {
++            expect(gradient).not.toContain("rgb(128, 128, 128)");
++        }
++        expect(customGradients.join(" ")).toMatch(/rgb\(2\d\d, 1\d\d, \d+\)/);
++    });
++});
+diff --git a/client/src/components/sidebar/footer/ThemeSettings.vue b/client/src/components/sidebar/footer/ThemeSettings.vue
+index ca788dd..98cfb40 100644
+--- a/client/src/components/sidebar/footer/ThemeSettings.vue
++++ b/client/src/components/sidebar/footer/ThemeSettings.vue
+@@ -16,13 +16,12 @@ import {
+ } from "@/theme/presets";
+ import {
+     applyCustomVars,
+-    applySelection,
+     CUSTOM_SEED,
+-    clearCustomVars,
+     loadCustomVars,
+     loadFreeformHue,
++    loadGeneratedVars,
+     loadSelection,
+-    saveCustomVars,
++    restoreThemeSnapshot,
+     saveFreeformHue,
+     selectCustom,
+     selectSeed,
+@@ -30,6 +29,7 @@ import {
+     selectTheme,
+     type ThemeMode,
+     type ThemeSelection,
++    type ThemeSnapshot,
+ } from "@/theme/store";
+ 
+ // The theme UI is new UI, so its controls are the real material-web
+@@ -207,8 +207,9 @@ async function onPresetClick(preset: Preset) {
+         }
+         return;
+     }
+-    selectSeed(preset.slug);
++    await selectSeed(preset.slug);
+     selection.value = loadSelection();
++    void refreshPreviews();
+     await centreSelectedSeedOption();
+ }
+ 
+@@ -230,12 +231,12 @@ async function onCustomClick() {
+         );
+     }
+     selection.value = loadSelection();
++    void refreshPreviews();
+     await centreSelectedSeedOption();
+ }
+ 
+-// Row scrolling. The row rests at its start, as in ThemePicker, and
+-// never scrolls on mount. It scrolls to centre an option only when
+-// the user picks one, and after a freeform hue is confirmed it
++// Row scrolling. The row centres the selected option on mount and
++// when the user picks one, and after a freeform hue is confirmed it
+ // scrolls only far enough to bring the selected option fully into
+ // view. On fine pointers the row is a wrapping grid instead (see
+ // _md-theme.scss), with nothing to scroll, and none of this runs.
+@@ -324,6 +325,7 @@ const styleDialogTitle = computed(
+ );
+ 
+ function openStyleDialog() {
++    void refreshPreviews();
+     focusedStyle.value = undefined;
+     void styleDialog.value?.show();
+ }
+@@ -371,15 +373,13 @@ const hue = ref(180);
+ const spectrum = ref<string[]>([]);
+ const rtl = ref(false);
+ 
+-let snapshot: {
+-    selection: ThemeSelection;
+-    customVars: Record<string, string> | null;
+-} | null = null;
++let snapshot: ThemeSnapshot | null = null;
+ 
+ async function openFreeform() {
+     snapshot = {
+         selection: loadSelection(),
+         customVars: loadCustomVars(),
++        generatedVars: loadGeneratedVars(),
+     };
+ 
+     spectrum.value = schemes.hueSpectrumStops();
+@@ -445,12 +445,7 @@ async function onConfirmFreeform() {
+ // itself).
+ function restoreFreeformSnapshot() {
+     if (snapshot !== null) {
+-        clearCustomVars();
+-        applySelection(snapshot.selection);
+-        if (snapshot.customVars !== null) {
+-            saveCustomVars(snapshot.customVars);
+-            applyCustomVars(snapshot.customVars);
+-        }
++        restoreThemeSnapshot(snapshot);
+         snapshot = null;
+     }
+ }
+@@ -488,8 +483,7 @@ onMounted(() => {
+     darkQuery = window.matchMedia?.("(prefers-color-scheme: dark)") ?? null;
+     darkQuery?.addEventListener("change", onSystemDarkChange);
+ 
+-    // No scrolling on mount: the preset row rests at its start,
+-    // wherever the selected option sits.
++    void centreSelectedSeedOption();
+ });
+ 
+ onUnmounted(() => {
+diff --git a/client/src/main.ts b/client/src/main.ts
+index 4db9071..1fafd21 100644
+--- a/client/src/main.ts
++++ b/client/src/main.ts
+@@ -4,7 +4,6 @@ import "virtual:mochi-theme.css";
+ import "./ripple/ripple.scss";
+ import { createApp } from "vue";
+ import App from "./App.vue";
+-import { patchFetch } from "./fetch";
+ import { isLocalStorageSchemaVersionStale } from "./migrations";
+ import { initRipple } from "./ripple/ripple";
+ import { router } from "./router";
+@@ -12,8 +11,6 @@ import { installScrollRestoration } from "./scroll-restore";
+ import store, { APP_VERSION_TTL_MS, notifyAppOutdated } from "./store";
+ import { initTheme } from "./theme/store";
+ 
+-patchFetch();
+-
+ window.addEventListener("storage", () => {
+     if (isLocalStorageSchemaVersionStale()) {
+         notifyAppOutdated();
+diff --git a/client/src/theme/prepaint-entry.ts b/client/src/theme/prepaint-entry.ts
+new file mode 100644
+index 0000000..5c4dc67
+--- /dev/null
++++ b/client/src/theme/prepaint-entry.ts
+@@ -0,0 +1,3 @@
++import { applyPrepaint } from "./prepaint";
++
++applyPrepaint();
+diff --git a/client/src/theme/prepaint.ts b/client/src/theme/prepaint.ts
+new file mode 100644
+index 0000000..e0d0183
+--- /dev/null
++++ b/client/src/theme/prepaint.ts
+@@ -0,0 +1,59 @@
++import {
++    CUSTOM_SEED,
++    DEFAULT_SEED,
++    DEFAULT_STYLE,
++    isSingleStyleSeed,
++} from "./selection";
++import {
++    CUSTOM_VARS_STORAGE_KEY,
++    GENERATED_VARS_STORAGE_KEY,
++    parseThemeVars,
++    SEED_STORAGE_KEY,
++    STYLE_STORAGE_KEY,
++    THEME_STORAGE_KEY,
++} from "./storage";
++
++// Applies the stored theme selection and its cached vars to <html>
++// before first paint. This is ordinary TypeScript: Vite bundles
++// prepaint-entry.ts as its own entry, the prepaint plugin inlines
++// the built chunk into index.html, and the CSP hash is computed
++// from that chunk at build time. Nothing here is hand-copied into
++// HTML, so a syntax error fails the build instead of production
++export function applyPrepaint(
++    root: HTMLElement = document.documentElement,
++    storage: Pick<Storage, "getItem"> = localStorage,
++): void {
++    let seed = DEFAULT_SEED;
++    let style: string = DEFAULT_STYLE;
++    let theme = "system";
++    let raw: string | null = null;
++    try {
++        seed = storage.getItem(SEED_STORAGE_KEY) ?? seed;
++        style = storage.getItem(STYLE_STORAGE_KEY) ?? style;
++        theme = storage.getItem(THEME_STORAGE_KEY) ?? theme;
++        // While custom is active its cache wins, healing a generated
++        // cache left holding a preset
++        raw =
++            seed === CUSTOM_SEED
++                ? (storage.getItem(CUSTOM_VARS_STORAGE_KEY) ??
++                  storage.getItem(GENERATED_VARS_STORAGE_KEY))
++                : storage.getItem(GENERATED_VARS_STORAGE_KEY);
++    } catch {
++        // Storage unavailable: fall through with the defaults
++    }
++
++    root.setAttribute("data-md-seed", seed);
++    if (isSingleStyleSeed(seed)) {
++        root.removeAttribute("data-md-style");
++    } else {
++        root.setAttribute("data-md-style", style);
++    }
++    root.setAttribute("data-theme", theme);
++
++    const vars = parseThemeVars(raw);
++    if (vars !== null) {
++        for (const [name, value] of Object.entries(vars)) {
++            root.style.setProperty(name, value);
++        }
++    }
++}
+diff --git a/client/src/theme/presets.ts b/client/src/theme/presets.ts
+index 1dde79e..99726d5 100644
+--- a/client/src/theme/presets.ts
++++ b/client/src/theme/presets.ts
+@@ -1,16 +1,25 @@
+ // Preset color schemes offered by the theme.
+ //
+-// Each preset has a seed color that is run through material-color-utilities
+-// at build time (see generate-css.ts) to produce the --md-sys-color-*
+-// variables for every style and color scheme.
++// Each preset has a seed color that material-color-utilities turns
++// into --md-sys-color-* variables at runtime (see schemes.ts). Only
++// the default paper soft scheme is also generated into the base CSS
++// at build time, so first paint needs no generation
+ //
+ // Styled presets support four styles. Single-style presets (monochromatic
+ // and fruit salad) have no style axis: the data-md-style attribute is never
+ // set while one of them is the selected seed.
+ 
+-export type ThemeStyle = "neutral" | "soft" | "bright" | "bold";
++import type { ThemeStyle } from "./selection.ts";
+ 
+-export const THEME_STYLES: ThemeStyle[] = ["neutral", "soft", "bright", "bold"];
++export {
++    CUSTOM_SEED,
++    DEFAULT_SEED,
++    DEFAULT_STYLE,
++    isSingleStyleSeed,
++    SINGLE_STYLE_SEED_SLUGS,
++    THEME_STYLES,
++    type ThemeStyle,
++} from "./selection.ts";
+ 
+ interface StyledPreset {
+     kind: "styled";
+@@ -90,16 +99,3 @@ export const ALL_PRESETS: Preset[] = [
+     ...STYLED_PRESETS,
+     ...FRUIT_SALAD_PRESETS,
+ ];
+-
+-const SINGLE_STYLE_SEED_SLUGS: ReadonlySet<string> = new Set(
+-    ALL_PRESETS.filter((preset) => preset.kind !== "styled").map(
+-        (preset) => preset.slug,
+-    ),
+-);
+-
+-export function isSingleStyleSeed(seed: string): boolean {
+-    return SINGLE_STYLE_SEED_SLUGS.has(seed);
+-}
+-
+-export const DEFAULT_SEED = "paper";
+-export const DEFAULT_STYLE: ThemeStyle = "soft";
+diff --git a/client/src/theme/schemes.ts b/client/src/theme/schemes.ts
+index f87496e..8dcde6a 100644
+--- a/client/src/theme/schemes.ts
++++ b/client/src/theme/schemes.ts
+@@ -16,13 +16,11 @@ import {
+     STYLE_SCHEMES,
+ } from "./scheme-tokens";
+ 
+-// Browser-side scheme generation, used by the theme settings UI for the
+-// preset preview circles and for freeform hues. The build-time generator
+-// (tools/generate-css.ts) produces the stylesheet rules for the presets
+-// from the shared construction in ./scheme-tokens, so colors computed
+-// here match the generated stylesheet exactly. This module is only ever
+-// imported dynamically, so material-color-utilities stays out of the
+-// main bundle.
++// Runtime scheme generation with material-color-utilities, which
++// ships always: preset and freeform vars for the store, and the
++// theme settings previews. The build-time base CSS (paper soft,
++// tools/generate-css.ts) is generated from this same construction,
++// so first paint matches what runtime generation produces
+ 
+ function buildScheme(
+     preset: Preset,
+@@ -214,3 +212,15 @@ export function customVarsForHue(
+         ...semanticColorVars(seedArgb, isDark),
+     };
+ }
++
++export function presetVars(
++    preset: Preset,
++    style: ThemeStyle,
++    isDark: boolean,
++): Record<string, string> {
++    const scheme = buildScheme(preset, style, isDark);
++    return {
++        ...schemeVars(scheme),
++        ...semanticColorVars(scheme.sourceColorArgb, isDark),
++    };
++}
+diff --git a/client/src/theme/selection.ts b/client/src/theme/selection.ts
+new file mode 100644
+index 0000000..b6cab65
+--- /dev/null
++++ b/client/src/theme/selection.ts
+@@ -0,0 +1,29 @@
++// The theme selection vocabulary: styles, defaults, and which
++// seeds are single-style. Kept apart from the preset table in
++// presets.ts so the pre-paint entry can import it without bundling
++// the whole table inline
++
++export type ThemeStyle = "neutral" | "soft" | "bright" | "bold";
++
++export const THEME_STYLES: ThemeStyle[] = ["neutral", "soft", "bright", "bold"];
++
++// Seed value used while a freeform hue is active
++export const CUSTOM_SEED = "custom";
++
++export const DEFAULT_SEED = "paper";
++export const DEFAULT_STYLE: ThemeStyle = "soft";
++
++// Literal list, not derived from ALL_PRESETS, for the reason above.
++// A test keeps it in sync with the preset table
++export const SINGLE_STYLE_SEED_SLUGS: readonly string[] = [
++    "monochromatic",
++    "yellow-and-red-two-color-palette",
++    "green-and-orange-two-color-palette",
++    "blue-and-green-two-color-palette",
++    "light-purple-and-blue-two-color-palette",
++    "pink-and-indigo-two-color-palette",
++];
++
++export function isSingleStyleSeed(seed: string): boolean {
++    return SINGLE_STYLE_SEED_SLUGS.includes(seed);
++}
+diff --git a/client/src/theme/semantic-colors.ts b/client/src/theme/semantic-colors.ts
+index 3253d99..f2cd2e0 100644
+--- a/client/src/theme/semantic-colors.ts
++++ b/client/src/theme/semantic-colors.ts
+@@ -6,10 +6,8 @@ import {
+ 
+ // Semantic colors for tag types, as Material custom colors: each
+ // type keeps its upstream hue, harmonized toward the scheme's
+-// source color (customColor with blending). The build-time
+-// generator emits the four roles of every type as
+-// --mochi-sys-color-* variables in every scheme rule; the freeform
+-// path computes the same variables from the custom seed.
++// source color (customColor with blending), as the four
++// --mochi-sys-color-* roles of every type in every scheme
+ 
+ const SEMANTIC_TAG_COLORS = [
+     { type: "artist", source: "#7b1414" },
+diff --git a/client/src/theme/storage.ts b/client/src/theme/storage.ts
+new file mode 100644
+index 0000000..e7f9c05
+--- /dev/null
++++ b/client/src/theme/storage.ts
+@@ -0,0 +1,42 @@
++// localStorage keys for the theme state, shared by the theme store
++// and the pre-paint entry so the two cannot drift apart
++
++export const SEED_STORAGE_KEY = "mochi.seed";
++export const STYLE_STORAGE_KEY = "mochi.style";
++export const THEME_STORAGE_KEY = "mochi.theme";
++export const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
++// Generated vars cache separately from the custom vars, so preset
++// selection cannot overwrite the freeform colour
++export const GENERATED_VARS_STORAGE_KEY = "mochi.generatedVars";
++export const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++
++// Parses a cached vars record, rejecting anything that is not a
++// plain object of string values
++export function parseThemeVars(
++    raw: string | null,
++): Record<string, string> | null {
++    if (raw === null) {
++        return null;
++    }
++    try {
++        const parsed: unknown = JSON.parse(raw);
++        if (
++            typeof parsed !== "object" ||
++            parsed === null ||
++            Array.isArray(parsed) ||
++            !Object.values(parsed).every((value) => typeof value === "string")
++        ) {
++            return null;
++        }
++        return parsed as Record<string, string>;
++    } catch {
++        return null;
++    }
++}
++
++export function loadThemeVars(
++    key: string,
++    storage: Pick<Storage, "getItem"> = localStorage,
++): Record<string, string> | null {
++    return parseThemeVars(storage.getItem(key));
++}
+diff --git a/client/src/theme/store.test.ts b/client/src/theme/store.test.ts
+new file mode 100644
+index 0000000..8e77484
+--- /dev/null
++++ b/client/src/theme/store.test.ts
+@@ -0,0 +1,230 @@
++import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
++import { applyPrepaint } from "./prepaint";
++import { ALL_PRESETS } from "./presets";
++import { SINGLE_STYLE_SEED_SLUGS } from "./selection";
++import {
++    applyCustomVars,
++    initTheme,
++    loadCustomVars,
++    loadGeneratedVars,
++    loadSelection,
++    restoreThemeSnapshot,
++    saveCustomVars,
++    saveFreeformHue,
++    selectCustom,
++    selectSeed,
++    selectStyle,
++} from "./store";
++
++const CUSTOM_VARS = { "--md-sys-color-primary": "#00ff00" };
++const STALE_VARS = { "--md-sys-color-primary": "#ff0000" };
++
++function primary(): string {
++    return document.documentElement.style.getPropertyValue(
++        "--md-sys-color-primary",
++    );
++}
++
++function clearInlineVars(): void {
++    document.documentElement.removeAttribute("style");
++}
++
++// The pre-paint entry logic Vite inlines into index.html
++function runPrepaint(): void {
++    applyPrepaint();
++}
++
++describe("theme store custom colour", () => {
++    beforeEach(() => {
++        localStorage.clear();
++        clearInlineVars();
++        document.documentElement.removeAttribute("data-md-seed");
++        document.documentElement.removeAttribute("data-md-style");
++        document.documentElement.removeAttribute("data-theme");
++    });
++
++    afterEach(() => {
++        vi.unstubAllGlobals();
++    });
++
++    it("single-style slug list matches the preset table", () => {
++        expect(new Set(SINGLE_STYLE_SEED_SLUGS)).toEqual(
++            new Set(
++                ALL_PRESETS.filter((preset) => preset.kind !== "styled").map(
++                    (preset) => preset.slug,
++                ),
++            ),
++        );
++    });
++
++    it("preset selection does not overwrite custom vars", async () => {
++        saveFreeformHue(120);
++        selectCustom(CUSTOM_VARS);
++        await selectSeed("paper");
++        expect(loadSelection().seed).toBe("paper");
++        expect(loadCustomVars()).toEqual(CUSTOM_VARS);
++        // Reselecting custom reapplies the freeform colour
++        selectCustom(loadCustomVars()!);
++        expect(loadSelection().seed).toBe("custom");
++        expect(primary()).toBe("#00ff00");
++    });
++
++    it("custom colour survives a reload after a preset", async () => {
++        await selectSeed("paper");
++        selectCustom(CUSTOM_VARS);
++        expect(loadGeneratedVars()).toEqual(CUSTOM_VARS);
++
++        clearInlineVars();
++        runPrepaint();
++        expect(primary()).toBe("#00ff00");
++
++        clearInlineVars();
++        initTheme();
++        expect(primary()).toBe("#00ff00");
++    });
++
++    it("reload heals a stale generated cache while custom is active", () => {
++        // Production state left by the old selectCustom: custom vars
++        // correct, generated vars still the previous preset
++        saveFreeformHue(120);
++        selectCustom(CUSTOM_VARS);
++        localStorage.setItem("mochi.generatedVars", JSON.stringify(STALE_VARS));
++
++        clearInlineVars();
++        runPrepaint();
++        expect(primary()).toBe("#00ff00");
++
++        clearInlineVars();
++        initTheme();
++        expect(primary()).toBe("#00ff00");
++        expect(loadGeneratedVars()).toEqual(CUSTOM_VARS);
++    });
++
++    it("preset reload ignores the custom vars cache", async () => {
++        selectCustom(CUSTOM_VARS);
++        await selectSeed("paper");
++        const paperPrimary = primary();
++        localStorage.removeItem("mochi.generatedVars");
++
++        clearInlineVars();
++        runPrepaint();
++        expect(primary()).toBe("");
++
++        initTheme();
++        await vi.waitFor(() => expect(primary()).toBe(paperPrimary));
++        expect(loadCustomVars()).toEqual(CUSTOM_VARS);
++    });
++
++    it("corrupt generated cache regenerates instead of throwing", async () => {
++        localStorage.setItem("mochi.seed", "paper");
++        localStorage.setItem("mochi.generatedVars", "{not json");
++        saveCustomVars(CUSTOM_VARS);
++
++        initTheme();
++        await vi.waitFor(() => expect(primary()).not.toBe(""));
++        expect(primary()).not.toBe("#00ff00");
++        expect(loadGeneratedVars()?.["--md-sys-color-primary"]).toBe(primary());
++    });
++
++    it("stale async regeneration does not overwrite a custom colour", async () => {
++        const pending = selectSeed("paper");
++        selectCustom(CUSTOM_VARS);
++        await pending;
++        expect(loadSelection().seed).toBe("custom");
++        expect(primary()).toBe("#00ff00");
++        expect(loadGeneratedVars()).toEqual(CUSTOM_VARS);
++    });
++
++    it("style change recomputes custom vars without a stored hue", async () => {
++        selectCustom(CUSTOM_VARS);
++        await selectStyle("bold");
++        expect(primary()).not.toBe("#00ff00");
++        expect(loadCustomVars()?.["--md-sys-color-primary"]).toBe(primary());
++        expect(loadGeneratedVars()).toEqual(loadCustomVars());
++    });
++
++    it("cancelling the picker restores a preset, keeping custom cache", async () => {
++        await selectSeed("paper");
++        const paperPrimary = primary();
++        saveCustomVars(CUSTOM_VARS);
++        const snapshot = {
++            selection: loadSelection(),
++            customVars: loadCustomVars(),
++            generatedVars: loadGeneratedVars(),
++        };
++
++        applyCustomVars({ "--md-sys-color-primary": "#800080" });
++        restoreThemeSnapshot(snapshot);
++
++        expect(loadSelection().seed).toBe("paper");
++        expect(primary()).toBe(paperPrimary);
++        expect(loadCustomVars()).toEqual(CUSTOM_VARS);
++        expect(loadGeneratedVars()?.["--md-sys-color-primary"]).toBe(
++            paperPrimary,
++        );
++    });
++
++    it("cancelling the picker restores the custom colour", () => {
++        saveFreeformHue(120);
++        selectCustom(CUSTOM_VARS);
++        const snapshot = {
++            selection: loadSelection(),
++            customVars: loadCustomVars(),
++            generatedVars: loadGeneratedVars(),
++        };
++
++        applyCustomVars({ "--md-sys-color-primary": "#800080" });
++        restoreThemeSnapshot(snapshot);
++
++        expect(loadSelection().seed).toBe("custom");
++        expect(primary()).toBe("#00ff00");
++        expect(loadGeneratedVars()).toEqual(CUSTOM_VARS);
++    });
++
++    it("cancelling the picker regenerates a preset with no cache", async () => {
++        await selectSeed("paper");
++        const paperPrimary = primary();
++        localStorage.removeItem("mochi.generatedVars");
++        const snapshot = {
++            selection: loadSelection(),
++            customVars: loadCustomVars(),
++            generatedVars: loadGeneratedVars(),
++        };
++
++        applyCustomVars({ "--md-sys-color-primary": "#800080" });
++        restoreThemeSnapshot(snapshot);
++
++        await vi.waitFor(() => expect(primary()).toBe(paperPrimary));
++    });
++
++    it("system dark flip regenerates the custom colour", async () => {
++        let dark = false;
++        const listeners = new Set<() => void>();
++        const query = {
++            get matches() {
++                return dark;
++            },
++            media: "(prefers-color-scheme: dark)",
++            addEventListener: (_type: string, listener: () => void) => {
++                listeners.add(listener);
++            },
++            removeEventListener: (_type: string, listener: () => void) => {
++                listeners.delete(listener);
++            },
++        };
++        vi.stubGlobal("matchMedia", () => query);
++
++        saveFreeformHue(120);
++        await selectSeed("custom");
++        const lightPrimary = primary();
++        initTheme();
++
++        dark = true;
++        for (const listener of listeners) {
++            listener();
++        }
++        await vi.waitFor(() => expect(primary()).not.toBe(lightPrimary));
++        expect(loadCustomVars()?.["--md-sys-color-primary"]).toBe(primary());
++        expect(loadGeneratedVars()).toEqual(loadCustomVars());
++    });
++});
+diff --git a/client/src/theme/store.ts b/client/src/theme/store.ts
+index b5528f1..77ee08e 100644
+--- a/client/src/theme/store.ts
++++ b/client/src/theme/store.ts
+@@ -1,35 +1,35 @@
+ import {
++    ALL_PRESETS,
++    CUSTOM_SEED,
+     DEFAULT_SEED,
+     DEFAULT_STYLE,
+     isSingleStyleSeed,
+     type ThemeStyle,
+ } from "./presets";
++import { customVarsForHue, presetVars, seedHue } from "./schemes";
++import {
++    CUSTOM_VARS_STORAGE_KEY,
++    FREEFORM_HUE_STORAGE_KEY,
++    GENERATED_VARS_STORAGE_KEY,
++    loadThemeVars,
++    SEED_STORAGE_KEY,
++    STYLE_STORAGE_KEY,
++    THEME_STORAGE_KEY,
++} from "./storage";
++
++export { CUSTOM_SEED };
+ 
+-// Owns the theme state: which seed/style/mode is selected, persisted to
+-// local storage, and how that selection is reflected on <html> through
+-// the data-md-seed / data-md-style / data-theme attributes (consumed by
+-// the generated stylesheet, see generate-css.ts) and inline custom
+-// properties for freeform hues.
+-//
+-// The pre-paint script in index.html reads the same storage keys and
+-// applies the same state before first paint; keep the two in sync.
+-
+-const SEED_STORAGE_KEY = "mochi.seed";
+-const STYLE_STORAGE_KEY = "mochi.style";
+-const THEME_STORAGE_KEY = "mochi.theme";
+-const CUSTOM_VARS_STORAGE_KEY = "mochi.customVars";
+-const FREEFORM_HUE_STORAGE_KEY = "mochi.freeformHue";
++// Owns the theme state: which seed/style/mode is selected, persisted
++// to local storage, and how that selection is reflected on <html>
++// through the data-md-seed / data-md-style / data-theme attributes
++// and inline --md-sys-color-* properties generated at runtime.
++// The pre-paint entry (prepaint.ts) applies the same stored state
++// before first paint, sharing the storage keys in storage.ts
+ 
+ export type ThemeMode = "system" | "light" | "dark";
+ 
+ const DEFAULT_THEME: ThemeMode = "system";
+ 
+-// Seed value used while a freeform hue is active. Its colors do not come
+-// from the generated stylesheet; they are applied as inline custom
+-// properties (see selectCustom) and cached in local storage so the
+-// pre-paint script can restore them.
+-export const CUSTOM_SEED = "custom";
+-
+ export interface ThemeSelection {
+     seed: string;
+     style: ThemeStyle;
+@@ -70,15 +70,15 @@ export function applySelection(
+ }
+ 
+ export function loadCustomVars(): Record<string, string> | null {
+-    const raw = localStorage.getItem(CUSTOM_VARS_STORAGE_KEY);
+-    if (raw === null) {
+-        return null;
+-    }
+-    try {
+-        return JSON.parse(raw) as Record<string, string>;
+-    } catch {
+-        return null;
+-    }
++    return loadThemeVars(CUSTOM_VARS_STORAGE_KEY);
++}
++
++export function loadGeneratedVars(): Record<string, string> | null {
++    return loadThemeVars(GENERATED_VARS_STORAGE_KEY);
++}
++
++function saveGeneratedVars(vars: Record<string, string>): void {
++    localStorage.setItem(GENERATED_VARS_STORAGE_KEY, JSON.stringify(vars));
+ }
+ 
+ export function applyCustomVars(
+@@ -110,12 +110,7 @@ export function saveFreeformHue(hue: number): void {
+     localStorage.setItem(FREEFORM_HUE_STORAGE_KEY, String(hue));
+ }
+ 
+-// Removes every inline theme color property (--md-sys-color-* and
+-// --mochi-sys-color-*) from <html> and drops the cached copy, so a
+-// preset's generated variables take over again.
+-export function clearCustomVars(
+-    root: HTMLElement = document.documentElement,
+-): void {
++function clearInlineVars(root: HTMLElement): void {
+     const names: string[] = [];
+     for (let i = 0; i < root.style.length; i++) {
+         const name = root.style.item(i);
+@@ -129,20 +124,78 @@ export function clearCustomVars(
+     for (const name of names) {
+         root.style.removeProperty(name);
+     }
++}
++
++// Removes every inline theme color property (--md-sys-color-* and
++// --mochi-sys-color-*) from <html> and drops the cached copy, so a
++// preset's generated variables take over again.
++export function clearCustomVars(
++    root: HTMLElement = document.documentElement,
++): void {
++    clearInlineVars(root);
+     localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
+ }
+ 
+-export function selectSeed(
++// Regenerates scheme vars with MCU, caches them for pre-paint. A
++// result for a selection the user has since replaced is dropped, so
++// a slow regeneration cannot overwrite the newer theme
++async function regenerateVars(
++    selection: ThemeSelection,
++    root: HTMLElement,
++): Promise<void> {
++    let vars: Record<string, string> | null = null;
++    if (selection.seed === CUSTOM_SEED) {
++        let hue = loadFreeformHue();
++        if (hue === null) {
++            // Custom vars cached before the hue was stored separately
++            const primary = loadCustomVars()?.["--md-sys-color-primary"];
++            if (primary !== undefined) {
++                hue = Math.round(seedHue(primary));
++                saveFreeformHue(hue);
++            }
++        }
++        if (hue !== null) {
++            vars = customVarsForHue(
++                hue,
++                selection.style,
++                resolvesDark(selection.theme),
++            );
++        }
++    } else {
++        const preset = ALL_PRESETS.find((p) => p.slug === selection.seed);
++        if (preset) {
++            vars = presetVars(
++                preset,
++                selection.style,
++                resolvesDark(selection.theme),
++            );
++        }
++    }
++    const current = loadSelection();
++    if (
++        vars === null ||
++        current.seed !== selection.seed ||
++        current.style !== selection.style ||
++        current.theme !== selection.theme
++    ) {
++        return;
++    }
++    saveGeneratedVars(vars);
++    if (selection.seed === CUSTOM_SEED) {
++        saveCustomVars(vars);
++    }
++    applyCustomVars(vars, root);
++}
++
++export async function selectSeed(
+     seed: string,
+     root: HTMLElement = document.documentElement,
+-): void {
++): Promise<void> {
+     const selection = loadSelection();
+     selection.seed = seed;
+-    if (seed !== CUSTOM_SEED) {
+-        clearCustomVars(root);
+-    }
+     saveSelection(selection);
+     applySelection(selection, root);
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectStyle(
+@@ -165,36 +218,17 @@ function resolvesDark(theme: ThemeMode): boolean {
+     if (theme === "light") {
+         return false;
+     }
+-    return (
+-        window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false
+-    );
++    return window.matchMedia?.("(prefers-color-scheme: dark)").matches ?? false;
+ }
+ 
+-// Recomputes the freeform vars for the style and scheme the
+-// selection now resolves to and re-applies them, cache included,
+-// so the inline overrides and the pre-paint restore both follow.
+-// Preset selections carry no custom vars and are left alone. The
+-// scheme module is imported on demand: material-color-utilities
+-// stays out of the main bundle.
++// Recomputes the vars for the style and scheme the selection now
++// resolves to and re-applies them, caches included, so the inline
++// overrides and the pre-paint restore both follow
+ async function recomputeCustomVars(
+     selection: ThemeSelection,
+     root: HTMLElement,
+ ): Promise<void> {
+-    if (selection.seed !== CUSTOM_SEED) {
+-        return;
+-    }
+-    const hue = loadFreeformHue();
+-    if (hue === null) {
+-        return;
+-    }
+-    const { customVarsForHue } = await import("./schemes");
+-    const vars = customVarsForHue(
+-        hue,
+-        selection.style,
+-        resolvesDark(selection.theme),
+-    );
+-    saveCustomVars(vars);
+-    applyCustomVars(vars, root);
++    await regenerateVars(selection, root);
+ }
+ 
+ export async function selectTheme(
+@@ -217,16 +251,89 @@ export function selectCustom(
+     saveSelection(selection);
+     applySelection(selection, root);
+     saveCustomVars(vars);
++    // Pre-paint and init read the generated cache, so it must hold
++    // the custom vars while custom is the active seed
++    saveGeneratedVars(vars);
+     applyCustomVars(vars, root);
+ }
+ 
+-// Applies the stored selection (and any cached freeform colors) to
+-// <html>. Runs once at startup; the pre-paint script in index.html has
+-// already applied the same state before first paint.
++export interface ThemeSnapshot {
++    selection: ThemeSelection;
++    customVars: Record<string, string> | null;
++    generatedVars: Record<string, string> | null;
++}
++
++// Restores the state captured before the freeform picker previewed
++// a hue inline. The custom cache is kept for reselection, but only
++// applied when custom was the active seed
++export function restoreThemeSnapshot(
++    snapshot: ThemeSnapshot,
++    root: HTMLElement = document.documentElement,
++): void {
++    clearInlineVars(root);
++    saveSelection(snapshot.selection);
++    applySelection(snapshot.selection, root);
++    if (snapshot.customVars !== null) {
++        saveCustomVars(snapshot.customVars);
++    } else {
++        localStorage.removeItem(CUSTOM_VARS_STORAGE_KEY);
++    }
++    if (snapshot.generatedVars !== null) {
++        saveGeneratedVars(snapshot.generatedVars);
++    } else {
++        localStorage.removeItem(GENERATED_VARS_STORAGE_KEY);
++    }
++    const vars =
++        snapshot.selection.seed === CUSTOM_SEED
++            ? (snapshot.customVars ?? snapshot.generatedVars)
++            : snapshot.generatedVars;
++    if (vars !== null) {
++        applyCustomVars(vars, root);
++    } else {
++        void regenerateVars(snapshot.selection, root);
++    }
++}
++
++let systemQuery: MediaQueryList | null = null;
++
++// Inline vars are generated for one resolved scheme, so a system
++// light/dark flip while the mode is System must regenerate them
++function watchSystemTheme(): void {
++    const query = window.matchMedia?.("(prefers-color-scheme: dark)");
++    if (!query || query === systemQuery) {
++        return;
++    }
++    systemQuery?.removeEventListener("change", onSystemThemeChange);
++    systemQuery = query;
++    query.addEventListener("change", onSystemThemeChange);
++}
++
++function onSystemThemeChange(): void {
++    const selection = loadSelection();
++    if (selection.theme === "system") {
++        void regenerateVars(selection, document.documentElement);
++    }
++}
++
++// Applies the stored selection (and its cached colors) to <html>.
++// Runs once at startup; the pre-paint script in index.html has
++// already applied the same state before first paint. While custom
++// is active its vars win over the generated cache, healing state
++// left by a generated cache that still held a preset
+ export function initTheme(root: HTMLElement = document.documentElement): void {
+-    applySelection(loadSelection(), root);
+-    const vars = loadCustomVars();
++    watchSystemTheme();
++    const selection = loadSelection();
++    applySelection(selection, root);
++    const vars =
++        selection.seed === CUSTOM_SEED
++            ? (loadCustomVars() ?? loadGeneratedVars())
++            : loadGeneratedVars();
+     if (vars !== null) {
++        if (selection.seed === CUSTOM_SEED) {
++            saveGeneratedVars(vars);
++        }
+         applyCustomVars(vars, root);
++    } else {
++        void regenerateVars(selection, root);
+     }
+ }
+diff --git a/client/tools/generate-css.ts b/client/tools/generate-css.ts
+index e639247..2d22883 100644
+--- a/client/tools/generate-css.ts
++++ b/client/tools/generate-css.ts
+@@ -2,126 +2,49 @@ import {
+     argbFromHex,
+     hexFromArgb,
+     Hct,
+-    SchemeFruitSalad,
+-    SchemeMonochrome,
+-    type DynamicScheme,
+ } from "@material/material-color-utilities";
+-import {
+-    FRUIT_SALAD_PRESETS,
+-    MONOCHROMATIC_PRESET,
+-    STYLED_PRESETS,
+-    THEME_STYLES,
+-    type ThemeStyle,
+-} from "../src/theme/presets.ts";
+-import { semanticColorVars } from "../src/theme/semantic-colors.ts";
++import { STYLED_PRESETS } from "../src/theme/presets.ts";
+ import {
+     COLOR_TOKEN_NAMES,
+     DYNAMIC_COLORS,
+     kebabCase,
+     SPEC_VERSION,
+     STYLE_SCHEMES,
+-    type SchemeConstructor,
+ } from "../src/theme/scheme-tokens.ts";
++import { semanticColorVars } from "../src/theme/semantic-colors.ts";
+ 
+-function schemeDeclarations(scheme: DynamicScheme): string {
+-    const variables = COLOR_TOKEN_NAMES.map(
+-        (name) =>
+-            `    --md-sys-color-${kebabCase(name)}: ${hexFromArgb(
+-                DYNAMIC_COLORS[name].getArgb(scheme),
+-            )};`,
+-    );
+-    // The semantic tag colors ride along in every rule, harmonized
+-    // toward this scheme's own source color.
+-    for (const [name, value] of Object.entries(
+-        semanticColorVars(scheme.sourceColorArgb, scheme.isDark),
+-    )) {
+-        variables.push(`    ${name}: ${value};`);
+-    }
+-    return variables.join("\n");
+-}
+-
+-// Visits every preset (and style, for styled presets) in one color
+-// scheme, with the attribute selector that keys its rule. Single-style
+-// presets have no data-md-style in their selectors.
+-function eachScheme(
+-    isDark: boolean,
+-    visit: (attributes: string, scheme: DynamicScheme) => void,
+-): void {
+-    for (const preset of STYLED_PRESETS) {
+-        for (const style of THEME_STYLES) {
+-            visit(
+-                `[data-md-seed="${preset.slug}"][data-md-style="${style}"]`,
+-                schemeFor(STYLE_SCHEMES[style], preset.seed, isDark),
+-            );
+-        }
+-    }
+-
+-    visit(
+-        `[data-md-seed="${MONOCHROMATIC_PRESET.slug}"]`,
+-        schemeFor(SchemeMonochrome, MONOCHROMATIC_PRESET.seed, isDark),
+-    );
+-
+-    for (const preset of FRUIT_SALAD_PRESETS) {
+-        visit(
+-            `[data-md-seed="${preset.slug}"]`,
+-            schemeFor(SchemeFruitSalad, preset.seed, isDark),
+-        );
++// The base stylesheet's scheme: paper soft, the default selection,
++// generated at build time so first paint is themed before runtime
++// generation runs. Every other scheme generates in the browser
++// from the same construction (src/theme/schemes.ts), so the colors
++// match exactly. Explicit light/dark apply outright; system applies
++// under the matching prefers-color-scheme media query, so an
++// explicit mode always overrides the OS preference
++export function buildBaseThemeCss(): string {
++    const paper = STYLED_PRESETS.find((preset) => preset.slug === "paper");
++    if (paper === undefined) {
++        throw new Error("generate-css: paper preset missing");
+     }
+-}
+-
+-function schemeFor(
+-    constructor: SchemeConstructor,
+-    seed: string,
+-    isDark: boolean,
+-): DynamicScheme {
+-    return new constructor(
+-        Hct.fromInt(argbFromHex(seed)),
+-        isDark,
+-        0,
+-        SPEC_VERSION,
+-    );
+-}
+-
+-// Builds the full theme stylesheet: one rule per preset (and style, for
+-// styled presets) per color scheme. Following Modern Web Guidance, the
+-// used color scheme is the single source of truth: data-theme pins it
+-// through the color-scheme rules below, and the scheme variables follow
+-// the same signal. The light and dark modes apply their variables
+-// outright; system applies them under the matching prefers-color-scheme
+-// media query, so an explicit mode always overrides the OS preference.
+-export function buildThemeCss(): string {
+-    const blocks: string[] = [
+-        "/* Generated at build time by tools/generate-css.ts. Do not edit. */",
+-        `:root[data-theme="system"] {\n    color-scheme: light dark;\n}`,
+-        `:root[data-theme="light"] {\n    color-scheme: light;\n}`,
+-        `:root[data-theme="dark"] {\n    color-scheme: dark;\n}`,
+-    ];
+-
+-    const pinned: string[] = [];
+-    const system: Record<"light" | "dark", string[]> = {
+-        light: [],
+-        dark: [],
+-    };
+-
++    const source = Hct.fromInt(argbFromHex(paper.seed));
++    const rules: string[] = [];
+     for (const isDark of [false, true]) {
+         const mode = isDark ? "dark" : "light";
+-        eachScheme(isDark, (attributes, scheme) => {
+-            const declarations = schemeDeclarations(scheme);
+-            pinned.push(
+-                `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
+-            );
+-            system[mode].push(
+-                `:root[data-theme="system"]${attributes} {\n${declarations}\n}`,
++        const scheme = new STYLE_SCHEMES.soft(source, isDark, 0, SPEC_VERSION);
++        const vars: Record<string, string> = {};
++        for (const name of COLOR_TOKEN_NAMES) {
++            vars[`--md-sys-color-${kebabCase(name)}`] = hexFromArgb(
++                DYNAMIC_COLORS[name].getArgb(scheme),
+             );
+-        });
+-    }
+-
+-    blocks.push(pinned.join("\n"));
+-    for (const mode of ["light", "dark"] as const) {
+-        blocks.push(
+-            `@media (prefers-color-scheme: ${mode}) {\n${system[mode].join("\n")}\n}`,
++        }
++        Object.assign(vars, semanticColorVars(scheme.sourceColorArgb, isDark));
++        const declarations = Object.entries(vars)
++            .map(([name, value]) => `    ${name}: ${value};`)
++            .join("\n");
++        const attributes = `[data-md-seed="paper"][data-md-style="soft"]`;
++        rules.push(
++            `:root[data-theme="${mode}"]${attributes} {\n${declarations}\n}`,
++            `@media (prefers-color-scheme: ${mode}) {\n:root[data-theme="system"]${attributes} {\n${declarations}\n}\n}`,
+         );
+     }
+-
+-    return `${blocks.join("\n\n")}\n`;
++    return `${rules.join("\n\n")}\n`;
+ }
+diff --git a/client/tools/prepaint-plugin.test.ts b/client/tools/prepaint-plugin.test.ts
+new file mode 100644
+index 0000000..878aad8
+--- /dev/null
++++ b/client/tools/prepaint-plugin.test.ts
+@@ -0,0 +1,27 @@
++import { createHash } from "node:crypto";
++import { describe, expect, it } from "vitest";
++import { injectPrepaint, PREPAINT_PLACEHOLDER } from "./prepaint-plugin.ts";
++
++describe("injectPrepaint", () => {
++    it("inlines the script with a matching CSP hash", () => {
++        const script = "document.documentElement.dataset.ready = '1';";
++        const html = injectPrepaint(
++            `<head>${PREPAINT_PLACEHOLDER}</head>`,
++            script,
++        );
++        const hash = createHash("sha256").update(script).digest("base64");
++        expect(html).toContain(`'sha256-${hash}'`);
++        expect(html).toContain(`<script>${script}</script>`);
++        expect(html).not.toContain(PREPAINT_PLACEHOLDER);
++        // The CSP meta must precede the script it authorizes
++        expect(html.indexOf("Content-Security-Policy")).toBeLessThan(
++            html.indexOf("<script>"),
++        );
++    });
++
++    it("fails the build when the placeholder is missing", () => {
++        expect(() => injectPrepaint("<head></head>", "1;")).toThrow(
++            /placeholder missing/,
++        );
++    });
++});
+diff --git a/client/tools/prepaint-plugin.ts b/client/tools/prepaint-plugin.ts
+new file mode 100644
+index 0000000..fed4ef2
+--- /dev/null
++++ b/client/tools/prepaint-plugin.ts
+@@ -0,0 +1,108 @@
++import { createHash } from "node:crypto";
++import { fileURLToPath } from "node:url";
++import { build, type Plugin } from "vite";
++
++// The pre-paint script is built by Vite like everything else:
++// src/theme/prepaint-entry.ts is built as a self-contained IIFE in
++// a nested Vite build, inlined into index.html at the placeholder,
++// with the CSP meta hash computed from the built code. The script
++// and its hash are never hand-written in HTML, so a syntax error
++// fails the build instead of production
++
++export const PREPAINT_PLACEHOLDER = "<!-- mochi-prepaint -->";
++
++export function injectPrepaint(html: string, script: string): string {
++    if (!html.includes(PREPAINT_PLACEHOLDER)) {
++        throw new Error(
++            `prepaint: ${PREPAINT_PLACEHOLDER} placeholder missing from index.html`,
++        );
++    }
++    if (script.includes("</script")) {
++        throw new Error("prepaint: built code contains a closing script tag");
++    }
++    const hash = createHash("sha256").update(script).digest("base64");
++    const tags = [
++        `<meta http-equiv="Content-Security-Policy" content="script-src 'self' 'sha256-${hash}'" />`,
++        `<script>${script}</script>`,
++    ].join("\n        ");
++    return html.replace(PREPAINT_PLACEHOLDER, tags);
++}
++
++interface BuiltOutput {
++    output: { type: string; code?: string }[];
++}
++
++async function buildPrepaintScript(): Promise<string> {
++    const result = (await build({
++        configFile: false,
++        root: fileURLToPath(new URL("..", import.meta.url)),
++        logLevel: "warn",
++        build: {
++            write: false,
++            minify: true,
++            lib: {
++                entry: fileURLToPath(
++                    new URL("../src/theme/prepaint-entry.ts", import.meta.url),
++                ),
++                formats: ["iife"],
++                name: "mochiPrepaint",
++            },
++        },
++    })) as BuiltOutput | BuiltOutput[];
++    const outputs = Array.isArray(result) ? result : [result];
++    const chunk = outputs
++        .flatMap((output) => output.output)
++        .find((item) => item.type === "chunk");
++    if (chunk?.type !== "chunk" || chunk.code === undefined) {
++        throw new Error("prepaint: nested build produced no chunk");
++    }
++    return chunk.code.trimEnd();
++}
++
++export function prepaintPlugin(): Plugin {
++    let command: "build" | "serve" = "serve";
++    let script: string | null = null;
++    return {
++        name: "mochi-prepaint",
++        config(_config, env) {
++            command = env.command;
++            return undefined;
++        },
++        async buildStart() {
++            if (command === "build") {
++                script = await buildPrepaintScript();
++            }
++        },
++        transformIndexHtml: {
++            order: "pre",
++            handler(html) {
++                if (command !== "serve") {
++                    return html;
++                }
++                // Dev: Vite serves the entry as a module, and no CSP
++                // meta is injected, so HMR keeps working
++                return html.replace(
++                    PREPAINT_PLACEHOLDER,
++                    '<script type="module" src="/src/theme/prepaint-entry.ts"></script>',
++                );
++            },
++        },
++        // Post: Vite's HTML plugin emits index.html in its own
++        // generateBundle, so this must run after it
++        generateBundle: {
++            order: "post",
++            handler(_options, bundle) {
++                const index = Object.values(bundle).find(
++                    (item) =>
++                        item.type === "asset" && item.fileName === "index.html",
++                );
++                if (script === null || index?.type !== "asset") {
++                    throw new Error(
++                        "prepaint: built script or index.html missing from the bundle",
++                    );
++                }
++                index.source = injectPrepaint(String(index.source), script);
++            },
++        },
++    };
++}
+diff --git a/client/tools/theme-css-plugin.ts b/client/tools/theme-css-plugin.ts
+index 404cbe6..af82ede 100644
+--- a/client/tools/theme-css-plugin.ts
++++ b/client/tools/theme-css-plugin.ts
+@@ -1,11 +1,16 @@
+ import type { Plugin } from "vite";
+-import { buildThemeCss } from "./generate-css.ts";
++import { buildBaseThemeCss } from "./generate-css.ts";
+ 
+-// Import path for the generated theme stylesheet. The CSS only exists at
+-// build time; this plugin generates it on demand from the preset table,
+-// so there is no generated file to commit or keep in sync.
++// The virtual stylesheet carries the color-scheme rules and the
++// paper soft base scheme, so first paint is themed before runtime
++// generation runs. Every other scheme generates in the browser
+ export const THEME_CSS_ID = "virtual:mochi-theme.css";
+ 
++const BASE_CSS = `:root[data-theme="system"] { color-scheme: light dark; }
++:root[data-theme="light"] { color-scheme: light; }
++:root[data-theme="dark"] { color-scheme: dark; }
++`;
++
+ export function themeCssPlugin(): Plugin {
+     return {
+         name: "mochi-theme-css",
+@@ -17,7 +22,7 @@ export function themeCssPlugin(): Plugin {
+         },
+         load(id) {
+             if (id === THEME_CSS_ID) {
+-                return buildThemeCss();
++                return BASE_CSS + buildBaseThemeCss();
+             }
+             return undefined;
+         },
+diff --git a/client/tsconfig.node.json b/client/tsconfig.node.json
+index 7ee1559..376223c 100644
+--- a/client/tsconfig.node.json
++++ b/client/tsconfig.node.json
+@@ -7,6 +7,8 @@
+         "src/theme/scheme-tokens.ts",
+         "tools/generate-css.ts",
+         "tools/theme-css-plugin.ts",
++        "tools/prepaint-plugin.ts",
++        "tools/prepaint-plugin.test.ts",
+         "cypress.config.*",
+         "nightwatch.conf.*",
+         "playwright.config.*",
+diff --git a/client/vite.config.ts b/client/vite.config.ts
+index c996c30..0d24e7a 100644
+--- a/client/vite.config.ts
++++ b/client/vite.config.ts
+@@ -4,6 +4,7 @@ import { defineConfig } from "vite";
+ import vue from "@vitejs/plugin-vue";
+ import vueJsx from "@vitejs/plugin-vue-jsx";
+ import vueDevTools from "vite-plugin-vue-devtools";
++import { prepaintPlugin } from "./tools/prepaint-plugin.ts";
+ import { themeCssPlugin } from "./tools/theme-css-plugin.ts";
+ 
+ // https://vite.dev/config/
+@@ -26,6 +27,7 @@ export default defineConfig({
+         vueJsx(),
+         vueDevTools(),
+         themeCssPlugin(),
++        prepaintPlugin(),
+     ],
+     define: {
+         __VUE_OPTIONS_API__: false,
+@@ -38,8 +40,6 @@ export default defineConfig({
+         },
+     },
+     build: {
+-        // Pages authorizes the entry script by integrity hash and
+-        // strict-dynamic propagates trust to lazy chunks it loads
+         rolldownOptions: {
+             output: { codeSplitting: true },
+         },
+diff --git a/client/vitest.config.ts b/client/vitest.config.ts
+index f40df81..601c3cb 100644
+--- a/client/vitest.config.ts
++++ b/client/vitest.config.ts
+@@ -23,8 +23,8 @@ export default defineConfig({
+     },
+     test: {
+         environment: "jsdom",
+-        include: ["src/**/*.test.ts"],
++        include: ["src/**/*.test.ts", "tools/**/*.test.ts"],
+         setupFiles: ["src/test-setup.ts"],
+-        pool: "vmThreads"
++        pool: "vmThreads",
+     },
+ });
+-- 
+2.43.0
+
