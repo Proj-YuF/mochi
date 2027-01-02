@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 1dd42f4a8d2b1a697286a6d9c8e3d6044cbf285f Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -43,15 +43,15 @@ Assisted-By: Meta
  .../fullscreen-view/shared-element.ts         |  614 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1472 ++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3189 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 30 files changed, 8443 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -5023,10 +5023,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e503d67
+index 0000000..00bc969
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1448 @@
+@@ -0,0 +1,1472 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -6310,6 +6310,30 @@ index 0000000..e503d67
 +        expect(after[1] - before[1]).toBeCloseTo(-100, 0);
 +    });
 +
++    it("rebases a wheel pan after zoom before idle", () => {
++        const wheel = (dx: number, factor = 1) => {
++            img.dispatchEvent(
++                new WheelEvent("wheel", {
++                    deltaX: dx,
++                    deltaY: -100 * Math.log(factor),
++                    ctrlKey: factor !== 1,
++                    clientX: 200,
++                    clientY: 400,
++                    bubbles: true,
++                    cancelable: true,
++                }),
++            );
++            return parseTranslate(img.style.transform);
++        };
++        wheel(0, 2);
++        wheel(20);
++        const [x, y] = wheel(0, 1.5);
++        const [nextX, nextY] = wheel(1);
++        expect(gestures.getScale()).toBeCloseTo(3);
++        expect(nextX - x).toBeCloseTo(-1);
++        expect(nextY - y).toBeCloseTo(0);
++    });
++
 +    it("touchpad wheel rubber-bands past the edge, then springs back", async () => {
 +        await doubleTap(200, 400);
 +        expect(gestures.getScale()).toBeCloseTo(2, 1);
@@ -6477,10 +6501,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..d01265a
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3189 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -9149,6 +9173,7 @@ index 0000000..4fc981c
 +            const now = performance.now();
 +            const dx = -e.deltaX * unit;
 +            const dy = -e.deltaY * unit;
++            wheelRawScale = null;
 +            if (!wheelPanRaw) {
 +                wheelPanRaw = rawForDragged(g, model);
 +                wheelPanVel = { x: 0, y: 0 };
@@ -9185,6 +9210,7 @@ index 0000000..4fc981c
 +        const point = stagePoint(e);
 +        const delta = e.deltaMode === 1 ? e.deltaY * 16 : e.deltaY;
 +        const ratio = Math.exp(-delta / 100);
++        wheelPanRaw = null;
 +        const base = wheelRawScale ?? pinchScaleFor(g, model.s);
 +        const raw = base * ratio;
 +        wheelRawScale = raw;
@@ -9439,6 +9465,7 @@ index 0000000..4fc981c
 +            geom = measure();
 +            maybeReleasePromotion();
 +            wheelRawScale = null;
++            wheelPanRaw = null;
 +            panTracker.reset();
 +            pinchTracker.reset();
 +            el.style.transform = "";
@@ -9827,5 +9854,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 
