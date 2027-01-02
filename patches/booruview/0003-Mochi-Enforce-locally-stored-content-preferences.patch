@@ -1,4 +1,4 @@
-From 9fffeafded0a3013730b3f6fc7aa532c6856f9cb Mon Sep 17 00:00:00 2001
+From b39c894a08fbad0094ce445ede95aed112964cba Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -18,13 +18,14 @@ Assisted-By: OpenAI, Meta
  client/src/content-policy.test.ts             | 163 ++++++++++
  client/src/content-policy.ts                  |  89 ++++++
  client/src/router.test.ts                     |   7 +-
- client/src/searchable-route.ts                |  80 ++++-
+ client/src/searchable-route.test.ts           |  76 +++++
+ client/src/searchable-route.ts                | 114 ++++++-
  client/src/store-account.test.ts              |  67 ++--
  client/src/store-search.test.ts               |  10 +-
  client/src/store-settings.test.ts             |   6 +-
  client/src/store.ts                           | 299 +++++++++++++-----
  client/src/test-helpers.ts                    |   2 +
- 16 files changed, 634 insertions(+), 513 deletions(-)
+ 17 files changed, 744 insertions(+), 513 deletions(-)
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.test.ts
@@ -860,8 +861,100 @@ index 925d235..919d1b5 100644
      });
  
      it("overwrites the stored query only when the URL query changed", async () => {
+diff --git a/client/src/searchable-route.test.ts b/client/src/searchable-route.test.ts
+index b8b8ded..1d67290 100644
+--- a/client/src/searchable-route.test.ts
++++ b/client/src/searchable-route.test.ts
+@@ -1,4 +1,5 @@
+ import { afterEach, describe, expect, it, vi } from "vitest";
++import { nextTick, ref } from "vue";
+ import type { RouteLocationNormalized, Router } from "vue-router";
+ import { POSTS_PER_PAGE } from "@/config";
+ import { SearchQuery } from "@/search";
+@@ -367,6 +368,81 @@ describe("createSearchRoute", () => {
+         return { route, pushes, showFullscreenPost };
+     };
+ 
++    it("refreshes on exclusion changes", async () => {
++        const exclusions = ref<Tag[]>([makeTag("cat")]);
++        const requests: {
++            exclude: string[];
++            resolve: (response: {
++                count_per_page: number;
++                total_count: number;
++                results: Post[];
++            }) => void;
++        }[] = [];
++        const { router } = makeFakeRouter("search", { page: "1" });
++        const route = createSearchRoute({
++            router,
++            cache: { posts: new Map() },
++            settings: () => ({
++                closeSidebarOnSearch: false,
++                sidebarClosed: false,
++                consented: true,
++            }),
++            blacklist: () => exclusions.value,
++            searchPosts: (tags) =>
++                new Promise((resolve) => {
++                    requests.push({ exclude: tags.exclude, resolve });
++                }),
++            addToSearchHistory: async () => {},
++            setToast: () => {},
++            fetchingAccountData: () => false,
++            tagsToSearchQuery: async () => new SearchQuery(),
++            justClickedSearchButton: () => false,
++            setJustClickedSearchButton: () => {},
++            viewingSinglePost: () => false,
++            setViewingSinglePost: () => {},
++            saveSettings: () => {},
++            showFullscreenPost: () => {},
++        });
++        const response = (results: Post[]) => ({
++            count_per_page: 20,
++            total_count: results.length,
++            results,
++        });
++        const pending = route.search({
++            query: new SearchQuery(),
++            page: 1,
++        });
++        const cat = makePost({ id: 2, tags: ["cat"] });
++        const ids = () => route.postsForCurrentPage()?.map(p => p.id);
++        expect(requests).toHaveLength(1);
++        exclusions.value = [];
++        await nextTick();
++        expect(requests).toHaveLength(2);
++        expect(requests[0].exclude).toEqual(["cat"]);
++        expect(requests[1].exclude).toEqual([]);
++        requests[1].resolve(response([cat]));
++        await nextTick();
++        requests[0].resolve(response([]));
++        await pending;
++        expect(route.hasSearched()).toBe(true);
++        expect(route.fetching()).toBe(false);
++        expect(ids()).toEqual([2]);
++        expect(route.totalCount()).toBe(1);
++
++        exclusions.value = [makeTag("cat")];
++        await nextTick();
++        expect(requests).toHaveLength(3);
++        requests[2].resolve(response([]));
++        await nextTick();
++        expect(route.postsForCurrentPage()).toEqual([]);
++        exclusions.value = [];
++        await nextTick();
++        expect(requests).toHaveLength(4);
++        requests[3].resolve(response([cat]));
++        await nextTick();
++        expect(ids()).toEqual([2]);
++    });
++
+     it("can save searches", () => {
+         const { route } = makeRoute();
+ 
 diff --git a/client/src/searchable-route.ts b/client/src/searchable-route.ts
-index 0973895..e364fc1 100644
+index 0973895..4b1efba 100644
 --- a/client/src/searchable-route.ts
 +++ b/client/src/searchable-route.ts
 @@ -7,6 +7,7 @@ import type {
@@ -883,11 +976,16 @@ index 0973895..e364fc1 100644
      searchPosts: (
          tags: SimpleSerializedSearchQuery,
          page: number,
-@@ -101,8 +104,26 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -101,8 +104,31 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          ]);
      }
  
 +    let cachedPolicyKey: string | null = null;
++    let requestId = 0;
++    let activeSearch: {
++        query: SearchQuery;
++        page: number;
++    } | null = null;
 +
 +    function policyKeyOf(exclusions: Tag[]): string {
 +        return exclusions
@@ -911,8 +1009,12 @@ index 0973895..e364fc1 100644
      }
  
      function maxPage(): number {
-@@ -138,19 +159,36 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -136,26 +162,53 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+     }): Promise<void> {
+         state.isFetching = true;
          const targetPage = page ?? state.page;
++        const id = ++requestId;
++        activeSearch = { query: query.copy(), page: targetPage };
          const sameQuery = query.equals(state.lastQuery);
  
 -        // Don't refetch posts we already have
@@ -922,6 +1024,7 @@ index 0973895..e364fc1 100644
 -            return;
 -        }
 +        const doSearch = async () => {
++            if (id !== requestId) return;
 +            const exclusions = ctx.blacklist();
 +            if (!exclusions) {
 +                // Exclusions cannot be resolved: deny all post display
@@ -959,25 +1062,70 @@ index 0973895..e364fc1 100644
              let posts: PostListResponse;
  
              try {
-@@ -164,6 +202,17 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+                 posts = await ctx.searchPosts(queryTags, targetPage);
+             } catch (e) {
++                const current = ctx.blacklist();
++                if (
++                    id !== requestId ||
++                    !current ||
++                    policyKeyOf(current) !== policyKey
++                )
++                    return;
+                 ctx.setToast(
+                     typeof e === "string" ? e : `Something went wrong: ${e}`,
+                     "error",
+@@ -164,6 +217,17 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
                  return;
              }
  
 +            // Discard the response if the exclusions changed while the
 +            // request was in flight; the next search uses the new ones.
++            if (id !== requestId) return;
 +            const currentExclusions = ctx.blacklist();
 +            if (
 +                !currentExclusions ||
 +                policyKeyOf(currentExclusions) !== policyKey
 +            ) {
-+                state.isFetching = false;
 +                return;
 +            }
 +
              state.didSearch = true;
              state.isFetching = false;
  
-@@ -259,10 +308,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -198,6 +262,22 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+         }
+     }
+ 
++    watch(
++        () => {
++            const exclusions = ctx.blacklist();
++            return exclusions === null ? null : policyKeyOf(exclusions);
++        },
++        () => {
++            if (
++                activeSearch &&
++                (ctx.router.currentRoute.value.name === "search" ||
++                    state.isFetching)
++            ) {
++                void search({ ...activeSearch, force: true });
++            }
++        },
++    );
++
+     async function submit(): Promise<void> {
+         const current = ctx.router.currentRoute.value;
+         const searchDidntChange =
+@@ -245,6 +325,9 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+     }
+ 
+     function reset() {
++        requestId++;
++        activeSearch = null;
++        cachedPolicyKey = null;
+         state.page = 1;
+         state.query = new SearchQuery();
+         state.lastQuery = new SearchQuery();
+@@ -259,10 +342,6 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          to: RouteLocationNormalized,
          from: RouteLocationNormalized,
      ): Promise<RouteLocationRaw | undefined> {
@@ -988,7 +1136,7 @@ index 0973895..e364fc1 100644
          const page = parseInt(to.params.page as string, 10);
          let rawQuery: string[];
  
-@@ -300,6 +345,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
+@@ -300,6 +379,7 @@ export function createSearchRoute(ctx: SearchRouteContext): SearchableRoute {
          } finally {
              ctx.setJustClickedSearchButton(false);
          }
@@ -1711,5 +1859,5 @@ index eeb8fd6..d04f956 100644
      store.routes.search.reset();
      store.routes.favorites.reset();
 -- 
-2.43.0
+2.47.3
 
