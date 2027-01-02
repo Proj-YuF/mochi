@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 96a584b1de297f47f2129c747890e991f06ecabd Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -44,14 +44,14 @@ Assisted-By: Meta
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
  .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3172 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 30 files changed, 8402 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -6477,10 +6477,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..897ebc1
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3172 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -8265,13 +8265,19 @@ index 0000000..4fc981c
 +            );
 +            return;
 +        }
-+        const dir = pageDirectionForRelease(
-+            pageOffset,
-+            vel,
-+            pageStride(),
-+            opts.page?.canPrev() ?? false,
-+            opts.page?.canNext() ?? false,
-+        );
++        decidePage(true, vel);
++    }
++
++    function decidePage(ended: boolean, vel: number) {
++        const dir = ended
++            ? pageDirectionForRelease(
++                  pageOffset,
++                  vel,
++                  pageStride(),
++                  opts.page?.canPrev() ?? false,
++                  opts.page?.canNext() ?? false,
++              )
++            : 0;
 +        if (dir !== 0) {
 +            commitPage(dir, vel);
 +        } else {
@@ -8286,27 +8292,7 @@ index 0000000..4fc981c
 +    }
 +
 +    function releasePage(ended: boolean, now: number) {
-+        const vel = ended ? panTracker.velocity(now).x : 0;
-+        const dir = ended
-+            ? pageDirectionForRelease(
-+                  pageOffset,
-+                  vel,
-+                  pageStride(),
-+                  opts.page?.canPrev() ?? false,
-+                  opts.page?.canNext() ?? false,
-+              )
-+            : 0;
-+        if (dir !== 0) {
-+            commitPage(dir, vel);
-+        } else {
-+            settlePage(0, ended ? vel : 0, () => {
-+                if (pageCommitFired) {
-+                    pageCommitFired = false;
-+                    lastCommitDir = 0;
-+                    opts.page?.onCommitCancel?.();
-+                }
-+            });
-+        }
++        decidePage(ended, ended ? panTracker.velocity(now).x : 0);
 +    }
 +
 +    // --- Tap / double-tap ---
@@ -9827,5 +9813,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 

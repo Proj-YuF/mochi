@@ -1,4 +1,4 @@
-From cd1b9ca2a983473f85347e18e733eefa71185f39 Mon Sep 17 00:00:00 2001
+From aa9d9220a7060d216d22fce88a10d559097de94d Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:24 -0500
 Subject: [PATCH] [M3] Restyle search controls and saved searches
@@ -8,7 +8,7 @@ restoration.
 
 Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
 ---
- .../src/components/search/QuickTagsButton.vue | 111 ++++++++++++-----
+ .../src/components/search/QuickTagsButton.vue |  92 +++++++++-----
  .../search/SearchFooterButtons.test.ts        |   8 +-
  .../components/search/SearchFooterButtons.vue |  58 ++++++---
  .../src/components/search/SearchForm.test.ts  |  87 +++++++++++--
@@ -16,10 +16,10 @@ Assisted-By: OpenAI, Meta, DeepSeek, Xiaomi
  client/src/components/search/Suggestions.vue  |  56 ++++-----
  .../src/components/sidebar/main/RecentTab.vue |  30 ++---
  .../src/components/sidebar/main/SavedTab.vue  |  49 ++++----
- 8 files changed, 335 insertions(+), 180 deletions(-)
+ 8 files changed, 316 insertions(+), 180 deletions(-)
 
 diff --git a/client/src/components/search/QuickTagsButton.vue b/client/src/components/search/QuickTagsButton.vue
-index 1fc94c7..1a7ec33 100644
+index 1fc94c7..65fdaaf 100644
 --- a/client/src/components/search/QuickTagsButton.vue
 +++ b/client/src/components/search/QuickTagsButton.vue
 @@ -2,13 +2,9 @@
@@ -94,7 +94,7 @@ index 1fc94c7..1a7ec33 100644
          <div class="tabs">
              <button
                  class="tab-btn"
-@@ -164,46 +175,88 @@ const sortedFavTags = computed<TagChip[]>(() => {
+@@ -164,46 +175,69 @@ const sortedFavTags = computed<TagChip[]>(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -133,32 +133,13 @@ index 1fc94c7..1a7ec33 100644
      width: min-content;
      text-wrap: nowrap;
  
-+    @include md-tab-base;
-+
-+    &:hover:not(.active) {
-+        @include md-tabs-hover;
-+    }
-+
-+    &:focus-visible:not(.active) {
-+        @include md-tabs-focus;
-+    }
-+
-+    &:active:not(.active) {
-+        @include md-tabs-pressed;
-+    }
++    @include md-tab-common-states;
 +
      &.active {
 -        border-color: #695675;
 -        color: #bb9fce;
 -        background-color: #342b3a;
-+        @include md-tabs-secondary-selected;
-+        @include md-tab-indicator;
-+        @include md-tab-indicator-secondary;
-+        --active-indicator-color: var(--md-sys-color-primary);
-+        --icon-color: var(--md-sys-color-on-surface);
-+        --label-text-color: var(--md-sys-color-on-surface);
-+        background-color: transparent;
-+        color: var(--label-text-color);
++        @include md-tab-secondary-active;
      }
  }
  
@@ -1020,5 +1001,5 @@ index 8bcba1c..79b6609 100644
  }
  </style>
 -- 
-2.43.0
+2.47.3
 

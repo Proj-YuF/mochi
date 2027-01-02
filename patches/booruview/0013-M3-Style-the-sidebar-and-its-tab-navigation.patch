@@ -1,4 +1,4 @@
-From c04c3bcbceaaac66a76f62bb23a9ef5cdadb01a8 Mon Sep 17 00:00:00 2001
+From 57f1f3def9b7dfa5e666e1c6b171a050903c44c3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -19,11 +19,11 @@ Assisted-By: Meta
  client/src/components/sidebar/Sidebar.test.ts | 134 ++++++
  client/src/components/sidebar/Sidebar.vue     | 385 ++++++++++++++----
  .../components/sidebar/footer/SettingsTab.vue |  16 -
- .../sidebar/footer/SidebarFooter.vue          | 298 +++++++++++---
- .../components/sidebar/main/SidebarMain.vue   | 149 +++++--
+ .../sidebar/footer/SidebarFooter.vue          | 279 ++++++++++---
+ .../components/sidebar/main/SidebarMain.vue   | 137 +++++--
  .../src/components/sidebar/tab-indicator.ts   |  57 +++
  client/src/components/sidebar/tab-keyboard.ts |  16 +
- 7 files changed, 871 insertions(+), 184 deletions(-)
+ 7 files changed, 840 insertions(+), 184 deletions(-)
  create mode 100644 client/src/components/sidebar/Sidebar.test.ts
  create mode 100644 client/src/components/sidebar/tab-indicator.ts
  create mode 100644 client/src/components/sidebar/tab-keyboard.ts
@@ -672,7 +672,7 @@ index dc62489..3073f82 100644
                  <label>
                      <input
 diff --git a/client/src/components/sidebar/footer/SidebarFooter.vue b/client/src/components/sidebar/footer/SidebarFooter.vue
-index c9c5cad..9ead1ba 100644
+index c9c5cad..87d1e89 100644
 --- a/client/src/components/sidebar/footer/SidebarFooter.vue
 +++ b/client/src/components/sidebar/footer/SidebarFooter.vue
 @@ -1,7 +1,8 @@
@@ -746,13 +746,7 @@ index c9c5cad..9ead1ba 100644
 -                        store.settings.selectedSidebarFooterTab === 'settings',
 -                }"
 -                @click="switchTab('settings')"
-+            <div
-+                ref="tabs"
-+                class="tab-list"
-+                role="tablist"
-+                aria-label="Sidebar settings"
-+                @keydown="onTabKeydown"
-             >
+-            >
 -                settings
 -            </button>
 -
@@ -763,7 +757,13 @@ index c9c5cad..9ead1ba 100644
 -                        store.settings.selectedSidebarFooterTab === 'account',
 -                }"
 -                @click="switchTab('account')"
--            >
++            <div
++                ref="tabs"
++                class="tab-list"
++                role="tablist"
++                aria-label="Sidebar settings"
++                @keydown="onTabKeydown"
+             >
 -                account
 -            </button>
 +                <button
@@ -962,7 +962,7 @@ index c9c5cad..9ead1ba 100644
      }
  }
  
-@@ -136,6 +250,70 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
+@@ -136,6 +250,51 @@ const isOpen = computed(() => store.settings.selectedSidebarFooterTab != null);
  }
  
  .tab-content {
@@ -983,29 +983,10 @@ index c9c5cad..9ead1ba 100644
 +}
 +
 +.tab-btn {
-+    @include md-tab-base;
-+
-+    &:hover:not(.active) {
-+        @include md-tabs-hover;
-+    }
-+
-+    &:focus-visible:not(.active) {
-+        @include md-tabs-focus;
-+    }
-+
-+    &:active:not(.active) {
-+        @include md-tabs-pressed;
-+    }
++    @include md-tab-common-states;
 +
 +    &.active {
-+        @include md-tabs-secondary-selected;
-+        @include md-tab-indicator;
-+        @include md-tab-indicator-secondary;
-+        --active-indicator-color: var(--md-sys-color-primary);
-+        --icon-color: var(--md-sys-color-on-surface);
-+        --label-text-color: var(--md-sys-color-on-surface);
-+        background-color: transparent;
-+        color: var(--label-text-color);
++        @include md-tab-secondary-active;
 +    }
 +}
 +
@@ -1035,7 +1016,7 @@ index c9c5cad..9ead1ba 100644
  </style>
 +
 diff --git a/client/src/components/sidebar/main/SidebarMain.vue b/client/src/components/sidebar/main/SidebarMain.vue
-index 46285e8..0b6ae0f 100644
+index 46285e8..5abb352 100644
 --- a/client/src/components/sidebar/main/SidebarMain.vue
 +++ b/client/src/components/sidebar/main/SidebarMain.vue
 @@ -1,7 +1,9 @@
@@ -1198,7 +1179,7 @@ index 46285e8..0b6ae0f 100644
      }
  }
  
-@@ -140,17 +163,89 @@ const numUnreadNews = computed(() => {
+@@ -140,17 +163,77 @@ const numUnreadNews = computed(() => {
  }
  
  .tab-content {
@@ -1257,19 +1238,7 @@ index 46285e8..0b6ae0f 100644
 +}
 +
 +.tab-btn {
-+    @include md-tab-base;
-+
-+    &:hover:not(.active) {
-+        @include md-tabs-hover;
-+    }
-+
-+    &:focus-visible:not(.active) {
-+        @include md-tabs-focus;
-+    }
-+
-+    &:active:not(.active) {
-+        @include md-tabs-pressed;
-+    }
++    @include md-tab-common-states;
 +
 +    &.active {
 +        @include md-tabs-selected;
@@ -1376,5 +1345,5 @@ index 0000000..6922e90
 +    tabs[target]?.focus();
 +}
 -- 
-2.43.0
+2.47.3
 

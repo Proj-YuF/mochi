@@ -1,4 +1,4 @@
-From ba5b692b4abe77da9171a2e6906ec20a95369b3d Mon Sep 17 00:00:00 2001
+From 48165e1dee45efb0476bbaeae374c0d2e4b6761e Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -27,12 +27,12 @@ Assisted-By: Meta
  .../src/components/search/SearchForm.test.ts  |   5 +
  client/src/composable.ts                      |  11 +-
  client/src/gesture-arena.test.ts              | 324 ++++++++
- client/src/gesture-arena.ts                   | 758 ++++++++++++++++++
+ client/src/gesture-arena.ts                   | 745 ++++++++++++++++++
  client/src/main.test.ts                       |   4 -
  client/src/main.ts                            |   2 -
  client/src/motion-flags.ts                    |  27 +
  client/src/ripple/ripple.ts                   | 130 +--
- 12 files changed, 1428 insertions(+), 79 deletions(-)
+ 12 files changed, 1415 insertions(+), 79 deletions(-)
  create mode 100644 client/src/animation-registry.test.ts
  create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
@@ -752,10 +752,10 @@ index 0000000..0fdeb7d
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..67b6851
+index 0000000..3484d48
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,758 @@
+@@ -0,0 +1,745 @@
 +// Application-wide gesture arena host, ported from Astryx's
 +// GestureHost/GestureArena architecture: one host at the app
 +// root owns every pointer listener, capture, velocity tracking,
@@ -804,8 +804,6 @@ index 0000000..67b6851
 +    name: string;
 +    /** Higher competes first. Default 0 */
 +    priority?: number;
-+    /** Whether this recognizer may compete for the current gesture */
-+    canCompete?: (e: ArenaEvent) => boolean;
 +    /** Hysteresis test, checked on move until a recognizer wins */
 +    shouldBegin?: (e: ArenaEvent) => boolean;
 +    /** May take over from the active recognizer when shouldBegin passes */
@@ -814,8 +812,6 @@ index 0000000..67b6851
 +    winsOnUp?: (e: ArenaEvent) => boolean;
 +    /** Recognizers this one may run alongside instead of cancelling */
 +    simultaneousWith?: readonly string[];
-+    /** Wins-on-up only if these recognizers failed to begin */
-+    requireToFail?: readonly string[];
 +    /** False = watcher: receives moves, never claims or is cancelled */
 +    claimsTouches?: boolean;
 +    onBegin?: (e: ArenaEvent) => void;
@@ -1053,8 +1049,7 @@ index 0000000..67b6851
 +                r !== winner &&
 +                r.claimsTouches !== false &&
 +                !cancelled.has(r) &&
-+                simultaneous(winner, r) &&
-+                (r.canCompete?.(e) ?? true)
++                simultaneous(winner, r)
 +            ) {
 +                winners.add(r);
 +            }
@@ -1186,8 +1181,7 @@ index 0000000..67b6851
 +        }
 +        for (const r of ordered()) {
 +            if (
-+                r.claimsTouches === false &&
-+                (r.canCompete?.(arenaEvent) ?? true)
++                r.claimsTouches === false
 +            ) {
 +                r.onMove?.(arenaEvent);
 +            }
@@ -1225,7 +1219,6 @@ index 0000000..67b6851
 +            (r) =>
 +                r.claimsTouches !== false &&
 +                !cancelled.has(r) &&
-+                (r.canCompete?.(arenaEvent) ?? true) &&
 +                r.shouldBegin?.(arenaEvent),
 +        );
 +        if (winner) {
@@ -1312,12 +1305,6 @@ index 0000000..67b6851
 +                (r) =>
 +                    r.claimsTouches !== false &&
 +                    !cancelled.has(r) &&
-+                    (r.canCompete?.(arenaEvent) ?? true) &&
-+                    !(r.requireToFail ?? []).some((name) =>
-+                        ordered().some(
-+                            (other) => other.name === name && begun.has(other),
-+                        ),
-+                    ) &&
 +                    r.winsOnUp?.(arenaEvent),
 +            );
 +            if (winner) {
@@ -1748,5 +1735,5 @@ index 19985ce..d92fc2e 100644
      });
  }
 -- 
-2.43.0
+2.47.3
 

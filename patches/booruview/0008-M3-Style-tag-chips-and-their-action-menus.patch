@@ -1,4 +1,4 @@
-From 29af2844dba1bd90928aa4267f382eba9701442c Mon Sep 17 00:00:00 2001
+From 33bec7ff4a3fb25c7a68237c9e30f58dc60e2152 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -14,12 +14,12 @@ Assisted-By: OpenAI, Meta, Xiaomi
  client/src/components/DropdownMenu.vue        | 196 +++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
  client/src/components/tag-chip/Chip.test.ts   | 104 +++++
- client/src/components/tag-chip/Chip.vue       | 220 +++++++----
+ client/src/components/tag-chip/Chip.vue       | 214 ++++++----
  client/src/components/tag-chip/ChipMenu.vue   |   6 +
  .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
  .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
  client/src/types.ts                           |   4 +
- 11 files changed, 1335 insertions(+), 217 deletions(-)
+ 11 files changed, 1328 insertions(+), 218 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
@@ -929,7 +929,7 @@ index 0000000..3acbf0d
 +    });
 +});
 diff --git a/client/src/components/tag-chip/Chip.vue b/client/src/components/tag-chip/Chip.vue
-index 5929345..9be09f2 100644
+index 5929345..2035a86 100644
 --- a/client/src/components/tag-chip/Chip.vue
 +++ b/client/src/components/tag-chip/Chip.vue
 @@ -1,16 +1,14 @@
@@ -1068,7 +1068,7 @@ index 5929345..9be09f2 100644
              {{ tag.tag.name
              }}<span class="warning" v-if="tag.tag.type === 'deprecated'">
                  (deprecated)</span
-@@ -108,87 +143,104 @@ onMounted(() => {
+@@ -108,87 +143,96 @@ onMounted(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -1159,39 +1159,29 @@ index 5929345..9be09f2 100644
 +        @include md-chip-pressed;
      }
 -}
- 
+-
 -.jiggle {
 -    animation: 300ms linear 0s jiggle-anim;
+-}
+ 
+-.fav-heart {
+-    font-size: 0.8em;
 -}
 +    &:has(> .icons:not(:empty)) {
 +        @include md-chip-with-leading-icon;
 +    }
  
--.fav-heart {
--    font-size: 0.8em;
--}
-+    &:is(:disabled, .disabled, [aria-disabled="true"]) {
-+        @include md-chip-disabled;
- 
 -.tag-deprecated,
 -.tag-tag {
 -    background-color: #303030;
 -    color: hsl(208, 56%, 75%);
--}
-+        &.selected {
-+            @include md-chip-disabled-selected;
-+        }
-+    }
- 
--.tag-artist {
--    background-color: #7b1414;
 +    .warning {
 +        color: var(--md-sys-color-error);
 +    }
  }
  
--.tag-copyright {
--    background-color: #721d72;
+-.tag-artist {
+-    background-color: #7b1414;
 -}
 +.icons {
 +    color: var(--leading-icon-color);
@@ -1205,13 +1195,16 @@ index 5929345..9be09f2 100644
 +    flex: none;
 +    overflow: hidden;
  
--.tag-character {
--    background-color: #126112;
+-.tag-copyright {
+-    background-color: #721d72;
+-}
 +    // With no icon the span holds only v-if comments: collapse
 +    // it, or as a flex item it still takes the chip's gap and
 +    // pushes the label off-centre.
 +    width: 0;
-+
+ 
+-.tag-character {
+-    background-color: #126112;
 +    &:not(:empty) {
 +        width: auto;
 +    }
@@ -1847,5 +1840,5 @@ index db7b49e..98ab85b 100644
  
  export type RefOrGetter<T> = Exclude<MaybeRefOrGetter<T>, T>;
 -- 
-2.43.0
+2.47.3
 
