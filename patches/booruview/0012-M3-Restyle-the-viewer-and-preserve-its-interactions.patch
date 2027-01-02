@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 9ffb69189cc8d5db3d6187550d9050e36f2863bb Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -31,7 +31,7 @@ Assisted-By: Meta
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    4 +-
  .../fullscreen-view/ContentTab.test.ts        |  180 +-
- .../components/fullscreen-view/ContentTab.vue |  769 +++-
+ .../components/fullscreen-view/ContentTab.vue |  762 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  185 +-
  .../fullscreen-view/FullscreenView.vue        |  834 ++++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
@@ -43,15 +43,15 @@ Assisted-By: Meta
  .../fullscreen-view/shared-element.ts         |  614 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1450 ++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3183 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 30 files changed, 8408 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -769,7 +769,7 @@ index d98a10a..6926e05 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..d2dbc18 100644
+index abd188a..3b7677d 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,64 @@
@@ -851,7 +851,7 @@ index abd188a..d2dbc18 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,117 +70,509 @@ const media = computed(() => [
+@@ -30,117 +70,502 @@ const media = computed(() => [
      },
  ]);
  
@@ -1154,13 +1154,6 @@ index abd188a..d2dbc18 100644
 +                suppressNextLeaveAnimation();
 +                emit("dismiss");
 +            },
-+            onBackgroundTap: () => emit("dismiss"),
-+            isBackgroundTarget: (target) =>
-+                target.classList.contains("tab") ||
-+                target.classList.contains("content-tab") ||
-+                target.classList.contains("pager-track") ||
-+                target.classList.contains("pager-slide") ||
-+                target.classList.contains("fullscreen-video-box"),
 +            onActivity: onMotionActivity,
 +            dismissTile: () => {
 +                const viewer = contentTab.value?.closest(".fullscreen-viewer");
@@ -1449,7 +1442,7 @@ index abd188a..d2dbc18 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +581,132 @@ onUnmounted(() => {
+@@ -149,33 +574,132 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -5023,10 +5016,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e503d67
+index 0000000..b9ddc6a
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1448 @@
+@@ -0,0 +1,1450 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -6410,9 +6403,8 @@ index 0000000..e503d67
 +        expect(animate).not.toHaveBeenCalled();
 +    });
 +
-+    it("mouse tap toggles chrome, never background-dismisses", async () => {
++    it("mouse taps toggle chrome on the background", async () => {
 +        gestures.dispose();
-+        const onBackgroundTap = vi.fn();
 +        gestures = createZoomGestures({
 +            host,
 +            el: img,
@@ -6420,8 +6412,6 @@ index 0000000..e503d67
 +            enabled: () => true,
 +            isBusy: () => false,
 +            onDismissCommit,
-+            onBackgroundTap,
-+            isBackgroundTarget: (target) => target === stage,
 +            chrome: () => ({ scrim, bar }),
 +        });
 +        const fireStage = (type: string, x: number, y: number) =>
@@ -6435,19 +6425,24 @@ index 0000000..e503d67
 +                    bubbles: true,
 +                }),
 +            );
-+        // A drag on the background does not dismiss.
++        const button = bar.querySelector("button")!;
++        const opacity = () => Number(button.style.opacity || 1);
 +        fireStage("pointerdown", 10, 10);
 +        fireStage("pointermove", 60, 10);
 +        fireStage("pointerup", 60, 10);
-+        expect(onBackgroundTap).not.toHaveBeenCalled();
-+        // A stationary mouse tap does.
++        fireStage("pointerdown", 10, 10);
++        fireStage("pointercancel", 10, 10);
++        await sleep(350);
++        expect(opacity()).toBe(1);
 +        fireStage("pointerdown", 10, 10);
 +        fireStage("pointerup", 10, 10);
-+        expect(onBackgroundTap).not.toHaveBeenCalled();
-+        // A mouse tap on the image itself does not.
-+        fire("pointerdown", 1, 200, 400, "mouse");
-+        fire("pointerup", 1, 200, 400, "mouse");
-+        expect(onBackgroundTap).not.toHaveBeenCalled();
++        await until(() => opacity() === 0);
++        expect(bar.inert).toBe(true);
++        fireStage("pointerdown", 10, 10);
++        fireStage("pointerup", 10, 10);
++        await until(() => opacity() === 1);
++        expect(bar.inert).toBe(false);
++        expect(onDismissCommit).toHaveBeenCalledTimes(0);
 +    });
 +
 +    it("second finger during dismiss drag settles to rest, never stranded", async () => {
@@ -6477,10 +6472,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..537dd6f
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3183 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6588,9 +6583,6 @@ index 0000000..4fc981c
 +          }
 +        | null
 +        | undefined;
-+    // Stationary mouse tap on the background (arena recognizer)
-+    onBackgroundTap?: () => void;
-+    isBackgroundTarget?: (target: Element) => boolean;
 +    // Page/dismiss motion started or settled: freeze neighbor
 +    // identity and defer image source swaps while active
 +    onActivity?: (kind: "page" | "dismiss", active: boolean) => void;
@@ -9827,5 +9819,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 
