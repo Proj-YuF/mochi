@@ -1,4 +1,4 @@
-From d9c63415b5f37ca5a67f1094c7ff97dd1578ef24 Mon Sep 17 00:00:00 2001
+From a38fe28f5eb14144fedcb893b2a8d5c5a0d94230 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -11,7 +11,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_document.scss         |  72 ++++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
- client/src/assets/_md-button.scss        | 211 ++++++++++++++
+ client/src/assets/_md-button.scss        | 197 +++++++++++++
  client/src/assets/_md-card.scss          |  36 +++
  client/src/assets/_md-chip.scss          | 127 +++++++++
  client/src/assets/_md-dialog.scss        |  94 +++++++
@@ -25,7 +25,7 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
  client/src/components/DropdownMenu.vue   |   2 +
- 18 files changed, 2050 insertions(+), 38 deletions(-)
+ 18 files changed, 2036 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -324,10 +324,10 @@ index 0000000..cb5519e
 +}
 diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
 new file mode 100644
-index 0000000..4e9de91
+index 0000000..89a80ce
 --- /dev/null
 +++ b/client/src/assets/_md-button.scss
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,197 @@
 +// Material 3 buttons, ported from labs/gb in material-web
 +// (components/button/button.scss and _button-tokens.scss):
 +//   .btn-primary -> filled, .btn-primary-darker -> tonal,
@@ -424,9 +424,6 @@ index 0000000..4e9de91
 +    }
 +}
 +
-+// labs/gb buttons have no hover colours (hover feedback is the
-+// ripple), so hover is pinned to the resting colours to override the
-+// lightened hover backgrounds in _buttons.scss.
 +
 +.btn-primary,
 +.btn-primary-darker,
@@ -443,10 +440,6 @@ index 0000000..4e9de91
 +        @include md-btn-selected;
 +    }
 +
-+    &:not(:disabled):hover {
-+        background-color: var(--container-color);
-+        border-color: var(--outline-color);
-+    }
 +
 +    &:is(:active, .active):where(
 +            :not(:disabled, .disabled, [aria-disabled='true'])
@@ -502,13 +495,6 @@ index 0000000..4e9de91
 +    }
 +}
 +
-+.btn-quick-tags {
-+    // tonal; it also carries .btn-primary, so these colours override
-+    // the filled ones. QuickTagsButton.vue keeps the geometry.
-+    --container-color: var(--md-sys-color-secondary-container);
-+    --icon-color: var(--md-sys-color-on-secondary-container);
-+    --label-text-color: var(--md-sys-color-on-secondary-container);
-+}
 +
 +.btn-gray {
 +    // outlined
@@ -2491,5 +2477,5 @@ index 1224ed8..488ac47 100644
  
  .dropdown :deep(.dropdown-option) {
 -- 
-2.43.0
+2.47.3
 
