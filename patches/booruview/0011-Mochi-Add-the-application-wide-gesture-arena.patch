@@ -1,4 +1,4 @@
-From ba5b692b4abe77da9171a2e6906ec20a95369b3d Mon Sep 17 00:00:00 2001
+From 617a16a5f5c6c32062c6122f41e45fb96383b504 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -26,13 +26,13 @@ Assisted-By: Meta
  client/src/components/DropdownMenu.test.ts    |  10 +-
  .../src/components/search/SearchForm.test.ts  |   5 +
  client/src/composable.ts                      |  11 +-
- client/src/gesture-arena.test.ts              | 324 ++++++++
- client/src/gesture-arena.ts                   | 758 ++++++++++++++++++
+ client/src/gesture-arena.test.ts              | 358 ++++++++
+ client/src/gesture-arena.ts                   | 783 ++++++++++++++++++
  client/src/main.test.ts                       |   4 -
  client/src/main.ts                            |   2 -
  client/src/motion-flags.ts                    |  27 +
  client/src/ripple/ripple.ts                   | 130 +--
- 12 files changed, 1428 insertions(+), 79 deletions(-)
+ 12 files changed, 1487 insertions(+), 79 deletions(-)
  create mode 100644 client/src/animation-registry.test.ts
  create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
@@ -422,10 +422,10 @@ index 8060174..5f5e2f6 100644
  export function useIsVideo(post: RefOrGetter<Post>): ComputedRef<boolean> {
 diff --git a/client/src/gesture-arena.test.ts b/client/src/gesture-arena.test.ts
 new file mode 100644
-index 0000000..0fdeb7d
+index 0000000..aeb5dfe
 --- /dev/null
 +++ b/client/src/gesture-arena.test.ts
-@@ -0,0 +1,324 @@
+@@ -0,0 +1,358 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureRecognizer } from "./gesture-arena";
 +
@@ -488,6 +488,40 @@ index 0000000..0fdeb7d
 +}
 +
 +describe("gesture arena", () => {
++    it.each(["pointerup", "pointercancel"])(
++        "accepts a new mouse gesture after outside %s",
++        (type) => {
++            const root = document.createElement("div");
++            const item = document.createElement("div");
++            root.append(item);
++            document.body.append(root);
++            const host = createGestureHost();
++            host.attach(root);
++            const start = vi.fn();
++            const idle = vi.fn();
++            const arena = host.register([], {
++                surface: item,
++                captureOnBegin: true,
++                onGestureStart: start,
++                onIdle: idle,
++            });
++            try {
++                for (const target of [root, item]) {
++                    fire(target, "pointerdown", 1, 4, 5, "mouse");
++                    fire(document.body, type, 1, 6, 7, "mouse");
++                    expect(arena.pointerCount()).toBe(0);
++                }
++                fire(item, "pointerdown", 1, 8, 9, "mouse");
++                expect(start).toHaveBeenCalledTimes(2);
++                expect(idle).toHaveBeenCalledTimes(1);
++                expect(arena.pointerCount()).toBe(1);
++            } finally {
++                host.dispose();
++                root.remove();
++            }
++        },
++    );
++
 +    it("first recognizer past hysteresis wins, unbegun losers get no cancel", () => {
 +        const pan = recognizer("pan", {
 +            priority: 1,
@@ -752,10 +786,10 @@ index 0000000..0fdeb7d
 +});
 diff --git a/client/src/gesture-arena.ts b/client/src/gesture-arena.ts
 new file mode 100644
-index 0000000..67b6851
+index 0000000..4e440a3
 --- /dev/null
 +++ b/client/src/gesture-arena.ts
-@@ -0,0 +1,758 @@
+@@ -0,0 +1,783 @@
 +// Application-wide gesture arena host, ported from Astryx's
 +// GestureHost/GestureArena architecture: one host at the app
 +// root owns every pointer listener, capture, velocity tracking,
@@ -1234,11 +1268,22 @@ index 0000000..67b6851
 +        }
 +    }
 +
++    // Uncaptured presses can end outside the host. Cancel them
++    // without handing an outside release to tap recognizers.
++    function onOutsideEnd(e: PointerEvent) {
++        if (root && !e.composedPath().includes(root)) {
++            finishPointer(e, false);
++        }
++    }
++
 +    function onPointerUp(e: PointerEvent) {
++        finishPointer(e, e.type === "pointerup");
++    }
++
++    function finishPointer(e: PointerEvent, ended: boolean) {
 +        if (!pointers.has(e.pointerId)) {
 +            return;
 +        }
-+        const ended = e.type === "pointerup";
 +        if (pointers.size === 1) {
 +            addSample(e.clientX, e.clientY, e.timeStamp);
 +        }
@@ -1405,6 +1450,9 @@ index 0000000..67b6851
 +                return;
 +            }
 +            root = el;
++            const doc = el.ownerDocument;
++            doc.addEventListener("pointerup", onOutsideEnd, true);
++            doc.addEventListener("pointercancel", onOutsideEnd, true);
 +            el.addEventListener("pointerdown", onPointerDown);
 +            el.addEventListener("pointermove", onPointerMove);
 +            el.addEventListener("pointerup", onPointerUp);
@@ -1489,6 +1537,17 @@ index 0000000..67b6851
 +            cancelBegun();
 +            disposed = true;
 +            if (root) {
++                const doc = root.ownerDocument;
++                doc.removeEventListener(
++                    "pointerup",
++                    onOutsideEnd,
++                    true,
++                );
++                doc.removeEventListener(
++                    "pointercancel",
++                    onOutsideEnd,
++                    true,
++                );
 +                root.removeEventListener("pointerdown", onPointerDown);
 +                root.removeEventListener("pointermove", onPointerMove);
 +                root.removeEventListener("pointerup", onPointerUp);
@@ -1748,5 +1807,5 @@ index 19985ce..d92fc2e 100644
      });
  }
 -- 
-2.43.0
+2.47.3
 
