@@ -1,4 +1,4 @@
-From d9c63415b5f37ca5a67f1094c7ff97dd1578ef24 Mon Sep 17 00:00:00 2001
+From 9e9ebce5940dd7d747dd1b5ff073c9d6af3ae3d5 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -11,21 +11,21 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_document.scss         |  72 ++++-
  client/src/assets/_form.scss             |   8 +-
  client/src/assets/_md-app-bar.scss       |  28 ++
- client/src/assets/_md-button.scss        | 211 ++++++++++++++
+ client/src/assets/_md-button.scss        | 159 +++++++++++
  client/src/assets/_md-card.scss          |  36 +++
- client/src/assets/_md-chip.scss          | 127 +++++++++
+ client/src/assets/_md-chip.scss          | 101 +++++++
  client/src/assets/_md-dialog.scss        |  94 +++++++
  client/src/assets/_md-form.scss          | 344 +++++++++++++++++++++++
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
  client/src/assets/_md-menu.scss          | 134 +++++++++
  client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
- client/src/assets/_md-tabs.scss          | 147 ++++++++++
+ client/src/assets/_md-tabs.scss          | 166 +++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
  client/src/components/DropdownMenu.vue   |   2 +
- 18 files changed, 2050 insertions(+), 38 deletions(-)
+ 18 files changed, 1991 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -324,13 +324,13 @@ index 0000000..cb5519e
 +}
 diff --git a/client/src/assets/_md-button.scss b/client/src/assets/_md-button.scss
 new file mode 100644
-index 0000000..4e9de91
+index 0000000..447caab
 --- /dev/null
 +++ b/client/src/assets/_md-button.scss
-@@ -0,0 +1,211 @@
+@@ -0,0 +1,159 @@
 +// Material 3 buttons, ported from labs/gb in material-web
 +// (components/button/button.scss and _button-tokens.scss):
-+//   .btn-primary -> filled, .btn-primary-darker -> tonal,
++//   .btn-primary -> filled,
 +//   .btn-gray -> outlined, .btn-danger -> filled with error colours,
 +//   .btn-quick-tags -> tonal (overrides the filled colours).
 +// The shared classes use the xs size. System token references have
@@ -357,15 +357,6 @@ index 0000000..4e9de91
 +    --outline-width: 0;
 +    --state-layer-color: transparent;
 +    --trailing-space: 0;
-+}
-+
-+@mixin md-btn-unselected {
-+    --md-icon-fill: 0;
-+}
-+
-+@mixin md-btn-selected {
-+    --container-shape: var(--md-sys-shape-corner-md);
-+    --md-icon-fill: 1;
 +}
 +
 +@mixin md-btn-xs {
@@ -429,19 +420,10 @@ index 0000000..4e9de91
 +// lightened hover backgrounds in _buttons.scss.
 +
 +.btn-primary,
-+.btn-primary-darker,
 +.btn-gray,
 +.btn-danger {
 +    @include md-btn-root;
 +    @include md-btn-base;
-+
-+    &:where(.btn-unselected, [aria-pressed='false']) {
-+        @include md-btn-unselected;
-+    }
-+
-+    &:is(.btn-selected, [aria-pressed='true']) {
-+        @include md-btn-selected;
-+    }
 +
 +    &:not(:disabled):hover {
 +        background-color: var(--container-color);
@@ -458,7 +440,7 @@ index 0000000..4e9de91
 +        @include md-btn-disabled;
 +        filter: none;
 +
-+        &:where(.btn-gray:not(.btn-selected, [aria-pressed='true'])) {
++        &:where(.btn-gray) {
 +            // outlined-disabled
 +            --container-color: transparent;
 +        }
@@ -472,35 +454,8 @@ index 0000000..4e9de91
 +    --label-text-color: var(--md-sys-color-on-primary);
 +    @include md-btn-xs;
 +
-+    &:where(.btn-unselected, [aria-pressed='false']) {
-+        // filled-unselected
-+        --container-color: var(--md-sys-color-surface-container);
-+        --icon-color: var(--md-sys-color-on-surface-variant);
-+        --label-text-color: var(--md-sys-color-on-surface-variant);
-+    }
-+
-+    &:where(.btn-selected, [aria-pressed='true']) {
-+        // filled-selected
-+        --container-color: var(--md-sys-color-primary);
-+        --icon-color: var(--md-sys-color-on-primary);
-+        --label-text-color: var(--md-sys-color-on-primary);
-+    }
 +}
 +
-+.btn-primary-darker {
-+    // tonal
-+    --container-color: var(--md-sys-color-secondary-container);
-+    --icon-color: var(--md-sys-color-on-secondary-container);
-+    --label-text-color: var(--md-sys-color-on-secondary-container);
-+    @include md-btn-xs;
-+
-+    &:where(.btn-selected, [aria-pressed='true']) {
-+        // tonal-selected
-+        --container-color: var(--md-sys-color-secondary);
-+        --icon-color: var(--md-sys-color-on-secondary);
-+        --label-text-color: var(--md-sys-color-on-secondary);
-+    }
-+}
 +
 +.btn-quick-tags {
 +    // tonal; it also carries .btn-primary, so these colours override
@@ -517,13 +472,6 @@ index 0000000..4e9de91
 +    --outline-color: var(--md-sys-color-outline-variant);
 +    @include md-btn-xs;
 +
-+    &:where(.btn-selected, [aria-pressed='true']) {
-+        // outlined-selected
-+        --container-color: var(--md-sys-color-inverse-surface);
-+        --icon-color: var(--md-sys-color-inverse-on-surface);
-+        --label-text-color: var(--md-sys-color-inverse-on-surface);
-+        --outline-color: transparent;
-+    }
 +}
 +
 +.btn-danger {
@@ -583,10 +531,10 @@ index 0000000..67f5b02
 +}
 diff --git a/client/src/assets/_md-chip.scss b/client/src/assets/_md-chip.scss
 new file mode 100644
-index 0000000..2ae98be
+index 0000000..08cb6a2
 --- /dev/null
 +++ b/client/src/assets/_md-chip.scss
-@@ -0,0 +1,127 @@
+@@ -0,0 +1,101 @@
 +// Material 3 chips, ported from labs/gb in material-web
 +// (components/chip/chip.scss and _chip-tokens.scss): the tag
 +// chips (tag-chip/Chip.vue) are filter chips — the checkmark
@@ -608,9 +556,6 @@ index 0000000..2ae98be
 +// Token mixins, from _chip-tokens.scss.
 +
 +@mixin md-chip-root {
-+    --avatar-opacity: unset;
-+    --avatar-shape: var(--md-sys-shape-corner-full);
-+    --avatar-size: 24px;
 +    --container-color: transparent;
 +    --container-elevation: var(--md-sys-elevation-shadow-0);
 +    --gap-horizontal: var(--md-sys-space-100);
@@ -628,8 +573,6 @@ index 0000000..2ae98be
 +    --padding-top: var(--md-sys-space-75);
 +    --padding-trailing: var(--md-sys-space-200);
 +    --shape: var(--md-sys-shape-corner-sm);
-+    --trailing-icon-color: var(--md-sys-color-on-surface-variant);
-+    --trailing-icon-size: 18px;
 +}
 +
 +@mixin md-chip-pressed {
@@ -642,7 +585,6 @@ index 0000000..2ae98be
 +    --leading-icon-color: var(--md-sys-color-on-secondary-container);
 +    --outline-width: 0px;
 +    --shape: var(--md-sys-shape-corner-full);
-+    --trailing-icon-color: var(--md-sys-color-on-secondary-container);
 +}
 +
 +// Semantic tag types: the type's custom-color roles
@@ -658,36 +600,16 @@ index 0000000..2ae98be
 +        var(--mochi-sys-color-#{$type}) 20%,
 +        var(--md-sys-color-outline-variant) 80%
 +    );
-+    --trailing-icon-color: var(--mochi-sys-color-#{$type});
 +}
 +
 +@mixin md-chip-semantic-selected($type) {
 +    --container-color: var(--mochi-sys-color-#{$type}-container);
 +    --label-text-color: var(--mochi-sys-color-on-#{$type}-container);
 +    --leading-icon-color: var(--mochi-sys-color-on-#{$type}-container);
-+    --trailing-icon-color: var(--mochi-sys-color-on-#{$type}-container);
 +}
 +
 +@mixin md-chip-with-leading-icon {
 +    --padding-leading: var(--md-sys-space-100);
-+}
-+
-+@mixin md-chip-disabled {
-+    --avatar-opacity: 0.38;
-+    --label-text-color: hsl(
-+        from var(--md-sys-color-on-surface) h s l / 0.38
-+    );
-+    --leading-icon-color: hsl(
-+        from var(--md-sys-color-on-surface) h s l / 0.38
-+    );
-+    --outline-color: hsl(from var(--md-sys-color-on-surface) h s l / 0.1);
-+    --trailing-icon-color: hsl(
-+        from var(--md-sys-color-on-surface) h s l / 0.38
-+    );
-+}
-+
-+@mixin md-chip-disabled-selected {
-+    --container-color: hsl(from var(--md-sys-color-on-surface) h s l / 0.12);
 +}
 +
 +// Base styles, from chip.scss.
@@ -1746,10 +1668,10 @@ index 0000000..5195468
 +}
 diff --git a/client/src/assets/_md-tabs.scss b/client/src/assets/_md-tabs.scss
 new file mode 100644
-index 0000000..97ba9ba
+index 0000000..8f40302
 --- /dev/null
 +++ b/client/src/assets/_md-tabs.scss
-@@ -0,0 +1,147 @@
+@@ -0,0 +1,166 @@
 +// Material 3 tabs, ported from labs/gb in material-web
 +// (components/tabs/tabs.scss and _tabs-tokens.scss): SidebarMain ->
 +// primary, SidebarFooter and QuickTagsButton -> secondary,
@@ -1896,6 +1818,25 @@ index 0000000..97ba9ba
 +    &::after {
 +        inset-inline: 0;
 +    }
++}
++
++@mixin md-tab-common-states {
++    @include md-tab-base;
++
++    &:hover:not(.active) { @include md-tabs-hover; }
++    &:focus-visible:not(.active) { @include md-tabs-focus; }
++    &:active:not(.active) { @include md-tabs-pressed; }
++}
++
++@mixin md-tab-secondary-active {
++    @include md-tabs-secondary-selected;
++    @include md-tab-indicator;
++    @include md-tab-indicator-secondary;
++    --active-indicator-color: var(--md-sys-color-primary);
++    --icon-color: var(--md-sys-color-on-surface);
++    --label-text-color: var(--md-sys-color-on-surface);
++    background-color: transparent;
++    color: var(--label-text-color);
 +}
 diff --git a/client/src/assets/_md-theme.scss b/client/src/assets/_md-theme.scss
 new file mode 100644
@@ -2491,5 +2432,5 @@ index 1224ed8..488ac47 100644
  
  .dropdown :deep(.dropdown-option) {
 -- 
-2.43.0
+2.47.3
 
