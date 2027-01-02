@@ -1,4 +1,4 @@
-From 29af2844dba1bd90928aa4267f382eba9701442c Mon Sep 17 00:00:00 2001
+From cdbe4b9e42b9e32a8b074ef657ac76a3206ab819 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:56 -0500
 Subject: [PATCH] [M3] Style tag chips and their action menus
@@ -11,19 +11,21 @@ Assisted-By: OpenAI, Meta, Xiaomi
  client/src/back-dismiss.test.ts               | 194 +++++++++
  client/src/back-dismiss.ts                    | 284 +++++++++++++
  client/src/components/DropdownMenu.test.ts    |  27 ++
- client/src/components/DropdownMenu.vue        | 196 +++++++--
+ client/src/components/DropdownMenu.vue        | 207 ++++++++--
  .../src/components/sidebar/main/SearchTab.vue |   2 +-
  client/src/components/tag-chip/Chip.test.ts   | 104 +++++
- client/src/components/tag-chip/Chip.vue       | 220 +++++++----
+ client/src/components/tag-chip/Chip.vue       | 220 ++++++----
  client/src/components/tag-chip/ChipMenu.vue   |   6 +
  .../tag-chip/ChipMenuOptions.test.ts          | 142 +++++++
- .../components/tag-chip/ChipMenuOptions.vue   | 373 +++++++++++++-----
+ .../components/tag-chip/ChipMenuOptions.vue   | 381 +++++++++++++-----
+ .../components/tag-chip/HideKeyboard.test.ts  | 102 +++++
  client/src/types.ts                           |   4 +
- 11 files changed, 1335 insertions(+), 217 deletions(-)
+ 12 files changed, 1454 insertions(+), 219 deletions(-)
  create mode 100644 client/src/back-dismiss.test.ts
  create mode 100644 client/src/back-dismiss.ts
  create mode 100644 client/src/components/tag-chip/Chip.test.ts
  create mode 100644 client/src/components/tag-chip/ChipMenuOptions.test.ts
+ create mode 100644 client/src/components/tag-chip/HideKeyboard.test.ts
 
 diff --git a/client/src/back-dismiss.test.ts b/client/src/back-dismiss.test.ts
 new file mode 100644
@@ -554,7 +556,7 @@ index 9d932ba..ac85958 100644
              await opened();
  
 diff --git a/client/src/components/DropdownMenu.vue b/client/src/components/DropdownMenu.vue
-index 488ac47..d6d34d4 100644
+index 488ac47..5cfa27d 100644
 --- a/client/src/components/DropdownMenu.vue
 +++ b/client/src/components/DropdownMenu.vue
 @@ -1,13 +1,33 @@
@@ -593,7 +595,7 @@ index 488ac47..d6d34d4 100644
  useDismiss(
      () => [container, props.el],
      () => {
-@@ -15,6 +35,81 @@ useDismiss(
+@@ -15,6 +35,92 @@ useDismiss(
      },
  );
  
@@ -602,7 +604,18 @@ index 488ac47..d6d34d4 100644
 +        ...(container.value?.querySelectorAll<HTMLElement>(
 +            '[role="menuitem"]:not([disabled]):not([aria-disabled="true"])',
 +        ) ?? []),
-+    ];
++    ].filter((item) => {
++        for (
++            let el: HTMLElement | null = item;
++            el;
++            el = el.parentElement
++        ) {
++            const style = getComputedStyle(el);
++            if (el.hidden || style.display === "none" ||
++                style.visibility === "hidden" || el.inert) return false;
++        }
++        return true;
++    });
 +}
 +
 +watch(
@@ -675,7 +688,7 @@ index 488ac47..d6d34d4 100644
  const menuPosition = computed(() => {
      const el = toValue(props.el);
  
-@@ -53,8 +148,18 @@ const menuPosition = computed(() => {
+@@ -53,8 +159,18 @@ const menuPosition = computed(() => {
  </script>
  
  <template>
@@ -696,7 +709,7 @@ index 488ac47..d6d34d4 100644
              <slot>
                  <!-- The .dropdown-option class is available for slotted content -->
              </slot>
-@@ -63,45 +168,88 @@ const menuPosition = computed(() => {
+@@ -63,45 +179,88 @@ const menuPosition = computed(() => {
  </template>
  
  <style lang="scss" scoped>
@@ -1403,12 +1416,13 @@ index 0000000..13890fe
 +    });
 +});
 diff --git a/client/src/components/tag-chip/ChipMenuOptions.vue b/client/src/components/tag-chip/ChipMenuOptions.vue
-index e863c18..3bfe51c 100644
+index e863c18..583e11c 100644
 --- a/client/src/components/tag-chip/ChipMenuOptions.vue
 +++ b/client/src/components/tag-chip/ChipMenuOptions.vue
-@@ -1,16 +1,9 @@
+@@ -1,18 +1,12 @@
  <script setup lang="ts">
- import { computed, ref } from "vue";
+-import { computed, ref } from "vue";
++import { computed, nextTick, ref } from "vue";
  import { useRouter } from "vue-router";
 +import { isPolicyManaged } from "@/content-policy";
  import store from "@/store";
@@ -1423,8 +1437,11 @@ index e863c18..3bfe51c 100644
 -import IconXLg from "~icons/bi/x-lg";
  
  const showBlacklistConfirm = ref(false);
++const confirmButton = ref<HTMLButtonElement | null>(null);
  const {
-@@ -40,11 +33,67 @@ const blacklistIndex = computed(() =>
+     onClick,
+     tag,
+@@ -40,11 +34,67 @@ const blacklistIndex = computed(() =>
      blacklist.value.findIndex((t) => tag.name === t.name),
  );
  const isBlacklisted = computed(() => blacklistIndex.value !== -1);
@@ -1492,10 +1509,17 @@ index e863c18..3bfe51c 100644
  const openInNewTabUrl = computed(() => {
      const router = useRouter();
      const url = router.resolve({
-@@ -63,10 +112,63 @@ function onBlacklist() {
-     showBlacklistConfirm.value = true;
+@@ -59,14 +109,69 @@ function onAdd() {
+     onClick();
  }
  
+-function onBlacklist() {
++async function onBlacklist() {
+     showBlacklistConfirm.value = true;
++    await nextTick();
++    confirmButton.value?.focus();
++}
++
 +function querySnapshot() {
 +    return {
 +        included: store.query.isIncluded(tag.name),
@@ -1519,8 +1543,8 @@ index e863c18..3bfe51c 100644
 +    } else {
 +        store.query.removeTag(tag);
 +    }
-+}
-+
+ }
+ 
  function onConfirmBlacklist() {
 -    store.addToBlacklist([tag]);
 +    if (policyManaged.value) return;
@@ -1557,7 +1581,7 @@ index e863c18..3bfe51c 100644
  }
  
  function onExclude() {
-@@ -95,101 +197,166 @@ function onUnfavorite() {
+@@ -95,101 +200,167 @@ function onUnfavorite() {
  }
  
  function onWhitelist() {
@@ -1788,6 +1812,7 @@ index e863c18..3bfe51c 100644
 +            class="dropdown-option btn-primary"
 +            role="menuitem"
 +            tabindex="-1"
++            ref="confirmButton"
 +            v-if="!policyManaged && !isBlacklisted && showBlacklistConfirm"
 +            @click="onConfirmBlacklist"
 +        >
@@ -1812,7 +1837,7 @@ index e863c18..3bfe51c 100644
  </template>
  
  <style lang="scss" scoped>
-@@ -197,17 +364,7 @@ function onWhitelist() {
+@@ -197,17 +368,7 @@ function onWhitelist() {
  
  /* Styles are defined in client/src/components/DropdownMenu.vue */
  
@@ -1831,6 +1856,114 @@ index e863c18..3bfe51c 100644
 +    border-radius: var(--md-sys-shape-corner-xs);
  }
  </style>
+diff --git a/client/src/components/tag-chip/HideKeyboard.test.ts b/client/src/components/tag-chip/HideKeyboard.test.ts
+new file mode 100644
+index 0000000..642daf9
+--- /dev/null
++++ b/client/src/components/tag-chip/HideKeyboard.test.ts
+@@ -0,0 +1,102 @@
++import { mount } from "@vue/test-utils";
++import { afterEach, beforeEach, describe, expect, it, vi }
++    from "vitest";
++import { defineComponent, h, nextTick, ref } from "vue";
++import DropdownMenu from "@/components/DropdownMenu.vue";
++import ChipMenuOptions from "@/components/tag-chip/ChipMenuOptions.vue";
++import { createGestureHost, gestureHostKey } from "@/gesture-arena";
++import store from "@/store";
++import { makeTag, resetStore } from "@/test-helpers";
++
++vi.mock("vue-router", async (importOriginal) => ({
++    ...(await importOriginal<typeof import("vue-router")>()),
++    useRouter: () => ({ resolve: () => ({ path: "/search/1/dog" }) }),
++}));
++
++const tag = makeTag("dog");
++let wrapper: ReturnType<typeof mount>;
++let trigger: HTMLButtonElement;
++let host: ReturnType<typeof createGestureHost>;
++
++beforeEach(async () => {
++    resetStore();
++    trigger = document.createElement("button");
++    document.body.appendChild(trigger);
++    host = createGestureHost();
++    host.attach(document.body);
++    const App = defineComponent({
++        setup() {
++            const show = ref(true);
++            return () => h(DropdownMenu, {
++                el: () => trigger,
++                show: show.value,
++                menuLabel: "Tag actions",
++                "onUpdate:show": (value: boolean) => {
++                    show.value = value;
++                },
++            }, {
++                default: () => h(ChipMenuOptions, {
++                    tag,
++                    onClick: () => { show.value = false; },
++                }),
++            });
++        },
++    });
++    wrapper = mount(App, {
++        attachTo: document.body,
++        global: { provide: { [gestureHostKey as symbol]: host } },
++    });
++    await nextTick();
++});
++
++afterEach(() => {
++    wrapper.unmount();
++    host.dispose();
++    trigger.remove();
++    vi.restoreAllMocks();
++});
++
++const label = () => document.activeElement?.textContent;
++
++function key(key: string) {
++    document.activeElement!.dispatchEvent(
++        new KeyboardEvent("keydown", { key, bubbles: true }),
++    );
++}
++
++async function beginConfirmation() {
++    key("End");
++    expect(label()).toContain("Hide tag");
++    // jsdom does not implement Enter's native button activation
++    (document.activeElement as HTMLButtonElement).click();
++    await nextTick();
++    expect(label()).toContain("Confirm hide tag");
++}
++
++describe("hide tag keyboard confirmation", () => {
++    it("skips the hidden action and cancels with Escape", async () => {
++        await beginConfirmation();
++        key("ArrowUp");
++        expect(label()).toContain("Favorite");
++        key("ArrowDown");
++        expect(label()).toContain("Confirm hide tag");
++        key("Escape");
++        await nextTick();
++        expect(document.querySelectorAll('[role="menu"]'))
++            .toHaveLength(0);
++        expect(document.activeElement).toBe(trigger);
++        expect(store.blacklist().value.length).toBe(0);
++    });
++
++    it("confirms and returns focus to the trigger", async () => {
++        await beginConfirmation();
++        (document.activeElement as HTMLButtonElement).click();
++        await nextTick();
++        expect(document.querySelectorAll('[role="menu"]'))
++            .toHaveLength(0);
++        expect(document.activeElement).toBe(trigger);
++        const tags = store.blacklist().value;
++        expect(tags).toHaveLength(1);
++        expect(tags[0].name).toBe("dog");
++    });
++});
 diff --git a/client/src/types.ts b/client/src/types.ts
 index db7b49e..98ab85b 100644
 --- a/client/src/types.ts
@@ -1847,5 +1980,5 @@ index db7b49e..98ab85b 100644
  
  export type RefOrGetter<T> = Exclude<MaybeRefOrGetter<T>, T>;
 -- 
-2.43.0
+2.47.3
 
