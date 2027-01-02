@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 65b82c8c5da81f480f51de7337258726e8e24f8c Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -31,8 +31,8 @@ Assisted-By: Meta
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    4 +-
  .../fullscreen-view/ContentTab.test.ts        |  180 +-
- .../components/fullscreen-view/ContentTab.vue |  769 +++-
- .../fullscreen-view/FullscreenView.test.ts    |  185 +-
+ .../components/fullscreen-view/ContentTab.vue |  781 +++-
+ .../fullscreen-view/FullscreenView.test.ts    |  283 +-
  .../fullscreen-view/FullscreenView.vue        |  834 ++++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
  .../components/fullscreen-view/InfoTab.vue    |  153 +-
@@ -44,14 +44,14 @@ Assisted-By: Meta
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
  .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3201 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 30 files changed, 8541 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -769,7 +769,7 @@ index d98a10a..6926e05 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..d2dbc18 100644
+index abd188a..d455e11 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,64 @@
@@ -851,7 +851,7 @@ index abd188a..d2dbc18 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,117 +70,509 @@ const media = computed(() => [
+@@ -30,117 +70,521 @@ const media = computed(() => [
      },
  ]);
  
@@ -1097,7 +1097,7 @@ index abd188a..d2dbc18 100644
 +// rubber-banding, drag-to-dismiss at fitted size, and the
 +// 3-slide pager. Paging and dismiss run on the video wrapper
 +// too, and with pan/zoom disabled; only zoom is gated by the
-+// setting. No tap-left/right navigation.
++// setting.
 +let zoomGestures: ZoomGestures | null = null;
 +let mounted = true;
 +watch(
@@ -1124,6 +1124,18 @@ index abd188a..d2dbc18 100644
 +                contentTab.value ??
 +                null,
 +            enabled: () => store.settings.enablePanZoom,
++            onImageMouseTap: (x) => {
++                if (!store.settings.enableClickImageToChange) {
++                    return false;
++                }
++                const rect = imgRef.value?.img?.getBoundingClientRect();
++                if (!rect || rect.width <= 0) return false;
++                const left = x < rect.left + rect.width / 2;
++                const next =
++                    left === store.settings.swapLeftRightPostNavButtons;
++                void navigate?.(next ? 1 : -1);
++                return true;
++            },
 +            isBusy: () =>
 +                contentTab.value
 +                    ?.closest(".fullscreen-viewer")
@@ -1449,7 +1461,7 @@ index abd188a..d2dbc18 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +581,132 @@ onUnmounted(() => {
+@@ -149,33 +593,132 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1600,7 +1612,7 @@ index abd188a..d2dbc18 100644
  }
  </style>
 diff --git a/client/src/components/fullscreen-view/FullscreenView.test.ts b/client/src/components/fullscreen-view/FullscreenView.test.ts
-index 67b84cb..5d33aba 100644
+index 67b84cb..8248ea4 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.test.ts
 +++ b/client/src/components/fullscreen-view/FullscreenView.test.ts
 @@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -1625,7 +1637,7 @@ index 67b84cb..5d33aba 100644
              },
              stubs: {
                  TagList: {
-@@ -72,10 +75,22 @@ function mountView(postIndex: number, pushExtraRoute = true) {
+@@ -72,10 +75,28 @@ function mountView(postIndex: number, pushExtraRoute = true) {
              },
          },
      });
@@ -1634,21 +1646,49 @@ index 67b84cb..5d33aba 100644
      return w;
  }
  
-+function pointer(el: Element, type: string, clientX: number, clientY: number) {
++function pointer(
++    el: Element,
++    type: string,
++    clientX: number,
++    clientY: number,
++    pointerType = "mouse",
++) {
 +    const e = new MouseEvent(type, {
 +        bubbles: true,
 +        clientX,
 +        clientY,
 +        button: 0,
 +    });
-+    Object.assign(e, { pointerType: "mouse", pointerId: 1 });
++    Object.assign(e, { pointerType, pointerId: 1 });
 +    el.dispatchEvent(e);
 +}
 +
  function pressKey(key: string) {
      document.dispatchEvent(
          new KeyboardEvent("keydown", { key, bubbles: true }),
-@@ -116,18 +131,89 @@ describe("FullscreenView", () => {
+@@ -84,6 +105,13 @@ function pressKey(key: string) {
+ 
+ let wrapper: ReturnType<typeof mount> | null = null;
+ 
++describe("click paging defaults", () => {
++    it("enables normal left and right navigation by default", () => {
++        expect(store.settings.enableClickImageToChange).toBe(true);
++        expect(store.settings.swapLeftRightPostNavButtons).toBe(false);
++    });
++});
++
+ describe("FullscreenView", () => {
+     beforeEach(() => {
+         store.account = null;
+@@ -91,6 +119,7 @@ describe("FullscreenView", () => {
+         store.settings.blacklist = [];
+         store.settings.enablePanZoom = false;
+         store.settings.enableClickImageToChange = true;
++        store.settings.swapLeftRightPostNavButtons = false;
+         store.settings.autoplayVideo = true;
+         store.settings.muteVideo = true;
+         store.settings.highResImages = false;
+@@ -116,18 +145,89 @@ describe("FullscreenView", () => {
          vi.useRealTimers();
      });
  
@@ -1666,18 +1706,18 @@ index 67b84cb..5d33aba 100644
 -        expect(infoBtn.classes()).not.toContain("active");
 +        expect(infoBtn.attributes("aria-pressed")).toBe("false");
 +        expect(wrapper.find(".info-overlay").exists()).toBe(false);
-+
-+        await infoBtn.trigger("click");
+ 
+         await infoBtn.trigger("click");
+-        expect(infoBtn.classes()).toContain("active");
+-        expect(contentBtn.classes()).not.toContain("active");
 +        expect(infoBtn.attributes("aria-pressed")).toBe("true");
 +        expect(wrapper.find(".info-overlay").exists()).toBe(true);
 +        // Overlay lives in the chrome layer so it fades with it
 +        expect(wrapper.find(".viewer-chrome .info-overlay").exists()).toBe(
 +            true,
 +        );
- 
-         await infoBtn.trigger("click");
--        expect(infoBtn.classes()).toContain("active");
--        expect(contentBtn.classes()).not.toContain("active");
++
++        await infoBtn.trigger("click");
 +        expect(infoBtn.attributes("aria-pressed")).toBe("false");
 +        expect(wrapper.find(".info-overlay").exists()).toBe(false);
 +    });
@@ -1744,7 +1784,7 @@ index 67b84cb..5d33aba 100644
      });
  
      it("escape closes the viewer by resetting fullscreenPostIndex", async () => {
-@@ -226,8 +312,8 @@ describe("FullscreenView", () => {
+@@ -226,8 +326,8 @@ describe("FullscreenView", () => {
          vi.spyOn(store, "maxPage").mockReturnValue(1);
          const wrapper = mountView(2);
  
@@ -1755,7 +1795,7 @@ index 67b84cb..5d33aba 100644
  
          const before = store.fullscreenPostIndex;
          pressKey("ArrowRight");
-@@ -266,7 +352,11 @@ describe("FullscreenView", () => {
+@@ -266,7 +366,11 @@ describe("FullscreenView", () => {
          store.fullscreenPostIndex = 0;
          const addFav = vi
              .spyOn(store, "addFavoritePosts")
@@ -1768,7 +1808,7 @@ index 67b84cb..5d33aba 100644
          const wrapper = mountView(0);
  
          await wrapper.find('button[title="favorite"]').trigger("click");
-@@ -340,10 +430,12 @@ describe("FullscreenView", () => {
+@@ -340,10 +444,12 @@ describe("FullscreenView", () => {
      it("previous-image button is disabled when there is no previous post", async () => {
          await setupPosts(3);
          const wrapper = mountView(0);
@@ -1785,11 +1825,95 @@ index 67b84cb..5d33aba 100644
      });
  
      it("adds and then removes the fav-animation class around the favorite toggle", async () => {
-@@ -365,15 +457,16 @@ describe("FullscreenView", () => {
+@@ -365,15 +471,100 @@ describe("FullscreenView", () => {
          expect(favBtn.classes()).not.toContain("fav-animation");
      });
  
 -    it("stationary click on the tab area closes the viewer", async () => {
++    it.each([
++        [false, 25, 0],
++        [false, 175, 2],
++        [true, 25, 2],
++        [true, 175, 0],
++    ])("pages with swap %s at %i", async (swap, x, expected) => {
++        await setupPosts(3);
++        localStorage.setItem("enableClickImageToChange", "true");
++        localStorage.setItem(
++            "swapLeftRightPostNavButtons",
++            JSON.stringify(swap),
++        );
++        store.loadSettingsFromLocalStorage();
++        localStorage.removeItem("enableClickImageToChange");
++        localStorage.removeItem("swapLeftRightPostNavButtons");
++        const view = mountView(1);
++        await nextTick();
++        const image = view.find(
++            ".pager-slide-current img.fullscreen-content",
++        ).element;
++        vi.spyOn(image, "getBoundingClientRect").mockReturnValue({
++            left: 0,
++            right: 200,
++            top: 0,
++            bottom: 200,
++            width: 200,
++            height: 200,
++            x: 0,
++            y: 0,
++            toJSON: () => ({}),
++        });
++        pointer(image, "pointerdown", x, 100);
++        pointer(image, "pointerup", x, 100);
++        await nextTick();
++        expect(store.fullscreenPostIndex).toBe(expected);
++    });
++
++    it.each(["disabled", "touch", "drag", "entering", "background"])(
++        "does not page for %s",
++        async (kind) => {
++            await setupPosts(3);
++            const view = mountView(1);
++            await nextTick();
++            const image = view.find(
++                ".pager-slide-current img.fullscreen-content",
++            ).element;
++            vi.spyOn(image, "getBoundingClientRect").mockReturnValue({
++                left: 0,
++                right: 200,
++                top: 0,
++                bottom: 200,
++                width: 200,
++                height: 200,
++                x: 0,
++                y: 0,
++                toJSON: () => ({}),
++            });
++            if (kind === "disabled") {
++                store.settings.enableClickImageToChange = false;
++            }
++            if (kind === "entering") {
++                view.element.classList.add("viewer-enter-active");
++            }
++            const target =
++                kind === "background"
++                    ? view.find(".tab").element
++                    : image;
++            const type = kind === "touch" ? "touch" : "mouse";
++            pointer(target, "pointerdown", 175, 100, type);
++            if (kind === "drag") {
++                pointer(target, "pointermove", 175, 130, type);
++            }
++            pointer(
++                target,
++                "pointerup",
++                175,
++                kind === "drag" ? 130 : 100,
++                type,
++            );
++            await nextTick();
++            expect(store.fullscreenPostIndex).toBe(1);
++        },
++    );
++
 +    it("stationary tap toggles chrome, does not close the viewer", async () => {
          await setupPosts(3);
          const wrapper = mountView(0);
@@ -1806,7 +1930,7 @@ index 67b84cb..5d33aba 100644
      });
  
      it("click with cursor movement beyond the threshold does not close the viewer", async () => {
-@@ -382,8 +475,8 @@ describe("FullscreenView", () => {
+@@ -382,8 +573,8 @@ describe("FullscreenView", () => {
          expect(store.fullscreenPostIndex).toBe(0);
  
          const tab = wrapper.find(".tab");
@@ -1817,7 +1941,7 @@ index 67b84cb..5d33aba 100644
          expect(store.fullscreenPostIndex).toBe(0);
      });
  
-@@ -399,4 +492,58 @@ describe("FullscreenView", () => {
+@@ -399,4 +590,58 @@ describe("FullscreenView", () => {
          pressKey("Escape");
          expect(store.chipMenu).toBeNull();
      });
@@ -6477,10 +6601,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..cc5f79a
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3201 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6590,6 +6714,7 @@ index 0000000..4fc981c
 +        | undefined;
 +    // Stationary mouse tap on the background (arena recognizer)
 +    onBackgroundTap?: () => void;
++    onImageMouseTap?: (clientX: number) => boolean;
 +    isBackgroundTarget?: (target: Element) => boolean;
 +    // Page/dismiss motion started or settled: freeze neighbor
 +    // identity and defer image source swaps while active
@@ -8414,6 +8539,7 @@ index 0000000..4fc981c
 +
 +    let arena: GestureRegistration | null = null;
 +    let tapHandled = false;
++    let imageMouseDown = false;
 +
 +    function syncPointers(ae: ArenaEvent) {
 +        pointers.clear();
@@ -8836,6 +8962,14 @@ index 0000000..4fc981c
 +                            if (!dismissCommitting) {
 +                                scheduleTapToggle();
 +                            }
++                        } else if (
++                            imageMouseDown &&
++                            !suppressTapAfterEntryGrab &&
++                            !opts.isBusy() &&
++                            !opts.isEntering?.() &&
++                            opts.onImageMouseTap?.(e.clientX)
++                        ) {
++                            lastTapUp = null;
 +                        } else {
 +                            onTapUpBody(e, now);
 +                        }
@@ -8878,6 +9012,11 @@ index 0000000..4fc981c
 +                onGestureStart: (ae) => {
 +                    const e = ae.event;
 +                    tapHandled = false;
++                    imageMouseDown =
++                        e.pointerType === "mouse" &&
++                        e.button === 0 &&
++                        e.target === el &&
++                        el instanceof HTMLImageElement;
 +                    enterCaught = false;
 +                    suppressTapAfterEntryGrab = !!opts.isEntering?.();
 +                    geom = measure();
@@ -9827,5 +9966,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 
