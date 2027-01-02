@@ -1,4 +1,4 @@
-From ba5b692b4abe77da9171a2e6906ec20a95369b3d Mon Sep 17 00:00:00 2001
+From 6e9e2d92409fd53e0fb7252bc41ddf96a0ee5c1a Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 01:37:09 +0000
 Subject: [PATCH] [Mochi] Add the application-wide gesture arena
@@ -21,8 +21,8 @@ removed without touching the others.
 Assisted-By: Meta
 ---
  client/src/App.vue                            |  29 +-
- client/src/animation-registry.test.ts         |  77 ++
- client/src/animation-registry.ts              | 130 +++
+ client/src/animation-registry.test.ts         |  92 +++
+ client/src/animation-registry.ts              | 129 +++
  client/src/components/DropdownMenu.test.ts    |  10 +-
  .../src/components/search/SearchForm.test.ts  |   5 +
  client/src/composable.ts                      |  11 +-
@@ -32,7 +32,7 @@ Assisted-By: Meta
  client/src/main.ts                            |   2 -
  client/src/motion-flags.ts                    |  27 +
  client/src/ripple/ripple.ts                   | 130 +--
- 12 files changed, 1428 insertions(+), 79 deletions(-)
+ 12 files changed, 1442 insertions(+), 79 deletions(-)
  create mode 100644 client/src/animation-registry.test.ts
  create mode 100644 client/src/animation-registry.ts
  create mode 100644 client/src/gesture-arena.test.ts
@@ -106,10 +106,10 @@ index 2d16aa0..36ba468 100644
  
 diff --git a/client/src/animation-registry.test.ts b/client/src/animation-registry.test.ts
 new file mode 100644
-index 0000000..3dc50fa
+index 0000000..cb06496
 --- /dev/null
 +++ b/client/src/animation-registry.test.ts
-@@ -0,0 +1,77 @@
+@@ -0,0 +1,92 @@
 +import { describe, expect, it, vi } from "vitest";
 +import { createAnimationRegistry } from "./animation-registry";
 +import { motionFlags } from "./motion-flags";
@@ -168,6 +168,21 @@ index 0000000..3dc50fa
 +        registry.dispose();
 +    });
 +
++    it("an old handle cannot stop a replacement", async () => {
++        const registry = createAnimationRegistry();
++        const first = registry.run("page", 500, vi.fn());
++        const frames: number[] = [];
++        const next = registry.run("page", 32, (progress) => {
++            frames.push(progress);
++        });
++        first.cancel();
++        await expect(first.finished).resolves.toBe(false);
++        await expect(next.finished).resolves.toBe(true);
++        expect(frames[0]).toBe(0);
++        expect(frames.at(-1)).toBe(1);
++        registry.dispose();
++    });
++
 +    it("zero duration lands synchronously at the end state", () => {
 +        const registry = createAnimationRegistry();
 +        const frames: number[] = [];
@@ -189,10 +204,10 @@ index 0000000..3dc50fa
 +});
 diff --git a/client/src/animation-registry.ts b/client/src/animation-registry.ts
 new file mode 100644
-index 0000000..717d35f
+index 0000000..487476a
 --- /dev/null
 +++ b/client/src/animation-registry.ts
-@@ -0,0 +1,130 @@
+@@ -0,0 +1,129 @@
 +// Cancellable animation registry: one rAF loop per surface drives
 +// every named animation, and each frame writes the surface's own
 +// state through its single render function. There is no WAAPI
@@ -253,9 +268,7 @@ index 0000000..717d35f
 +                animation.settle(true);
 +            }
 +        }
-+        if (running.size > 0 && !disposed) {
-+            rafId = requestAnimationFrame(loop);
-+        }
++        ensureLoop();
 +    }
 +
 +    function ensureLoop() {
@@ -291,7 +304,8 @@ index 0000000..717d35f
 +                return { cancel: () => {}, finished };
 +            }
 +            const start = performance.now();
-+            running.set(name, { start, durationMs, frame, settle });
++            const run = { start, durationMs, frame, settle };
++            running.set(name, run);
 +            // Paint the from-state synchronously: a class flip in
 +            // the same task must not flash the target state for a
 +            // frame before the first rAF.
@@ -299,7 +313,7 @@ index 0000000..717d35f
 +            ensureLoop();
 +            return {
 +                cancel: () => {
-+                    cancel(name);
++                    if (running.get(name) === run) cancel(name);
 +                },
 +                finished,
 +            };
@@ -1748,5 +1762,5 @@ index 19985ce..d92fc2e 100644
      });
  }
 -- 
-2.43.0
+2.47.3
 
