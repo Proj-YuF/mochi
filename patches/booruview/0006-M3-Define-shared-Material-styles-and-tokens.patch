@@ -1,4 +1,4 @@
-From d9c63415b5f37ca5a67f1094c7ff97dd1578ef24 Mon Sep 17 00:00:00 2001
+From eec9f19a0ddfe9d77efa79d60fa582f1fc6d71a1 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:28:13 -0500
 Subject: [PATCH] [M3] Define shared Material styles and tokens
@@ -19,13 +19,13 @@ Assisted-By: OpenAI, DeepSeek, Xiaomi, Meta
  client/src/assets/_md-icon-button.scss   |  73 +++++
  client/src/assets/_md-list.scss          |  85 ++++++
  client/src/assets/_md-menu.scss          | 134 +++++++++
- client/src/assets/_md-sys-tokens.scss    | 264 +++++++++++++++++
+ client/src/assets/_md-sys-tokens.scss    | 152 ++++++++++
  client/src/assets/_md-tabs.scss          | 147 ++++++++++
  client/src/assets/_md-theme.scss         | 337 ++++++++++++++++++++++
  client/src/assets/_md-toolbar.scss       |  96 +++++++
  client/src/assets/material-symbols.woff2 | Bin 0 -> 6516 bytes
  client/src/components/DropdownMenu.vue   |   2 +
- 18 files changed, 2050 insertions(+), 38 deletions(-)
+ 18 files changed, 1938 insertions(+), 38 deletions(-)
  create mode 100644 client/src/assets/_md-app-bar.scss
  create mode 100644 client/src/assets/_md-button.scss
  create mode 100644 client/src/assets/_md-card.scss
@@ -1476,10 +1476,10 @@ index 0000000..032c3f9
 +}
 diff --git a/client/src/assets/_md-sys-tokens.scss b/client/src/assets/_md-sys-tokens.scss
 new file mode 100644
-index 0000000..5195468
+index 0000000..ee4ca01
 --- /dev/null
 +++ b/client/src/assets/_md-sys-tokens.scss
-@@ -0,0 +1,264 @@
+@@ -0,0 +1,152 @@
 +// Material 3 system tokens (shape, space, motion, elevation,
 +// typescale, typeface, icon), from labs/gb/styles at the pinned
 +// material-web revision; colour tokens are generated per scheme.
@@ -1538,8 +1538,6 @@ index 0000000..5195468
 +    --md-sys-shape-corner-lg: 16px;
 +    --md-sys-shape-corner-lg-increased: 20px;
 +    --md-sys-shape-corner-xl: 28px;
-+    --md-sys-shape-corner-xl-increased: 32px;
-+    --md-sys-shape-corner-xxl: 48px;
 +    --md-sys-shape-corner-full: 50cqmin;
 +
 +    // Space (labs/gb/styles/space/md-space-tokens.scss).
@@ -1551,24 +1549,18 @@ index 0000000..5195468
 +    --md-sys-space-100: var(--md-sys-space-unit);
 +    --md-sys-space-125: calc(var(--md-sys-space-unit) * 1.25);
 +    --md-sys-space-150: calc(var(--md-sys-space-unit) * 1.5);
-+    --md-sys-space-175: calc(var(--md-sys-space-unit) * 1.75);
 +    --md-sys-space-200: calc(var(--md-sys-space-unit) * 2);
 +    --md-sys-space-250: calc(var(--md-sys-space-unit) * 2.5);
 +    --md-sys-space-300: calc(var(--md-sys-space-unit) * 3);
 +    --md-sys-space-400: calc(var(--md-sys-space-unit) * 4);
-+    --md-sys-space-450: calc(var(--md-sys-space-unit) * 4.5);
-+    --md-sys-space-500: calc(var(--md-sys-space-unit) * 5);
 +    --md-sys-space-600: calc(var(--md-sys-space-unit) * 6);
 +    --md-sys-space-700: calc(var(--md-sys-space-unit) * 7);
 +    --md-sys-space-800: calc(var(--md-sys-space-unit) * 8);
-+    --md-sys-space-900: calc(var(--md-sys-space-unit) * 9);
 +
 +    // Material 3 Expressive default spatial spring, web conversion.
 +    // https://m3.material.io/styles/motion/overview/specs
 +    --md-sys-motion-spring-default-spatial: cubic-bezier(0.38, 1.21, 0.22, 1);
 +    --md-sys-motion-spring-default-spatial-duration: 500ms;
-+    --md-sys-motion-spring-slow-spatial: cubic-bezier(0.39, 1.29, 0.35, 0.98);
-+    --md-sys-motion-spring-slow-spatial-duration: 650ms;
 +    // Cubic-bezier approximation of the spatial spring with damping
 +    // ratio 0.9 and stiffness 700, for shared-element and drawer
 +    // spatial motion. Pair with --md-sys-motion-duration-long2 (500ms).
@@ -1576,37 +1568,10 @@ index 0000000..5195468
 +
 +    // Motion (labs/gb/styles/motion/md-motion-tokens-easing.scss).
 +    --md-sys-motion-easing-standard: cubic-bezier(0.2, 0, 0, 1);
-+    --md-sys-motion-easing-standard-accelerate: cubic-bezier(0.3, 0, 1, 1);
-+    --md-sys-motion-easing-standard-decelerate: cubic-bezier(0, 0, 0, 1);
 +    --md-sys-motion-easing-emphasized: cubic-bezier(0.2, 0, 0, 1);
-+    --md-sys-motion-easing-emphasized-accelerate: cubic-bezier(
-+        0.3,
-+        0,
-+        0.8,
-+        0.15
-+    );
-+    --md-sys-motion-easing-emphasized-decelerate: cubic-bezier(
-+        0.05,
-+        0.7,
-+        0.1,
-+        1
-+    );
-+    --md-sys-motion-duration-short1: 50ms;
 +    --md-sys-motion-duration-short2: 100ms;
-+    --md-sys-motion-duration-short3: 150ms;
 +    --md-sys-motion-duration-short4: 200ms;
-+    --md-sys-motion-duration-medium1: 250ms;
-+    --md-sys-motion-duration-medium2: 300ms;
-+    --md-sys-motion-duration-medium3: 350ms;
-+    --md-sys-motion-duration-medium4: 400ms;
-+    --md-sys-motion-duration-long1: 450ms;
 +    --md-sys-motion-duration-long2: 500ms;
-+    --md-sys-motion-duration-long3: 550ms;
-+    --md-sys-motion-duration-long4: 600ms;
-+    --md-sys-motion-duration-extra-long1: 700ms;
-+    --md-sys-motion-duration-extra-long2: 800ms;
-+    --md-sys-motion-duration-extra-long3: 900ms;
-+    --md-sys-motion-duration-extra-long4: 1000ms;
 +
 +    // Elevation (labs/gb/styles/elevation/md-elevation-tokens.scss).
 +    --md-sys-elevation-shadow-0: none;
@@ -1619,12 +1584,6 @@ index 0000000..5195468
 +    --md-sys-elevation-shadow-3:
 +        0 1px 3px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
 +        0 4px 8px 3px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
-+    --md-sys-elevation-shadow-4:
-+        0 2px 3px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
-+        0 6px 10px 4px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
-+    --md-sys-elevation-shadow-5:
-+        0 4px 4px 0 hsl(from var(--md-sys-color-shadow) h s l / 0.3),
-+        0 8px 12px 6px hsl(from var(--md-sys-color-shadow) h s l / 0.15);
 +
 +    // Typeface (labs/gb/styles/typography, which overrides the plain
 +    // stack in-file; the stack here is this client's, as registered
@@ -1633,8 +1592,6 @@ index 0000000..5195468
 +    --md-ref-typeface-plain:
 +        "Roboto Flex Variable", "Roboto Flex", system-ui, sans-serif;
 +    --md-ref-typeface-weight-regular: 400;
-+    --md-ref-typeface-weight-medium: 500;
-+    --md-ref-typeface-weight-bold: 700;
 +
 +    // Typescale (same source; axes are 'ROND' 100 for emphasized,
 +    // normal otherwise, per the source's emission functions).
@@ -1642,107 +1599,38 @@ index 0000000..5195468
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-label-sm-tracking: 0.03125rem;
 +    --md-sys-typescale-label-sm-axes: normal;
-+    --md-sys-typescale-emphasized-label-sm: 600 0.6875rem / 1rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-label-sm-axes: "ROND" 100;
-+    --md-sys-typescale-label-md: 500 0.75rem / 1rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-label-md-tracking: 0.03125rem;
-+    --md-sys-typescale-label-md-axes: normal;
-+    --md-sys-typescale-emphasized-label-md: 600 0.75rem / 1rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-label-md-axes: "ROND" 100;
 +    --md-sys-typescale-label-lg: 500 0.875rem / 1.25rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-label-lg-tracking: 0.00625rem;
 +    --md-sys-typescale-label-lg-axes: normal;
-+    --md-sys-typescale-emphasized-label-lg: 600 0.875rem / 1.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-label-lg-axes: "ROND" 100;
 +    --md-sys-typescale-body-sm: 400 0.75rem / 1rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-body-sm-tracking: 0.025rem;
 +    --md-sys-typescale-body-sm-axes: normal;
-+    --md-sys-typescale-emphasized-body-sm: 500 0.75rem / 1rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-body-sm-axes: "ROND" 100;
 +    --md-sys-typescale-body-md: 400 0.875rem / 1.25rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-body-md-tracking: 0.015625rem;
 +    --md-sys-typescale-body-md-axes: normal;
-+    --md-sys-typescale-emphasized-body-md: 500 0.875rem / 1.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-body-md-axes: "ROND" 100;
 +    --md-sys-typescale-body-lg: 400 1rem / 1.5rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-body-lg-tracking: 0.03125rem;
 +    --md-sys-typescale-body-lg-axes: normal;
-+    --md-sys-typescale-emphasized-body-lg: 500 1rem / 1.5rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-body-lg-axes: "ROND" 100;
 +    --md-sys-typescale-title-sm: 500 0.875rem / 1.25rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-title-sm-tracking: 0.00625rem;
 +    --md-sys-typescale-title-sm-axes: normal;
-+    --md-sys-typescale-emphasized-title-sm: 600 0.875rem / 1.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-title-sm-axes: "ROND" 100;
 +    --md-sys-typescale-title-md: 500 1rem / 1.5rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-title-md-tracking: 0.009375rem;
 +    --md-sys-typescale-title-md-axes: normal;
-+    --md-sys-typescale-emphasized-title-md: 600 1rem / 1.5rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-title-md-axes: "ROND" 100;
-+    --md-sys-typescale-title-lg: 400 1.375rem / 1.75rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-title-lg-tracking: 0rem;
-+    --md-sys-typescale-title-lg-axes: normal;
-+    --md-sys-typescale-emphasized-title-lg: 500 1.375rem / 1.75rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-title-lg-axes: "ROND" 100;
 +    --md-sys-typescale-headline-sm: 400 1.5rem / 2rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-headline-sm-tracking: 0rem;
 +    --md-sys-typescale-headline-sm-axes: normal;
-+    --md-sys-typescale-emphasized-headline-sm: 500 1.5rem / 2rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-headline-sm-axes: "ROND" 100;
-+    --md-sys-typescale-headline-md: 400 1.75rem / 2.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-headline-md-tracking: 0rem;
-+    --md-sys-typescale-headline-md-axes: normal;
-+    --md-sys-typescale-emphasized-headline-md: 500 1.75rem / 2.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-headline-md-axes: "ROND" 100;
 +    --md-sys-typescale-headline-lg: 400 2rem / 2.5rem
 +        var(--md-ref-typeface-plain);
 +    --md-sys-typescale-headline-lg-tracking: 0rem;
 +    --md-sys-typescale-headline-lg-axes: normal;
-+    --md-sys-typescale-emphasized-headline-lg: 500 2rem / 2.5rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-headline-lg-axes: "ROND" 100;
-+    --md-sys-typescale-display-sm: 400 2.25rem / 2.75rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-display-sm-tracking: 0rem;
-+    --md-sys-typescale-display-sm-axes: normal;
-+    --md-sys-typescale-emphasized-display-sm: 500 2.25rem / 2.75rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-display-sm-axes: "ROND" 100;
-+    --md-sys-typescale-display-md: 400 2.8125rem / 3.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-display-md-tracking: 0rem;
-+    --md-sys-typescale-display-md-axes: normal;
-+    --md-sys-typescale-emphasized-display-md: 500 2.8125rem / 3.25rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-display-md-axes: "ROND" 100;
-+    --md-sys-typescale-display-lg: 400 3.5625rem / 4rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-display-lg-tracking: -0.015625rem;
-+    --md-sys-typescale-display-lg-axes: normal;
-+    --md-sys-typescale-emphasized-display-lg: 500 3.5625rem / 4rem
-+        var(--md-ref-typeface-plain);
-+    --md-sys-typescale-emphasized-display-lg-axes: "ROND" 100;
 +}
 diff --git a/client/src/assets/_md-tabs.scss b/client/src/assets/_md-tabs.scss
 new file mode 100644
@@ -2491,5 +2379,5 @@ index 1224ed8..488ac47 100644
  
  .dropdown :deep(.dropdown-option) {
 -- 
-2.43.0
+2.47.3
 
