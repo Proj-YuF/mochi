@@ -1,4 +1,4 @@
-From a515969c246b7e856c7b5d5b63ba8c45c818718c Mon Sep 17 00:00:00 2001
+From 95770c6fdca50f90adc70296ad18d048ad0c7bf9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:56 +0000
 Subject: [PATCH] [M3] Update the application shell
@@ -11,16 +11,17 @@ into loaded images instead of jump-cutting away.
 Assisted-By: OpenAI, Meta
 ---
  client/pnpm-lock.yaml                         |  11 +-
- client/src/App.vue                            | 142 ++++++++++--------
+ client/src/App.test.ts                        |  18 ++-
+ client/src/App.vue                            | 148 ++++++++++--------
  client/src/components/FallbackImage.vue       |  48 +++++-
  client/src/components/LoadingResults.vue      |  56 -------
- client/src/components/PostContainer.test.ts   |  43 +++++-
- client/src/components/PostContainer.vue       | 101 ++++++++++++-
- client/src/components/PostContent.vue         | 139 ++++++++++++++++-
+ client/src/components/PostContainer.test.ts   |  43 ++++-
+ client/src/components/PostContainer.vue       | 101 +++++++++++-
+ client/src/components/PostContent.vue         | 139 +++++++++++++++-
  client/src/components/ProgressiveImage.vue    |   1 +
  .../fullscreen-view/FullscreenView.test.ts    |  20 +++
  .../fullscreen-view/FullscreenView.vue        |  27 +++-
- client/src/router.test.ts                     |  17 ++-
+ client/src/router.test.ts                     |  17 +-
  client/src/router.ts                          |  16 +-
  client/src/scroll-restore.test.ts             |  48 +++++-
  client/src/scroll-restore.ts                  |  46 +++++-
@@ -29,8 +30,10 @@ Assisted-By: OpenAI, Meta
  client/src/views/FavoritesView.test.ts        |  14 +-
  client/src/views/FavoritesView.vue            |   9 +-
  client/src/views/SearchResultsView.vue        |   6 +-
- 19 files changed, 590 insertions(+), 159 deletions(-)
+ client/tools/bundle-budget.test.ts            |  64 ++++++++
+ 21 files changed, 673 insertions(+), 164 deletions(-)
  delete mode 100644 client/src/components/LoadingResults.vue
+ create mode 100644 client/tools/bundle-budget.test.ts
 
 diff --git a/client/pnpm-lock.yaml b/client/pnpm-lock.yaml
 index bc94a66..29c8e4d 100644
@@ -68,24 +71,84 @@ index bc94a66..29c8e4d 100644
    varint@6.0.0: {}
  
    vite-dev-rpc@2.0.0(vite@8.4.4(@types/node@26.6.12)(sass-embedded@1.109.0)(sass@1.109.0)):
+diff --git a/client/src/App.test.ts b/client/src/App.test.ts
+index 239543b..7bfd2f5 100644
+--- a/client/src/App.test.ts
++++ b/client/src/App.test.ts
+@@ -1,4 +1,4 @@
+-import { mount } from "@vue/test-utils";
++import { flushPromises, mount } from "@vue/test-utils";
+ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+ import { nextTick, reactive } from "vue";
+ import App from "@/App.vue";
+@@ -7,6 +7,15 @@ import { SearchQuery } from "@/search";
+ import store from "@/store";
+ import { makeTag, resetStore } from "@/test-helpers";
+ 
++vi.mock("@/components/fullscreen-view/FullscreenView.vue", () => ({
++    __esModule: true,
++    default: {
++        name: "FullscreenView",
++        props: ["postIndex", "pushExtraRoute"],
++        template: "<div />",
++    },
++}));
++
+ const route = reactive<{ name: string; params: Record<string, string> }>({
+     name: "landing",
+     params: {},
+@@ -27,7 +36,6 @@ function mountApp() {
+             stubs: {
+                 Sidebar: true,
+                 ChipMenu: true,
+-                FullscreenView: true,
+                 LoadingResults: true,
+                 Toast: true,
+                 FeedbackModal: true,
+@@ -123,20 +131,22 @@ describe("App fullscreen viewer", () => {
+         wrapper = null;
+     });
+ 
+-    it("passes pushExtraRoute=true when not viewing a single post", () => {
++    it("pushes a route for grid posts", async () => {
+         store.fullscreenPostIndex = 0;
+         wrapper = mountApp();
+ 
++        await flushPromises();
+         const fullscreen = wrapper.findComponent(FullscreenView);
+ 
+         expect(fullscreen.props("pushExtraRoute")).toBe(true);
+     });
+ 
+-    it("passes pushExtraRoute=false when viewing a single post", () => {
++    it("skips the extra route for a single post", async () => {
+         store.fullscreenPostIndex = 0;
+         store.viewingSinglePost = true;
+         wrapper = mountApp();
+ 
++        await flushPromises();
+         const fullscreen = wrapper.findComponent(FullscreenView);
+ 
+         expect(fullscreen.props("pushExtraRoute")).toBe(false);
 diff --git a/client/src/App.vue b/client/src/App.vue
-index 4bd2dcf..739187b 100644
+index 4bd2dcf..d507202 100644
 --- a/client/src/App.vue
 +++ b/client/src/App.vue
-@@ -1,6 +1,5 @@
+@@ -1,6 +1,6 @@
  <script setup lang="ts">
  import {
 -    computed,
++    defineAsyncComponent,
      onMounted,
      onUnmounted,
      provide,
-@@ -12,14 +11,19 @@ import {
+@@ -12,17 +12,25 @@ import {
  import { RouterView, useRoute } from "vue-router";
  import Sidebar from "@/components/sidebar/Sidebar.vue";
  import store from "@/store";
 -import Banner from "./components/Banner.vue";
  import FeedbackModal from "./components/FeedbackModal.vue";
- import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
+-import FullscreenView from "./components/fullscreen-view/FullscreenView.vue";
 -import LoadingResults from "./components/LoadingResults.vue";
 +import {
 +    viewerBeforeEnter,
@@ -103,7 +166,14 @@ index 4bd2dcf..739187b 100644
  import { createGestureHost, gestureHostKey } from "./gesture-arena";
  import { initRipple } from "./ripple/ripple";
  
-@@ -92,56 +96,53 @@ onUnmounted(() => {
++const FullscreenView = defineAsyncComponent(
++    () => import("./components/fullscreen-view/FullscreenView.vue"),
++);
++
+ // One gesture arena host at the app root owns every pointer
+ // listener; surfaces register recognizers against their element.
+ const gestureHost = createGestureHost();
+@@ -92,56 +100,53 @@ onUnmounted(() => {
  
  <template>
      <div class="app-outer">
@@ -201,7 +271,7 @@ index 4bd2dcf..739187b 100644
      </div>
  </template>
  
-@@ -154,8 +155,15 @@ onUnmounted(() => {
+@@ -154,8 +159,15 @@ onUnmounted(() => {
      flex-direction: column;
      width: 100%;
      height: 100%;
@@ -219,7 +289,7 @@ index 4bd2dcf..739187b 100644
  }
  
  .app {
-@@ -163,37 +171,43 @@ onUnmounted(() => {
+@@ -163,37 +175,43 @@ onUnmounted(() => {
      flex-direction: row;
      flex: 1;
      min-height: 0;
@@ -1250,6 +1320,76 @@ index 4043ed1..a0439af 100644
          />
          <p
              v-if="store.maxPage() > 200 && store.currentPage >= 200"
+diff --git a/client/tools/bundle-budget.test.ts b/client/tools/bundle-budget.test.ts
+new file mode 100644
+index 0000000..037cd9a
+--- /dev/null
++++ b/client/tools/bundle-budget.test.ts
+@@ -0,0 +1,64 @@
++import { execFileSync } from "node:child_process";
++import { mkdtempSync, readFileSync, rmSync, statSync } from "node:fs";
++import { tmpdir } from "node:os";
++import { join } from "node:path";
++import { describe, expect, it } from "vitest";
++
++type Chunk = {
++    file: string;
++    imports?: string[];
++    dynamicImports?: string[];
++    isEntry?: boolean;
++};
++
++describe("production JavaScript budget", () => {
++    it("keeps the initial graph and every chunk below 500 kB", () => {
++        const output = mkdtempSync(join(tmpdir(), "bundle-budget-"));
++        try {
++            execFileSync("pnpm", [
++                "exec", "vite", "build", "--manifest",
++                "--outDir", output,
++            ], {
++                stdio: "pipe",
++                env: { ...process.env, NODE_ENV: "production" },
++            });
++            const manifest: Record<string, Chunk> = JSON.parse(
++                readFileSync(
++                    join(output, ".vite/manifest.json"),
++                    "utf8",
++                ),
++            );
++            const entry = Object.keys(manifest).find(
++                (key) => manifest[key].isEntry,
++            );
++            expect(entry).toBeDefined();
++            const visited = new Set<string>();
++            const visit = (key: string) => {
++                if (visited.has(key)) return;
++                visited.add(key);
++                for (const dep of manifest[key].imports ?? []) {
++                    visit(dep);
++                }
++            };
++            visit(entry!);
++            const viewer = Object.keys(manifest).find((key) =>
++                key.endsWith("/FullscreenView.vue"),
++            );
++            expect(viewer).toBeDefined();
++            expect(visited.has(viewer!)).toBe(false);
++            expect(manifest[entry!].dynamicImports).toContain(viewer);
++            const size = (chunk: Chunk) =>
++                statSync(join(output, chunk.file)).size;
++            const initial = [...visited].reduce(
++                (total, key) => total + size(manifest[key]), 0,
++            );
++            const chunks = Object.values(manifest).filter(
++                (chunk) => chunk.file.endsWith(".js"),
++            );
++            expect(initial).toBeLessThan(500_000);
++            expect(Math.max(...chunks.map(size))).toBeLessThan(500_000);
++        } finally {
++            rmSync(output, { recursive: true, force: true });
++        }
++    }, 30_000);
++});
 -- 
-2.43.0
+2.47.3
 
