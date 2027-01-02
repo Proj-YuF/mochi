@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 8f4c646c89186e8f17700631e38fbc88e35fc7ab Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -43,15 +43,15 @@ Assisted-By: Meta
  .../fullscreen-view/shared-element.ts         |  614 ++++
  .../fullscreen-view/viewer-physics.test.ts    |   87 +
  .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1481 ++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3192 +++++++++++++++++
  client/src/composable.ts                      |    4 +
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 30 files changed, 8455 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -5023,10 +5023,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e503d67
+index 0000000..80da561
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1448 @@
+@@ -0,0 +1,1481 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5148,7 +5148,10 @@ index 0000000..e503d67
 +    stage.className = "fullscreen-image-box";
 +    img = document.createElement("img");
 +    img.className = "fullscreen-content";
-+    Object.defineProperty(img, "naturalWidth", { value: 800 });
++    Object.defineProperty(img, "naturalWidth", {
++        value: 800,
++        configurable: true,
++    });
 +    Object.defineProperty(img, "naturalHeight", { value: 1000 });
 +    bar = document.createElement("footer");
 +    bar.className = "tab-menu";
@@ -5281,6 +5284,36 @@ index 0000000..e503d67
 +            () => (bar.firstElementChild as HTMLElement).style.opacity === "",
 +        );
 +    }, 30000);
++
++    it("defers pinch until the image can be measured", () => {
++        const width = { value: 0, configurable: true };
++        Object.defineProperty(img, "naturalWidth", width);
++        const errors: ErrorEvent[] = [];
++        const record = (e: ErrorEvent) => {
++            errors.push(e);
++            e.preventDefault();
++        };
++        window.addEventListener("error", record);
++        const pinch = () => {
++            fire("pointerdown", 1, 150, 400);
++            fire("pointerdown", 2, 250, 400);
++            fire("pointermove", 2, 366, 400);
++        };
++        try {
++            pinch();
++            expect(errors).toHaveLength(0);
++            expect(gestures.getScale()).toBe(1);
++            fire("pointercancel", 2, 366, 400);
++            fire("pointercancel", 1, 150, 400);
++            expect(captured.size).toBe(0);
++            Object.defineProperty(img, "naturalWidth", { value: 800 });
++            pinch();
++            expect(gestures.getScale()).toBeCloseTo(2);
++            expect(errors).toHaveLength(0);
++        } finally {
++            window.removeEventListener("error", record);
++        }
++    });
 +
 +    it("pinch overshoot past max follows the limitFactor 2 curve", async () => {
 +        // Astryx/UIPinchGestureRecognizer: from a 100px span the
@@ -6477,10 +6510,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..a0cfdbc
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3192 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -8928,13 +8961,16 @@ index 0000000..4fc981c
 +                    syncPointers(ae);
 +                },
 +                onPointerDown: (ae) => {
++                    syncPointers(ae);
 +                    if (ae.pointers.length !== 2 || !gesture) {
-+                        syncPointers(ae);
++                        return;
++                    }
++                    geom ??= measure();
++                    if (!geom) {
 +                        return;
 +                    }
 +                    // Second finger joins: pinch session starts,
 +                    // paging/dismiss spring back and rest after
-+                    syncPointers(ae);
 +                    pinchTracker.reset();
 +                    pinchTracker.add(1, 0, eventTime(ae.event));
 +                    gesture.pinch = {
@@ -8942,7 +8978,10 @@ index 0000000..4fc981c
 +                        begun: false,
 +                        scale: 1,
 +                        start: { ...model },
-+                        startPinchScale: pinchScaleFor(geom as Geom, model.s),
++                        startPinchScale: pinchScaleFor(
++                            geom,
++                            model.s,
++                        ),
 +                        anchor: centroidActual(),
 +                        centroid: centroidActual(),
 +                    };
@@ -9827,5 +9866,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 
