@@ -81,7 +81,9 @@ jobs:
           cat drift.txt
 
       - name: Rebase drifted components
-        if: steps.check.outputs.code == '3' || inputs.target != ''
+        if: >-
+          steps.guard.outputs.skip != 'true' &&
+          (steps.check.outputs.code == '3' || inputs.target != '')
         id: rebase
         env:
           TARGET: ${{ inputs.target }}
@@ -117,10 +119,15 @@ jobs:
           path: conflict-tree.tar.gz
           retention-days: 14
 
+      # Token-created PRs may not trigger pull_request checks
+      - name: Verify the rebased series
+        if: steps.rebase.outcome == 'success'
+        run: just verify
+
       # The rebase above already succeeded locally, so superseding
       # here cannot strand the repo with no PR and only an artifact
       - name: Open PR, arm auto-merge, supersede older attempts
-        if: steps.check.outputs.code == '3' || inputs.target != ''
+        if: steps.rebase.outcome == 'success'
         env:
           GH_TOKEN: ${{ github.token }}
           BRANCH: ${{ steps.rebase.outputs.branch }}
