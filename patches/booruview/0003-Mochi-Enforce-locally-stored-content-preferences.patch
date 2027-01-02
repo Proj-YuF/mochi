@@ -1,4 +1,4 @@
-From 9fffeafded0a3013730b3f6fc7aa532c6856f9cb Mon Sep 17 00:00:00 2001
+From 41d87e5bc784275e650a007abdcdb02b7f733565 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:55:46 -0500
 Subject: [PATCH] [Mochi] Enforce locally stored content preferences
@@ -9,22 +9,24 @@ every post list, so excluded content stays hidden.
 Assisted-By: OpenAI, Meta
 ---
  client/src/App.test.ts                        |   1 -
- client/src/App.vue                            |  18 --
+ client/src/App.vue                            |  18 -
+ client/src/blacklist-races.test.ts            | 108 ++++++
  client/src/blacklist.ts                       |  10 +
  client/src/components/ContentWarning.test.ts  | 133 --------
- client/src/components/ContentWarning.vue      | 220 -------------
+ client/src/components/ContentWarning.vue      | 220 ------------
  .../fullscreen-view/FullscreenView.vue        |  22 +-
  client/src/components/search/SearchForm.vue   |  20 +-
- client/src/content-policy.test.ts             | 163 ++++++++++
- client/src/content-policy.ts                  |  89 ++++++
+ client/src/content-policy.test.ts             | 163 +++++++++
+ client/src/content-policy.ts                  |  89 +++++
  client/src/router.test.ts                     |   7 +-
  client/src/searchable-route.ts                |  80 ++++-
  client/src/store-account.test.ts              |  67 ++--
  client/src/store-search.test.ts               |  10 +-
  client/src/store-settings.test.ts             |   6 +-
- client/src/store.ts                           | 299 +++++++++++++-----
+ client/src/store.ts                           | 323 ++++++++++++++----
  client/src/test-helpers.ts                    |   2 +
- 16 files changed, 634 insertions(+), 513 deletions(-)
+ 17 files changed, 764 insertions(+), 515 deletions(-)
+ create mode 100644 client/src/blacklist-races.test.ts
  delete mode 100644 client/src/components/ContentWarning.test.ts
  delete mode 100644 client/src/components/ContentWarning.vue
  create mode 100644 client/src/content-policy.test.ts
@@ -92,6 +94,120 @@ index 124501f..2d16aa0 100644
      </div>
  </template>
  
+diff --git a/client/src/blacklist-races.test.ts b/client/src/blacklist-races.test.ts
+new file mode 100644
+index 0000000..af5939e
+--- /dev/null
++++ b/client/src/blacklist-races.test.ts
+@@ -0,0 +1,108 @@
++import { afterEach, beforeEach, expect, it, vi } from "vitest";
++import store from "@/store";
++import { makeTag, okJson, resetStore } from "@/test-helpers";
++
++const account = (name: string, names: string[] = []) => ({
++    username: name,
++    data: {
++        favorite_posts: [],
++        favorite_tags: [],
++        blacklist: names.map((name) => makeTag(name)),
++        search_history: [],
++        saved_searches: [],
++    },
++});
++
++function deferred() {
++    type Response = ReturnType<typeof okJson>;
++    let resolve!: (response: Response) => void;
++    let reject!: (error: Error) => void;
++    const promise = new Promise<Response>((res, rej) => {
++        resolve = res;
++        reject = rej;
++    });
++    return { promise, resolve, reject };
++}
++
++const names = () => store.blacklist().value.map((tag) => tag.name);
++
++beforeEach(() => {
++    resetStore();
++});
++
++afterEach(() => {
++    vi.unstubAllGlobals();
++});
++
++it("keeps later edits after a failed write", async () => {
++    store.account = account("alice");
++    const first = deferred();
++    const fetch = vi.fn().mockReturnValueOnce(first.promise)
++        .mockResolvedValueOnce(okJson({ blacklist: [makeTag("b")] }));
++    vi.stubGlobal("fetch", fetch);
++    const a = store.addToBlacklist([makeTag("a")]);
++    const b = store.addToBlacklist([makeTag("b")]);
++    expect(names()).toEqual(["b", "a"]);
++    first.reject(new Error("offline"));
++    await expect(a).rejects.toThrow("offline");
++    await b;
++    expect(names()).toEqual(["b"]);
++    expect(fetch).toHaveBeenCalledTimes(2);
++});
++
++it("keeps later edits after a stale successful response", async () => {
++    store.account = account("alice", ["a", "b"]);
++    const first = deferred();
++    const fetch = vi.fn().mockReturnValueOnce(first.promise)
++        .mockResolvedValueOnce(okJson({ blacklist: [] }));
++    vi.stubGlobal("fetch", fetch);
++    const a = store.removeFromBlacklist(["a"]);
++    const b = store.removeFromBlacklist(["b"]);
++    expect(names()).toEqual([]);
++    first.resolve(okJson({ blacklist: [makeTag("b")] }));
++    await Promise.all([a, b]);
++    expect(names()).toEqual([]);
++    expect(fetch).toHaveBeenCalledTimes(2);
++});
++
++it("orders opposite edits after failure", async () => {
++    store.account = account("alice");
++    const first = deferred();
++    const fetch = vi.fn().mockReturnValueOnce(first.promise)
++        .mockResolvedValueOnce(okJson({ blacklist: [] }));
++    vi.stubGlobal("fetch", fetch);
++    const a = store.addToBlacklist([makeTag("a")]);
++    const b = store.removeFromBlacklist(["a"]);
++    expect(names()).toEqual([]);
++    first.reject(new Error("offline"));
++    await expect(a).rejects.toThrow("offline");
++    await b;
++    expect(names()).toEqual([]);
++    expect(fetch).toHaveBeenCalledTimes(2);
++});
++
++it("isolates edits across accounts", async () => {
++    store.account = account("alice");
++    const first = deferred();
++    const fetch = vi.fn().mockReturnValue(first.promise);
++    vi.stubGlobal("fetch", fetch);
++    const a = store.addToBlacklist([makeTag("a")]);
++    const b = store.addToBlacklist([makeTag("b")]);
++    await vi.waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
++    store.account = account("bob", ["c"]);
++    first.resolve(okJson({ blacklist: [makeTag("a")] }));
++    await a;
++    await expect(b).rejects.toThrow();
++    expect(names()).toEqual(["c"]);
++    expect(fetch).toHaveBeenCalledTimes(1);
++});
++
++it("retains other server entries after a successful edit", async () => {
++    store.account = account("alice");
++    const response = okJson({
++        blacklist: [makeTag("a"), makeTag("other")],
++    });
++    vi.stubGlobal("fetch", vi.fn().mockResolvedValue(response));
++    await store.addToBlacklist([makeTag("a")]);
++    expect(names()).toEqual(["a", "other"]);
++});
 diff --git a/client/src/blacklist.ts b/client/src/blacklist.ts
 index 287c549..2d60993 100644
 --- a/client/src/blacklist.ts
@@ -1197,7 +1313,7 @@ index 198de09..f4b47e6 100644
      });
  });
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 0ef92d7..b407d78 100644
+index 0ef92d7..b299772 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
 @@ -4,7 +4,6 @@ import { TAG_FETCH_DEBOUNCE_MS } from "./config";
@@ -1277,33 +1393,81 @@ index 0ef92d7..b407d78 100644
      settings: {
          autoplayVideo: boolean;
          blacklist: Tag[];
-@@ -369,9 +393,35 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -369,9 +393,83 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
          : routes.search;
  }
  
 +let snackbarSeq = 0;
 +
-+// Blacklist mutations serialise per tag so Undo cannot overtake
-+// the hide it undoes; optimistic apply happens before the wait
-+const blacklistChains = new Map<string, Promise<unknown>>();
-+const blacklistLatest = new Map<string, number>();
-+let blacklistSeq = 0;
++type BlacklistEdit = {
++    apply: (tags: Tag[]) => Tag[];
++    payload: object;
++};
 +
-+function serialiseBlacklist<T>(
-+    names: string[],
-+    request: () => Promise<T>,
-+): Promise<T> {
-+    const prev = Promise.all(
-+        names.map((n) => blacklistChains.get(n) ?? Promise.resolve()),
-+    );
-+    const run = prev.then(request, request);
-+    for (const n of names) {
-+        blacklistChains.set(
-+            n,
-+            run.catch(() => {}),
-+        );
++type BlacklistQueue = {
++    confirmed: Tag[];
++    pending: BlacklistEdit[];
++    tail: Promise<void>;
++};
++
++const blacklistQueues = new WeakMap<object, BlacklistQueue>();
++
++function queueBlacklistEdit(
++    account: NonNullable<Store["account"]>,
++    edit: BlacklistEdit,
++): Promise<void> {
++    let queue = blacklistQueues.get(account);
++    if (!queue) {
++        queue = {
++            confirmed: [...account.data!.blacklist],
++            pending: [],
++            tail: Promise.resolve(),
++        };
++        blacklistQueues.set(account, queue);
 +    }
-+    return run;
++    const current = queue;
++    const refresh = () => {
++        if (store.account === account && account.data) {
++            account.data.blacklist = current.pending.reduce(
++                (tags, pending) => pending.apply(tags),
++                current.confirmed,
++            );
++        }
++    };
++    current.pending.push(edit);
++    refresh();
++    const run = current.tail.then(async () => {
++        if (store.account !== account || !account.data) {
++            throw new Error("account changed during blacklist update");
++        }
++        const resp = await fetch("/api/account/data", {
++            body: JSON.stringify({
++                version: CURRENT_ACCOUNT_DATA_VERSION,
++                ...edit.payload,
++            }),
++            method: "PATCH",
++            headers: { "Content-Type": "application/json" },
++        });
++        if (!resp.ok) {
++            await warnOnDataVersionMismatch(resp);
++            throw new Error("error updating blacklist");
++        }
++        const result: Partial<AccountDataResponse> = await resp.json();
++        current.confirmed =
++            result.blacklist ?? edit.apply(current.confirmed);
++        if (store.account === account) {
++            store.saveAccountStateToLocalStorage();
++        }
++    });
++    const settled = run.finally(() => {
++        current.pending.splice(current.pending.indexOf(edit), 1);
++        refresh();
++        if (!current.pending.length) {
++            blacklistQueues.delete(account);
++        }
++    });
++    current.tail = settled.catch(() => {});
++    return settled;
 +}
 +
  const store = reactive<Store>({
@@ -1313,7 +1477,7 @@ index 0ef92d7..b407d78 100644
  
      loadContentPolicy() {
          const fallback: ContentPreferences = {
-@@ -379,6 +429,7 @@ const store = reactive<Store>({
+@@ -379,6 +477,7 @@ const store = reactive<Store>({
              controversial: true,
          };
          let policy: ContentPreferences = { ...fallback };
@@ -1321,7 +1485,7 @@ index 0ef92d7..b407d78 100644
  
          try {
              const raw = localStorage.getItem(CONTENT_POLICY_KEY);
-@@ -393,35 +444,37 @@ const store = reactive<Store>({
+@@ -393,35 +492,37 @@ const store = reactive<Store>({
                          rating: saved.rating,
                          controversial: saved.controversial,
                      };
@@ -1381,7 +1545,7 @@ index 0ef92d7..b407d78 100644
      },
  
      saveContentPolicy(policy: ContentPreferences) {
-@@ -437,12 +490,14 @@ const store = reactive<Store>({
+@@ -437,12 +538,14 @@ const store = reactive<Store>({
              JSON.stringify({
                  rating: policy.rating,
                  controversial: policy.controversial,
@@ -1396,7 +1560,7 @@ index 0ef92d7..b407d78 100644
      },
  
      contentExclusions(): Tag[] | null {
-@@ -477,19 +532,19 @@ const store = reactive<Store>({
+@@ -477,19 +580,19 @@ const store = reactive<Store>({
              data = await resp.json();
          } catch (err) {
              this.account = null;
@@ -1424,7 +1588,7 @@ index 0ef92d7..b407d78 100644
              throw new Error(data.error);
          }
  
-@@ -561,6 +616,14 @@ const store = reactive<Store>({
+@@ -561,6 +664,14 @@ const store = reactive<Store>({
                  this.account.data.favorite_posts,
              );
          }
@@ -1439,7 +1603,7 @@ index 0ef92d7..b407d78 100644
          const payload = {
              version: CURRENT_ACCOUNT_DATA_VERSION,
              add: data,
-@@ -642,6 +705,12 @@ const store = reactive<Store>({
+@@ -642,6 +753,12 @@ const store = reactive<Store>({
              this.account.data.favorite_posts =
                  this.account.data.favorite_posts.filter((p) => !ids.has(p.id));
          }
@@ -1452,7 +1616,7 @@ index 0ef92d7..b407d78 100644
  
          const payload = {
              version: CURRENT_ACCOUNT_DATA_VERSION,
-@@ -712,10 +781,10 @@ const store = reactive<Store>({
+@@ -712,10 +829,10 @@ const store = reactive<Store>({
                  });
              } catch (e) {
                  console.error(e);
@@ -1467,7 +1631,7 @@ index 0ef92d7..b407d78 100644
                  throw e;
              }
  
-@@ -723,10 +792,10 @@ const store = reactive<Store>({
+@@ -723,10 +840,10 @@ const store = reactive<Store>({
              if (resp.status === 401) {
                  this.account = null;
                  this.saveAccountStateToLocalStorage();
@@ -1482,7 +1646,7 @@ index 0ef92d7..b407d78 100644
                  return;
              }
  
-@@ -735,10 +804,10 @@ const store = reactive<Store>({
+@@ -735,10 +852,10 @@ const store = reactive<Store>({
                  // Clone so the version check can consume the body without
                  // breaking the resp.text() below
                  await warnOnDataVersionMismatch(resp.clone());
@@ -1497,7 +1661,7 @@ index 0ef92d7..b407d78 100644
                  throw new Error("error fetching account data");
              }
  
-@@ -747,10 +816,10 @@ const store = reactive<Store>({
+@@ -747,10 +864,10 @@ const store = reactive<Store>({
                  data = (await resp.json()) as AccountDataResponse;
              } catch (err) {
                  console.error(err);
@@ -1512,7 +1676,7 @@ index 0ef92d7..b407d78 100644
                  throw err;
              }
  
-@@ -771,10 +840,10 @@ const store = reactive<Store>({
+@@ -771,10 +888,10 @@ const store = reactive<Store>({
                  await this.applySettingsFromAccount(data.settings ?? null);
              } catch (err) {
                  console.error(err);
@@ -1527,7 +1691,7 @@ index 0ef92d7..b407d78 100644
                  throw err;
              }
              this.loadContentPolicy();
-@@ -1020,17 +1089,55 @@ const store = reactive<Store>({
+@@ -1020,17 +1137,55 @@ const store = reactive<Store>({
  
      s3Origin: JSON.parse(document.getElementById("s3-origin")!.textContent),
  
@@ -1588,7 +1752,7 @@ index 0ef92d7..b407d78 100644
      settings: {
          autoplayVideo: true,
          blacklist: [],
-@@ -1155,6 +1262,10 @@ const store = reactive<Store>({
+@@ -1155,6 +1310,10 @@ const store = reactive<Store>({
          }
  
          this.settingsAlreadyLoaded = true;
@@ -1599,7 +1763,7 @@ index 0ef92d7..b407d78 100644
      },
  
      saveSettingsToLocalStorage() {
-@@ -1162,10 +1273,6 @@ const store = reactive<Store>({
+@@ -1162,10 +1321,6 @@ const store = reactive<Store>({
              localStorage.setItem(k, JSON.stringify(v));
          });
          storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
@@ -1610,7 +1774,7 @@ index 0ef92d7..b407d78 100644
      },
  
      saveSettings() {
-@@ -1289,6 +1396,11 @@ const store = reactive<Store>({
+@@ -1289,6 +1444,11 @@ const store = reactive<Store>({
  
      onOpenFeedbackModal: new EventTarget(),
      openFeedbackModal() {
@@ -1622,73 +1786,49 @@ index 0ef92d7..b407d78 100644
          this.onOpenFeedbackModal.dispatchEvent(
              new CustomEvent("open_feedback_modal"),
          );
-@@ -1596,18 +1708,61 @@ const store = reactive<Store>({
+@@ -1596,20 +1756,35 @@ const store = reactive<Store>({
      },
  
      async addToBlacklist(tags: Tag[]) {
-+        const names = tags.map((t) => t.name);
-+        const seq = ++blacklistSeq;
-+        for (const n of names) {
-+            blacklistLatest.set(n, seq);
-+        }
-+        const prior = [...this.blacklist().value];
++        const apply = (prior: Tag[]) => {
++            const existing = new Set(prior.map((t) => t.name));
++            return tags.filter((t) => {
++                if (existing.has(t.name)) return false;
++                existing.add(t.name);
++                return true;
++            }).concat(prior);
++        };
          if (this.account?.data) {
 -            return this.addToAccountData({ blacklist: tags });
-+            const existing = new Set(prior.map((t) => t.name));
-+            this.account.data.blacklist = tags
-+                .filter((t) => !existing.has(t.name))
-+                .concat(prior);
-+            try {
-+                await serialiseBlacklist(names, () =>
-+                    this.addToAccountData({ blacklist: tags }),
-+                );
-+            } catch (err) {
-+                if (names.every((n) => blacklistLatest.get(n) === seq)) {
-+                    this.account.data.blacklist = prior;
-+                }
-+                throw err;
-+            }
-+            return;
++            return queueBlacklistEdit(this.account, {
++                apply,
++                payload: { add: { blacklist: tags } },
++            });
          }
 -        this.settings.blacklist = tags.concat(this.settings.blacklist);
-+        const existing = new Set(prior.map((t) => t.name));
-+        this.settings.blacklist = tags
-+            .filter((t) => !existing.has(t.name))
-+            .concat(prior);
++        this.settings.blacklist = apply(this.settings.blacklist);
          this.saveSettings();
      },
  
      async removeFromBlacklist(tagNames: string[]) {
-+        const seq = ++blacklistSeq;
-+        for (const n of tagNames) {
-+            blacklistLatest.set(n, seq);
-+        }
-+        const prior = [...this.blacklist().value];
++        const names = new Set(tagNames);
++        const apply = (prior: Tag[]) =>
++            prior.filter((t) => !names.has(t.name));
          if (this.account?.data) {
 -            return this.removeFromAccountData({ blacklist_names: tagNames });
-+            this.account.data.blacklist = prior.filter(
-+                (t) => !tagNames.includes(t.name),
-+            );
-+            try {
-+                await serialiseBlacklist(tagNames, () =>
-+                    this.removeFromAccountData({
-+                        blacklist_names: tagNames,
-+                    }),
-+                );
-+            } catch (err) {
-+                if (tagNames.every((n) => blacklistLatest.get(n) === seq)) {
-+                    this.account.data.blacklist = prior;
-+                }
-+                throw err;
-+            }
-+            return;
++            return queueBlacklistEdit(this.account, {
++                apply,
++                payload: { remove: { blacklist_names: tagNames } },
++            });
          }
 -        this.settings.blacklist = this.settings.blacklist.filter(
-+        this.settings.blacklist = prior.filter(
-             (t) => !tagNames.includes(t.name),
-         );
+-            (t) => !tagNames.includes(t.name),
+-        );
++        this.settings.blacklist = apply(this.settings.blacklist);
          this.saveSettings();
-@@ -1705,7 +1860,7 @@ function getRoutes(): Store["routes"] {
+     },
+ 
+@@ -1705,7 +1880,7 @@ function getRoutes(): Store["routes"] {
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
@@ -1711,5 +1851,5 @@ index eeb8fd6..d04f956 100644
      store.routes.search.reset();
      store.routes.favorites.reset();
 -- 
-2.43.0
+2.47.3
 
