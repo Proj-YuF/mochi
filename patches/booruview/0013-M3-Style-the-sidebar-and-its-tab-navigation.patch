@@ -1,4 +1,4 @@
-From c04c3bcbceaaac66a76f62bb23a9ef5cdadb01a8 Mon Sep 17 00:00:00 2001
+From e256104b8cce66c3e052b59a7c283156cf90a684 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 13:30:09 -0500
 Subject: [PATCH] [M3] Style the sidebar and its tab navigation
@@ -169,12 +169,12 @@ index 0000000..0773c6d
 +    });
 +});
 diff --git a/client/src/components/sidebar/Sidebar.vue b/client/src/components/sidebar/Sidebar.vue
-index 3a9be0f..567bbcf 100644
+index 3a9be0f..85af380 100644
 --- a/client/src/components/sidebar/Sidebar.vue
 +++ b/client/src/components/sidebar/Sidebar.vue
 @@ -1,101 +1,304 @@
  <script setup lang="ts">
-+import { computed, nextTick, onMounted, onUnmounted, useTemplateRef } from "vue";
++import { computed, nextTick, onMounted, onUnmounted } from "vue";
 +import { useRoute, useRouter } from "vue-router";
 +import "@/material-web/labs/gb/components/button/md-gb-button";
 +import "@/material-web/labs/gb/components/buttongroup/md-gb-button-group";
@@ -1376,5 +1376,5 @@ index 0000000..6922e90
 +    tabs[target]?.focus();
 +}
 -- 
-2.43.0
+2.47.3
 

@@ -1,4 +1,4 @@
-From 06185b771dbf23915177a76c48958291c57f3b71 Mon Sep 17 00:00:00 2001
+From 454e5efafd85febd5533aae84b001a6d54f311c9 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Fri, 1 Jan 2027 19:55:48 +0000
 Subject: [PATCH] [M3] Restyle the viewer and preserve its interactions
@@ -31,27 +31,26 @@ Assisted-By: Meta
  client/src/components/ProgressiveImage.vue    |   67 +-
  client/src/components/ScreenCover.vue         |    4 +-
  .../fullscreen-view/ContentTab.test.ts        |  180 +-
- .../components/fullscreen-view/ContentTab.vue |  769 +++-
+ .../components/fullscreen-view/ContentTab.vue |  763 +++-
  .../fullscreen-view/FullscreenView.test.ts    |  185 +-
- .../fullscreen-view/FullscreenView.vue        |  834 ++++-
+ .../fullscreen-view/FullscreenView.vue        |  828 ++++-
  .../fullscreen-view/InfoTab.test.ts           |   29 +
  .../components/fullscreen-view/InfoTab.vue    |  153 +-
  .../fullscreen-view/ViewSourceButton.vue      |   91 +-
  .../components/fullscreen-view/crop.test.ts   |   84 +
  client/src/components/fullscreen-view/crop.ts |   82 +
- .../fullscreen-view/shared-element.test.ts    |  336 ++
+ .../fullscreen-view/shared-element.test.ts    |  311 ++
  .../fullscreen-view/shared-element.ts         |  614 ++++
- .../fullscreen-view/viewer-physics.test.ts    |   87 +
- .../fullscreen-view/viewer-physics.ts         |  464 +++
- .../fullscreen-view/zoom-gestures.test.ts     | 1448 ++++++++
- .../fullscreen-view/zoom-gestures.ts          | 3186 +++++++++++++++++
- client/src/composable.ts                      |    4 +
+ .../fullscreen-view/viewer-physics.test.ts    |   82 +
+ .../fullscreen-view/viewer-physics.ts         |  450 +++
+ .../fullscreen-view/zoom-gestures.test.ts     | 1421 ++++++++
+ .../fullscreen-view/zoom-gestures.ts          | 3161 +++++++++++++++++
  client/src/opening-sample.ts                  |    3 +
  client/src/skeleton-wave.test.ts              |   27 +
  client/src/skeleton-wave.ts                   |   20 +
  client/src/store.ts                           |    4 +
  client/src/view-transition.ts                 |   48 +
- 30 files changed, 8416 insertions(+), 492 deletions(-)
+ 29 files changed, 8304 insertions(+), 492 deletions(-)
  create mode 100644 client/src/assets/_skeleton.scss
  create mode 100644 client/src/components/fullscreen-view/crop.test.ts
  create mode 100644 client/src/components/fullscreen-view/crop.ts
@@ -769,7 +768,7 @@ index d98a10a..6926e05 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/ContentTab.vue b/client/src/components/fullscreen-view/ContentTab.vue
-index abd188a..d2dbc18 100644
+index abd188a..1cacd6e 100644
 --- a/client/src/components/fullscreen-view/ContentTab.vue
 +++ b/client/src/components/fullscreen-view/ContentTab.vue
 @@ -1,24 +1,64 @@
@@ -851,7 +850,7 @@ index abd188a..d2dbc18 100644
  
  const content = useFullscreenMediaURLs(() => post);
  
-@@ -30,117 +70,509 @@ const media = computed(() => [
+@@ -30,117 +70,503 @@ const media = computed(() => [
      },
  ]);
  
@@ -883,8 +882,6 @@ index abd188a..d2dbc18 100644
 +        };
 +    });
 +}
-+const prevNeighbor = neighborData(() => prevPost);
-+const nextNeighbor = neighborData(() => nextPost);
 +// Astryx-faithful slots: one window of slides keyed by post id
 +// at absolute offsets -2..+2. Identity commits early (two
 +// frames into the settle); Vue moves each post's DOM node to
@@ -911,8 +908,6 @@ index abd188a..d2dbc18 100644
 +        key: slotData[i].value?.post.id ?? `empty${offset}`,
 +    })),
 +);
-+const displayedPrev = prevNeighbor;
-+const displayedNext = nextNeighbor;
 +const activeKinds = new Set<string>();
 +const motionActive = ref(false);
 +// Videos show the sample image until enter/pager motion
@@ -1188,9 +1183,7 @@ index abd188a..d2dbc18 100644
 +                canPrev: () => canPrev,
 +                canNext: () => canNext,
 +                hasNeighbor: (dir) =>
-+                    dir < 0
-+                        ? displayedPrev.value !== null
-+                        : displayedNext.value !== null,
++                    dir < 0 ? prevPost !== null : nextPost !== null,
 +                onCommitCancel: () => {
 +                    commitPending = false;
 +                },
@@ -1449,7 +1442,7 @@ index abd188a..d2dbc18 100644
  </template>
  
  <style lang="scss">
-@@ -149,33 +581,132 @@ onUnmounted(() => {
+@@ -149,33 +575,132 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
  }
@@ -1877,16 +1870,15 @@ index 67b84cb..5d33aba 100644
 +    });
  });
 diff --git a/client/src/components/fullscreen-view/FullscreenView.vue b/client/src/components/fullscreen-view/FullscreenView.vue
-index 3341518..98135d1 100644
+index 3341518..e65908b 100644
 --- a/client/src/components/fullscreen-view/FullscreenView.vue
 +++ b/client/src/components/fullscreen-view/FullscreenView.vue
-@@ -1,29 +1,54 @@
+@@ -1,29 +1,53 @@
  <script setup lang="ts">
 -import { type CSSProperties, computed, onMounted, onUnmounted, ref, watch } from "vue";
 +import {
 +    type CSSProperties,
 +    computed,
-+    inject,
 +    onMounted,
 +    onUnmounted,
 +    ref,
@@ -1945,7 +1937,7 @@ index 3341518..98135d1 100644
  const { postIndex, pushExtraRoute } = defineProps<{
      postIndex: number;
      pushExtraRoute: boolean;
-@@ -37,81 +62,235 @@ const { posts, page, nextPost, prevPost } = usePostList();
+@@ -37,81 +61,235 @@ const { posts, page, nextPost, prevPost } = usePostList();
  const viewPosts = ref<Post[]>(posts.value);
  const post = computed(() => viewPosts.value[postIndex]);
  
@@ -2232,7 +2224,7 @@ index 3341518..98135d1 100644
          caught = true;
          showNextPost();
      } else if (e.key.toUpperCase() === "F") {
-@@ -130,17 +309,30 @@ const isVideo = useIsVideo(() => post.value);
+@@ -130,17 +308,26 @@ const isVideo = useIsVideo(() => post.value);
  const tabClasses = computed(() => {
      // Center unless we're displaying an image and viewing the content tab.
      // Image viewing uses panzoom which breaks when the container is flexbox
@@ -2244,10 +2236,6 @@ index 3341518..98135d1 100644
  });
  
 -const tabHandler = useStationaryClick(close);
-+// Background mouse tap closes, registered on the arena host
-+// like every other surface. The content tab registration covers
-+// its background classes; this one covers the tab element itself.
-+const tabRef = useTemplateRef<HTMLElement>("tabRef");
  
  const favPosts = store.favoritePosts();
  
@@ -2265,7 +2253,7 @@ index 3341518..98135d1 100644
      const nav = nextPost.value;
      if (nav === null) {
          return;
-@@ -150,7 +342,14 @@ async function showNextPost() {
+@@ -150,7 +337,14 @@ async function showNextPost() {
          await store.nextPage();
      }
  
@@ -2281,7 +2269,7 @@ index 3341518..98135d1 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -160,6 +359,13 @@ async function showNextPost() {
+@@ -160,6 +354,13 @@ async function showNextPost() {
  }
  
  async function showPrevPost() {
@@ -2295,7 +2283,7 @@ index 3341518..98135d1 100644
      const nav = prevPost.value;
      if (nav === null) {
          return;
-@@ -169,7 +375,12 @@ async function showPrevPost() {
+@@ -169,7 +370,12 @@ async function showPrevPost() {
          await store.prevPage();
      }
  
@@ -2309,7 +2297,7 @@ index 3341518..98135d1 100644
      viewPosts.value = posts.value;
      if (!postAllowed(viewPosts.value[nav.index], store.contentExclusions())) {
          close();
-@@ -179,34 +390,133 @@ async function showPrevPost() {
+@@ -179,34 +385,133 @@ async function showPrevPost() {
  }
  
  function toggleFavorite() {
@@ -2450,7 +2438,7 @@ index 3341518..98135d1 100644
      // Close the fullscreen view when the user hits the back button.
      // We need to push a copy of the current route onto the stack since we
      // can't override the back button behavior
-@@ -222,6 +532,17 @@ onMounted(() => {
+@@ -222,6 +527,17 @@ onMounted(() => {
  });
  
  onUnmounted(() => {
@@ -2468,7 +2456,7 @@ index 3341518..98135d1 100644
      document.removeEventListener("keydown", onKeyDown, { capture: true });
      window.removeEventListener("popstate", onBrowserBack);
      mainContainer.value.focus();
-@@ -235,104 +556,167 @@ onUnmounted(() => {
+@@ -235,104 +551,166 @@ onUnmounted(() => {
  </script>
  
  <template>
@@ -2494,7 +2482,6 @@ index 3341518..98135d1 100644
 +        <ScreenCover blackout />
          <div class="viewer-container">
              <div
-+                ref="tabRef"
                  class="tab"
                  :class="tabClasses"
 -                @mousedown.self="tabHandler.mouseDown"
@@ -2709,7 +2696,7 @@ index 3341518..98135d1 100644
  
  .fullscreen-viewer {
      position: fixed;
-@@ -340,8 +724,30 @@ onUnmounted(() => {
+@@ -340,8 +718,30 @@ onUnmounted(() => {
      left: 0;
      right: 0;
      bottom: 0;
@@ -2740,7 +2727,7 @@ index 3341518..98135d1 100644
  }
  
  .viewer-container {
-@@ -349,6 +755,7 @@ onUnmounted(() => {
+@@ -349,6 +749,7 @@ onUnmounted(() => {
      position: relative;
      z-index: 2;
      width: 100%;
@@ -2748,7 +2735,7 @@ index 3341518..98135d1 100644
  }
  
  .tab {
-@@ -364,53 +771,115 @@ onUnmounted(() => {
+@@ -364,53 +765,115 @@ onUnmounted(() => {
  }
  
  .tab-menu {
@@ -2893,7 +2880,7 @@ index 3341518..98135d1 100644
  @keyframes fav-thump {
      0% {
          scale: 1.2;
-@@ -423,21 +892,4 @@ onUnmounted(() => {
+@@ -423,21 +886,4 @@ onUnmounted(() => {
  .fav-animation {
      animation: 300ms ease-out fav-thump;
  }
@@ -3498,11 +3485,12 @@ index 0000000..fb68ecb
 +}
 diff --git a/client/src/components/fullscreen-view/shared-element.test.ts b/client/src/components/fullscreen-view/shared-element.test.ts
 new file mode 100644
-index 0000000..cc56cec
+index 0000000..b9b87b9
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/shared-element.test.ts
-@@ -0,0 +1,336 @@
-+import { afterEach, describe, expect, it, vi } from "vitest";
+@@ -0,0 +1,311 @@
++import { afterEach, beforeEach, describe, expect, it, vi }
++    from "vitest";
 +import { cancelViewerEnter, viewerEnter, viewerLeave } from "./shared-element";
 +
 +function rect(left: number, top: number, width: number, height: number) {
@@ -3520,13 +3508,7 @@ index 0000000..cc56cec
 +}
 +
 +describe("shared-element leave", () => {
-+    afterEach(() => {
-+        document.body.innerHTML = "";
-+        vi.restoreAllMocks();
-+        vi.unstubAllGlobals();
-+    });
-+
-+    it("closing from zoomed morphs model and crop to the tile, transform only", async () => {
++    beforeEach(() => {
 +        vi.stubGlobal("matchMedia", () => ({ matches: false }));
 +        vi.spyOn(window, "getComputedStyle").mockReturnValue({
 +            getPropertyValue: (name: string) =>
@@ -3534,7 +3516,15 @@ index 0000000..cc56cec
 +                    ? "500ms"
 +                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
 +        } as CSSStyleDeclaration);
++    });
 +
++    afterEach(() => {
++        document.body.innerHTML = "";
++        vi.restoreAllMocks();
++        vi.unstubAllGlobals();
++    });
++
++    it("morphs the zoomed crop to the tile", async () => {
 +        const app = document.createElement("div");
 +        app.className = "app";
 +        const tileButton = document.createElement("button");
@@ -3603,13 +3593,6 @@ index 0000000..cc56cec
 +    });
 +
 +    it("leave flight chases grid scroll, landing on moved tile", async () => {
-+        vi.stubGlobal("matchMedia", () => ({ matches: false }));
-+        vi.spyOn(window, "getComputedStyle").mockReturnValue({
-+            getPropertyValue: (name: string) =>
-+                name.includes("duration")
-+                    ? "500ms"
-+                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
-+        } as CSSStyleDeclaration);
 +        const app = document.createElement("div");
 +        app.className = "app";
 +        const scroller = document.createElement("main");
@@ -3667,13 +3650,6 @@ index 0000000..cc56cec
 +    });
 +
 +    it("grab during enter hands over the caught crop model", async () => {
-+        vi.stubGlobal("matchMedia", () => ({ matches: false }));
-+        vi.spyOn(window, "getComputedStyle").mockReturnValue({
-+            getPropertyValue: (name: string) =>
-+                name.includes("duration")
-+                    ? "500ms"
-+                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
-+        } as CSSStyleDeclaration);
 +        const app = document.createElement("div");
 +        app.className = "app";
 +        const tileButton = document.createElement("button");
@@ -3720,13 +3696,6 @@ index 0000000..cc56cec
 +    });
 +
 +    it("enter flight rect progresses through intermediate frames", async () => {
-+        vi.stubGlobal("matchMedia", () => ({ matches: false }));
-+        vi.spyOn(window, "getComputedStyle").mockReturnValue({
-+            getPropertyValue: (name: string) =>
-+                name.includes("duration")
-+                    ? "500ms"
-+                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
-+        } as CSSStyleDeclaration);
 +        const app = document.createElement("div");
 +        app.className = "app";
 +        const tileButton = document.createElement("button");
@@ -3777,13 +3746,6 @@ index 0000000..cc56cec
 +    });
 +
 +    it("video posts shared-element animate on enter and leave", async () => {
-+        vi.stubGlobal("matchMedia", () => ({ matches: false }));
-+        vi.spyOn(window, "getComputedStyle").mockReturnValue({
-+            getPropertyValue: (name: string) =>
-+                name.includes("duration")
-+                    ? "500ms"
-+                    : "cubic-bezier(0.27, 1.06, 0.18, 1)",
-+        } as CSSStyleDeclaration);
 +        const app = document.createElement("div");
 +        app.className = "app";
 +        const tileButton = document.createElement("button");
@@ -4460,16 +4422,15 @@ index 0000000..4d7212d
 +}
 diff --git a/client/src/components/fullscreen-view/viewer-physics.test.ts b/client/src/components/fullscreen-view/viewer-physics.test.ts
 new file mode 100644
-index 0000000..296e9ca
+index 0000000..946d37b
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.test.ts
-@@ -0,0 +1,87 @@
+@@ -0,0 +1,82 @@
 +import { describe, expect, it } from "vitest";
 +import {
 +    dismissScale,
 +    dismissScaleRate,
 +    pageDirectionForRelease,
-+    pagingSettleVelocity,
 +    solveAnimatedPageScroll,
 +    solvePaging,
 +} from "./viewer-physics";
@@ -4493,10 +4454,6 @@ index 0000000..296e9ca
 +    it("refused at ends springs back", () => {
 +        expect(pageDirectionForRelease(-26, -600, stride, true, false)).toBe(0);
 +        expect(pageDirectionForRelease(26, 600, stride, false, true)).toBe(0);
-+    });
-+    it("settle velocity carries release inertia", () => {
-+        expect(pagingSettleVelocity(200)).toBe(200);
-+        expect(pagingSettleVelocity(-600)).toBe(-600);
 +    });
 +});
 +
@@ -4553,10 +4510,10 @@ index 0000000..296e9ca
 +});
 diff --git a/client/src/components/fullscreen-view/viewer-physics.ts b/client/src/components/fullscreen-view/viewer-physics.ts
 new file mode 100644
-index 0000000..87a4670
+index 0000000..6ad5135
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/viewer-physics.ts
-@@ -0,0 +1,464 @@
+@@ -0,0 +1,450 @@
 +// Viewer physics: Astryx Lightbox springs/coast curves and
 +// constants, pure functions shared by the recognizer module.
 +// Split from zoom-gestures.ts so a revamp can replace the
@@ -4720,17 +4677,8 @@ index 0000000..87a4670
 +            ),
 +        };
 +    }
-+    if (curve.kind === "decay") {
-+        return {
-+            value:
-+                curve.from +
-+                (curve.vel * (1 - Math.exp(-DECAY_LAMBDA * t))) / DECAY_LAMBDA,
-+            vel: curve.vel * Math.exp(-DECAY_LAMBDA * t),
-+        };
-+    }
-+    // Coast: decay until edge contact, then the bounce spring from
-+    // the edge to itself with the contact velocity.
-+    if (t < curve.hitSec) {
++    // Coast decays until edge contact, then springs from the edge
++    if (curve.kind === "decay" || t < curve.hitSec) {
 +        return {
 +            value:
 +                curve.from +
@@ -4922,11 +4870,6 @@ index 0000000..87a4670
 +    velocityAt: (elapsedMs: number) => number;
 +};
 +
-+export function pagingSettleVelocity(velocity: number): number {
-+    // Inertia carries over: release velocity seeds the settle
-+    // as-is, no floor zeroing slow flicks into a dead snap
-+    return velocity;
-+}
 +
 +export function solvePaging(
 +    from: number,
@@ -5023,10 +4966,10 @@ index 0000000..87a4670
 +}
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.test.ts b/client/src/components/fullscreen-view/zoom-gestures.test.ts
 new file mode 100644
-index 0000000..e503d67
+index 0000000..fc202d8
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.test.ts
-@@ -0,0 +1,1448 @@
+@@ -0,0 +1,1421 @@
 +import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 +import { createGestureHost, type GestureHost } from "@/gesture-arena";
 +import { createZoomGestures, type ZoomGestures } from "./zoom-gestures";
@@ -5049,6 +4992,45 @@ index 0000000..e503d67
 +        }
 +        await sleep(16);
 +    }
++}
++
++function stubTrackAnimation(track: HTMLElement) {
++    // Faithful WAAPI platform stub: keyframes apply over
++    // real duration (jsdom's finishes instantly, hiding
++    // settle animation from black-box position sampling)
++    track.animate = ((
++        frames: Keyframe[],
++        opts: KeyframeAnimationOptions,
++    ) => {
++        const duration = Number(opts.duration ?? 0);
++        const start = performance.now();
++        let cancelled = false;
++        const finished = new Promise<void>((resolve, reject) => {
++            const step = () => {
++                if (cancelled) return reject(new Error("cancelled"));
++                const u = Math.min(
++                    1,
++                    (performance.now() - start) / duration,
++                );
++                const idx = Math.min(
++                    frames.length - 1,
++                    Math.floor(u * frames.length),
++                );
++                track.style.transform = String(
++                    frames[idx].transform ?? "",
++                );
++                if (u < 1) requestAnimationFrame(step);
++                else resolve();
++            };
++            requestAnimationFrame(step);
++        });
++        return {
++            finished,
++            cancel() {
++                cancelled = true;
++            },
++        } as unknown as Animation;
++    }) as typeof track.animate;
 +}
 +
 +let viewer: HTMLElement;
@@ -5697,40 +5679,7 @@ index 0000000..e503d67
 +        gestures.dispose();
 +        const track = document.createElement("div");
 +        viewer.append(track);
-+        // Faithful WAAPI platform stub: keyframes apply over
-+        // real duration (jsdom's finishes instantly, hiding
-+        // settle animation from black-box position sampling)
-+        track.animate = ((
-+            frames: Keyframe[],
-+            opts: KeyframeAnimationOptions,
-+        ) => {
-+            const duration = Number(opts.duration ?? 0);
-+            const start = performance.now();
-+            let cancelled = false;
-+            const finished = new Promise<void>((resolve, reject) => {
-+                const step = () => {
-+                    if (cancelled) return reject(new Error("cancelled"));
-+                    const u = Math.min(
-+                        1,
-+                        (performance.now() - start) / duration,
-+                    );
-+                    const idx = Math.min(
-+                        frames.length - 1,
-+                        Math.floor(u * frames.length),
-+                    );
-+                    track.style.transform = String(frames[idx].transform ?? "");
-+                    if (u < 1) requestAnimationFrame(step);
-+                    else resolve();
-+                };
-+                requestAnimationFrame(step);
-+            });
-+            return {
-+                finished,
-+                cancel() {
-+                    cancelled = true;
-+                },
-+            } as unknown as Animation;
-+        }) as typeof track.animate;
++        stubTrackAnimation(track);
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
 +            host,
@@ -6079,40 +6028,7 @@ index 0000000..e503d67
 +        );
 +        const track = document.createElement("div");
 +        viewer.append(track);
-+        // Faithful WAAPI platform stub: keyframes apply over
-+        // real duration (jsdom's finishes instantly, hiding
-+        // settle animation from black-box position sampling)
-+        track.animate = ((
-+            frames: Keyframe[],
-+            opts: KeyframeAnimationOptions,
-+        ) => {
-+            const duration = Number(opts.duration ?? 0);
-+            const start = performance.now();
-+            let cancelled = false;
-+            const finished = new Promise<void>((resolve, reject) => {
-+                const step = () => {
-+                    if (cancelled) return reject(new Error("cancelled"));
-+                    const u = Math.min(
-+                        1,
-+                        (performance.now() - start) / duration,
-+                    );
-+                    const idx = Math.min(
-+                        frames.length - 1,
-+                        Math.floor(u * frames.length),
-+                    );
-+                    track.style.transform = String(frames[idx].transform ?? "");
-+                    if (u < 1) requestAnimationFrame(step);
-+                    else resolve();
-+                };
-+                requestAnimationFrame(step);
-+            });
-+            return {
-+                finished,
-+                cancel() {
-+                    cancelled = true;
-+                },
-+            } as unknown as Animation;
-+        }) as typeof track.animate;
++        stubTrackAnimation(track);
 +        const onCommit = vi.fn<(dir: -1 | 1) => void>();
 +        gestures = createZoomGestures({
 +            host,
@@ -6477,10 +6393,10 @@ index 0000000..e503d67
 +});
 diff --git a/client/src/components/fullscreen-view/zoom-gestures.ts b/client/src/components/fullscreen-view/zoom-gestures.ts
 new file mode 100644
-index 0000000..4fc981c
+index 0000000..559bb2d
 --- /dev/null
 +++ b/client/src/components/fullscreen-view/zoom-gestures.ts
-@@ -0,0 +1,3186 @@
+@@ -0,0 +1,3161 @@
 +// Inertial pan/zoom gestures for the fullscreen image, modelled on
 +// Astryx's Lightbox (meta/astryx, Lightbox + gestures/ + motion/):
 +//
@@ -6558,10 +6474,8 @@ index 0000000..4fc981c
 +} from "@/gesture-arena";
 +import { motionFlags } from "@/motion-flags";
 +import {
-+    type CropModel,
 +    clipPathFor,
 +    coverCrop,
-+    interpolateCrop,
 +} from "./crop";
 +import { bezierEasing, motionTokens } from "./shared-element";
 +
@@ -6685,12 +6599,8 @@ index 0000000..4fc981c
 +    PAN_HYSTERESIS,
 +    PAGE_GAP_PX,
 +    PINCH_HYSTERESIS,
-+    STILLNESS_MS,
 +    ZOOMED_EPSILON,
 +    type SpringParams,
-+    type SpringCurve,
-+    type DecayCurve,
-+    type CoastCurve,
 +    type Curve,
 +    springValueAt,
 +    springVelocityAt,
@@ -6702,13 +6612,10 @@ index 0000000..4fc981c
 +    evaluateCurve,
 +    curveEnd,
 +    curveDuration,
-+    pairVelocity,
-+    panVelocity,
 +    type Point,
 +    VelocityTracker,
 +    solvePaging,
 +    solveAnimatedPageScroll,
-+    pagingSettleVelocity,
 +    pageDirectionForRelease,
 +    type PagingCurve,
 +} from "./viewer-physics";
@@ -6802,7 +6709,6 @@ index 0000000..4fc981c
 +            | "rest";
 +        firstPointerType: string;
 +        downTime: number;
-+        downPoint: Point;
 +        origin: Point;
 +        adjust: Point;
 +        caught: boolean;
@@ -6815,8 +6721,6 @@ index 0000000..4fc981c
 +        pageOffset: number;
 +        pageBase: number;
 +        pageSign: number;
-+        dismissStart: CropModel;
-+        dismissTarget: CropModel | null;
 +        dismissTileEl: HTMLElement | null;
 +        // Zoomed x-range edges at finger-down (page handoff gate).
 +        edgeAtDown: { left: boolean; right: boolean };
@@ -8070,7 +7974,7 @@ index 0000000..4fc981c
 +        const base =
 +            vel === 0 && Math.abs(pageOffset - target) >= pageStride() - 1
 +                ? solveAnimatedPageScroll(pageOffset, target)
-+                : solvePaging(pageOffset, pagingSettleVelocity(vel), target);
++                : solvePaging(pageOffset, vel, target);
 +        const curve = { ...base, t0: performance.now() };
 +        pageCurve = curve;
 +        const total = curve.durationMs;
@@ -8715,17 +8619,7 @@ index 0000000..4fc981c
 +                            x: gesture.origin.x + swallowed.x,
 +                            y: gesture.origin.y + swallowed.y,
 +                        };
-+                        gesture.dismissStart = { ...model, ...clip };
 +                        const tile = opts.dismissTile?.() ?? null;
-+                        gesture.dismissTarget =
-+                            tile && geom
-+                                ? coverCrop(tile, {
-+                                      left: geom.fitX,
-+                                      top: geom.fitY,
-+                                      width: geom.fitW,
-+                                      height: geom.fitH,
-+                                  })
-+                                : null;
 +                        gesture.dismissTileEl = tile?.tile ?? null;
 +                        if (gesture.dismissTileEl) {
 +                            heldTile = gesture.dismissTileEl;
@@ -8897,7 +8791,6 @@ index 0000000..4fc981c
 +                        mode: "possible",
 +                        firstPointerType: e.pointerType,
 +                        downTime: eventTime(e),
-+                        downPoint: point,
 +                        origin: point,
 +                        adjust: { x: 0, y: 0 },
 +                        caught,
@@ -8910,8 +8803,6 @@ index 0000000..4fc981c
 +                        pageOffset: 0,
 +                        pageBase: 0,
 +                        pageSign: 0,
-+                        dismissStart: { x: 0, y: 0, s: 1, clipX: 0, clipY: 0 },
-+                        dismissTarget: null,
 +                        dismissTileEl: null,
 +                        edgeAtDown: (() => {
 +                            if (!geom || !isZoomed(model)) {
@@ -9667,21 +9558,6 @@ index 0000000..4fc981c
 +        },
 +    };
 +}
-diff --git a/client/src/composable.ts b/client/src/composable.ts
-index 5f5e2f6..522b153 100644
---- a/client/src/composable.ts
-+++ b/client/src/composable.ts
-@@ -307,6 +307,10 @@ export function usePanZoom({ enable, el, key }: UsePanZoomOptions) {
-     onUnmounted(() => teardown());
-     onDeactivated(() => pz.value?.pause());
-     onActivated(() => pz.value?.resume());
-+
-+    return {
-+        getTransform: () => pz.value?.getTransform() ?? null,
-+    };
- }
- 
- // Returns the url + dimensions to use for fullscreen posts.
 diff --git a/client/src/opening-sample.ts b/client/src/opening-sample.ts
 new file mode 100644
 index 0000000..e0c2ade
@@ -9751,10 +9627,10 @@ index 0000000..ec50ffe
 +    return `${-phase}ms`;
 +}
 diff --git a/client/src/store.ts b/client/src/store.ts
-index b407d78..b191e74 100644
+index 2efb221..4f5dc89 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
-@@ -214,6 +214,9 @@ type Store = {
+@@ -213,6 +213,9 @@ type Store = {
      // Tracks media urls that return a 404 response so we can avoid re-fetching them.
      // This is a workaround for the temporary media fallback.
      missingUrls: Set<string>;
@@ -9764,7 +9640,7 @@ index b407d78..b191e74 100644
  
      login(username: string, password: string): Promise<void>;
      logout(): Promise<void>;
-@@ -520,6 +523,7 @@ const store = reactive<Store>({
+@@ -519,6 +522,7 @@ const store = reactive<Store>({
  
      fetchingAccountData: false,
      missingUrls: new Set(),
@@ -9827,5 +9703,5 @@ index 0000000..5aa3175
 +    return transition;
 +}
 -- 
-2.43.0
+2.47.3
 

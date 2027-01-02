@@ -1,4 +1,4 @@
-From 71d06e41b8a70defc8858d5ad77e01bb579e42f3 Mon Sep 17 00:00:00 2001
+From b2b7ac06a7a3eb210d3913f3e17554bf9d727fb3 Mon Sep 17 00:00:00 2001
 From: ParasailNumerous <305966967+ParasailNumerous@users.noreply.github.com>
 Date: Thu, 10 Dec 2026 12:41:03 -0500
 Subject: [PATCH] [Mochi] Build and run the client independently of Material 3
@@ -17,10 +17,10 @@ Assisted-By: OpenAI
  client/src/PageSwipeArrow.vue |   6 +-
  client/src/main.test.ts       |  95 ++++++++++++-------------
  client/src/main.ts            |  57 ++++++++++-----
- client/src/store.ts           | 130 +++++++++++++++++++++++++++++++++-
+ client/src/store.ts           | 129 +++++++++++++++++++++++++++++++++-
  client/src/test-helpers.ts    |   2 +-
  client/vite.config.ts         |   3 +
- 12 files changed, 247 insertions(+), 82 deletions(-)
+ 12 files changed, 246 insertions(+), 82 deletions(-)
 
 diff --git a/api/routes/posts_v2.go b/api/routes/posts_v2.go
 index 3982afe..ae03ad9 100644
@@ -436,25 +436,24 @@ index 4819eec..4db9071 100644
  export const app = createApp(App);
  installScrollRestoration(app);
 diff --git a/client/src/store.ts b/client/src/store.ts
-index 637828a..0ef92d7 100644
+index 637828a..bd757e5 100644
 --- a/client/src/store.ts
 +++ b/client/src/store.ts
-@@ -2,6 +2,14 @@ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
+@@ -1,6 +1,13 @@
+ import { type ComputedRef, computed, reactive, shallowReactive } from "vue";
  import type { RouteLocation } from "vue-router";
  import { TAG_FETCH_DEBOUNCE_MS } from "./config";
- import {
++import {
 +    type ContentPreferences,
 +    effectiveExclusions,
 +    legacyRating,
 +    postAllowed,
 +    ratings,
 +} from "./content-policy";
-+import {
-+    ACCOUNT_DATA_KEYS,
+ import {
      CURRENT_ACCOUNT_DATA_VERSION,
      migrateAccountData,
-     readStoredAccountDataVersion,
-@@ -160,7 +168,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
+@@ -160,7 +167,14 @@ export const APP_VERSION_TTL_MS = 60 * 1000;
  
  export type ColumnSizing = "fixed" | "dynamic";
  
@@ -469,7 +468,7 @@ index 637828a..0ef92d7 100644
      account: {
          username: string;
          data?: AccountData;
-@@ -356,6 +371,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
+@@ -356,6 +370,98 @@ function selectRoute(routes: Store["routes"]): SearchableRoute {
  
  const store = reactive<Store>({
      account: readAccountFromLocalStorage(),
@@ -568,7 +567,7 @@ index 637828a..0ef92d7 100644
      fetchingAccountData: false,
      missingUrls: new Set(),
  
-@@ -592,6 +699,7 @@ const store = reactive<Store>({
+@@ -592,6 +698,7 @@ const store = reactive<Store>({
                  ...this.parseAccountDataFromAPI(preloadedData),
              };
              await this.applySettingsFromAccount(preloadedData.settings ?? null);
@@ -576,7 +575,7 @@ index 637828a..0ef92d7 100644
              return;
          }
  
-@@ -669,6 +777,7 @@ const store = reactive<Store>({
+@@ -669,6 +776,7 @@ const store = reactive<Store>({
                  };
                  throw err;
              }
@@ -584,7 +583,7 @@ index 637828a..0ef92d7 100644
          } finally {
              this.fetchingAccountData = false;
          }
-@@ -1053,6 +1162,10 @@ const store = reactive<Store>({
+@@ -1053,6 +1161,10 @@ const store = reactive<Store>({
              localStorage.setItem(k, JSON.stringify(v));
          });
          storeAccountDataVersion(CURRENT_ACCOUNT_DATA_VERSION);
@@ -595,7 +594,7 @@ index 637828a..0ef92d7 100644
      },
  
      saveSettings() {
-@@ -1219,7 +1332,11 @@ const store = reactive<Store>({
+@@ -1219,7 +1331,11 @@ const store = reactive<Store>({
          if (!searchingGelbooruFavorites && this.settings.experimentalPostApi) {
              endpoint = "/api/v2/posts";
          }
@@ -608,7 +607,7 @@ index 637828a..0ef92d7 100644
          let val: any;
  
          try {
-@@ -1584,7 +1701,7 @@ function getRoutes(): Store["routes"] {
+@@ -1584,7 +1700,7 @@ function getRoutes(): Store["routes"] {
              router,
              cache: searchCache,
              settings: () => store.settings,
@@ -617,7 +616,7 @@ index 637828a..0ef92d7 100644
              searchPosts: (tags, page) => store.searchPosts(tags, page),
              addToSearchHistory: (entries) => store.addToSearchHistory(entries),
              setToast: (msg, type) => {
-@@ -1605,7 +1722,14 @@ function getRoutes(): Store["routes"] {
+@@ -1605,7 +1721,14 @@ function getRoutes(): Store["routes"] {
          }),
          favorites: createFavoritesRoute({
              router,
@@ -661,5 +660,5 @@ index bd3209d..581fd3e 100644
          preprocessorOptions: {
              scss: {
 -- 
-2.43.0
+2.47.3
 
